@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -17,6 +17,7 @@ from core.builtin_relay import BUILTIN_RELAY
 from core.config_manager import ConfigManager
 from core.line_routing import resolve_line
 from core.matcher import StoryboardMatcher
+from core.model_catalog import ModelCatalog
 from ui.main_window import MainWindow
 from ui.components.match_dialog import MatchDialog
 from test_task_manager import wait_until
@@ -63,6 +64,16 @@ class InteractionTests(unittest.TestCase):
         builtin = next(row for row in config['stations'] if row['id'] == config['stations_active'])
         builtin['upload_api_key'] = 'fixture-station-upload'
         self.assertFalse(hasattr(settings, 'base_url'))
+        fixture_models = ('video-v3', 'video-v2', 'video-v2-fast')
+        catalog = ModelCatalog(self.path, BUILTIN_RELAY['base_url'], 'test-only-secret')
+        models_client = Mock()
+        models_client.fetch_models.return_value = [
+            {'id': model, 'supported_endpoint_types': ['openai-video']}
+            for model in fixture_models
+        ]
+        self.assertEqual(set(catalog.refresh(models_client)), set(fixture_models))
+        self.assertIsNone(catalog.last_error)
+        models_client.fetch_models.assert_called_once_with()
         settings.api_key.setText("test-only-secret")
         settings.strategy.setCurrentText("随机")
         settings.cooldown.setValue(63)
