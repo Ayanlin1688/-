@@ -340,6 +340,22 @@ class VideoCreationPageTests(unittest.TestCase):
             else:
                 self.assertFalse(self.page.duration_spin.isReadOnly())
 
+    def test_h3_upstream_entry_exposes_all_four_verified_output_sizes(self):
+        self._use_models(['MiniMax-H3'])
+        self.page.ratio_combo.setCurrentText('9:16')
+        self.assertEqual(self.page.model_combo.currentData(), 'MiniMax-H3')
+        self.assertEqual(self.page._capabilities['resolutions'], ('768p', '1080p', '2K', '4K'))
+        self.assertEqual(tuple(self.page._capabilities['max_' + kind] for kind in ('images', 'videos', 'audios')), (9, 3, 3))
+        sizes = ('768x1376', '1088x1920', '2K', '4K')
+        self.assertEqual(tuple(self.page.output_size_combo.itemText(index)
+                               for index in range(self.page.output_size_combo.count())), sizes)
+        for size in sizes:
+            with self.subTest(size=size):
+                self.page.output_size_combo.setCurrentText(size)
+                self.assertEqual(self.page.output_size_combo.currentText(), size)
+                self.assertTrue(self.page.output_size_combo.isEnabled())
+                self.assertTrue(self.page.duration_spin.isEnabled())
+
     def test_catalog_video_with_unconfirmed_protocol_is_visible_and_cannot_submit(self):
         from core.model_catalog import _record_from_upstream
         self.config.model_catalog_controller.snapshot_for.return_value = {

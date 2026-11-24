@@ -1098,4 +1098,5 @@ EN.update({
     '连接失败，请检查网络或模型配置': 'Connection failed; check network or model settings',
     '内置上传凭据缺失，请联系维护者': 'Built-in upload credentials are missing; contact the maintainer',
     '参考素材上传鉴权失败，请联系维护者': 'Upload authentication failed; contact the maintainer',
+    '暂无可用模型，请重新同步：{lines}': 'No available models; sync again: {lines}',
 })

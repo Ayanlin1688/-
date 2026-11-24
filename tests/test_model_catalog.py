@@ -156,6 +156,47 @@ class FetchModelsTests(unittest.TestCase):
 
 
 class ModelClassificationTests(unittest.TestCase):
+    def test_fullwidth_video_names_keep_specific_capability_snapshots(self):
+        for model, durations, resolutions in (
+                ('ｍｕｓｅ', list(range(4, 11)), ['720p']),
+                ('ｍｕｓｅ（按秒计费）', [10, 20, 30, 40, 50], ['720p']),
+                ('ｗａｎ－３－４８０', list(range(5, 31)), ['480p']),
+                ('ｖｉｄｅｏ－ｖ３－４８０ｐ', list(range(4, 31)), ['480p'])):
+            with self.subTest(model=model):
+                record = model_catalog._record_from_upstream({'id': model})
+                self.assertEqual(record['id'], model)
+                self.assertEqual(record['family'], 'video-v3')
+                self.assertEqual(record['durations'], durations)
+                self.assertEqual(record['resolutions'], resolutions)
+                self.assertTrue(model_catalog._valid_record(record))
+
+    def test_h3_name_normalization_preserves_wire_id_and_video_protocol(self):
+        for model in ('MiniMax-H3', 'minimax-h3', 'MINIMAX-H3',
+                      'ＭｉｎｉＭａｘ－Ｈ３', 'minimax-h3（限时）', 'MINIMAX-H3-special'):
+            with self.subTest(model=model):
+                self.assertEqual(model_catalog.classify_model(model), 'video')
+                self.assertEqual(model_catalog.family_for(model), 'MiniMax-H3')
+                record = model_catalog._record_from_upstream({'id': model})
+                self.assertEqual(record['id'], model)
+                self.assertEqual(record['family'], 'MiniMax-H3')
+                self.assertEqual(record['kind'], 'video')
+                self.assertTrue(record['protocol_known'])
+                self.assertEqual(record['resolutions'], ['768p', '1080p', '2K', '4K'])
+                self.assertTrue(model_catalog._valid_record(record))
+
+    def test_known_video_families_override_generic_upstream_kind_metadata(self):
+        for model in ('MiniMax-H3', 'minimax-h3（限时）', 'video-v1',
+                      'video-v2', 'video-v3', 'grok-imagine-1.5-video'):
+            for field, kind, endpoints in (
+                    ('kind', 'chat', ['openai']), ('type', 'image', ['gemini'])):
+                with self.subTest(model=model, field=field, kind=kind):
+                    record = model_catalog._record_from_upstream({
+                        'id': model, field: kind, 'supported_endpoint_types': endpoints})
+                    self.assertEqual(record['id'], model)
+                    self.assertEqual(record['kind'], 'video')
+                    self.assertTrue(record['protocol_known'])
+                    self.assertTrue(model_catalog._valid_record(record))
+
     def test_endpoint_metadata_is_preserved_without_changing_family_rules(self):
         for endpoints in (['openai-video'], ['video'], ['videos'], ['video-generation']):
             row = model_catalog._record_from_upstream({'id': 'future-motion', 'supported_endpoint_types': endpoints})
@@ -410,6 +451,19 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertEqual(catalog.source, 'builtin')
         self.assertEqual(list(self.config_path.parent.glob('models_cache*.json')), [])
 
+    def test_key_without_matching_cache_starts_empty_and_stays_empty_after_failed_sync(self):
+        catalog = self.catalog()
+        self.assertEqual(catalog.source, 'empty')
+        self.assertEqual(catalog.snapshot(), {})
+        client = Mock()
+        client.fetch_models.side_effect = RequestError('offline fixture-key')
+        self.assertEqual(catalog.refresh(client), {})
+        client.fetch_models.assert_called_once_with()
+        self.assertEqual(catalog.source, 'empty')
+        self.assertNotIn('fixture-key', catalog.last_error)
+        self.assertTrue(any('暂无可用模型' in message for message, _ in self.logs))
+        self.assertEqual(list(self.config_path.parent.glob('models_cache*.json')), [])
+
     def test_fullwidth_channel_names_use_their_base_protocol(self):
         for model, family in [('MiniMax-H3（限时）', 'MiniMax-H3'),
                               ('video-v1（渠道）', 'video-v1'),
@@ -492,8 +546,10 @@ class ModelCatalogTests(unittest.TestCase):
         reopened = self.catalog(catalog.base_url)
         self.assertEqual(reopened.source, 'cache')
         self.assertEqual(reopened.snapshot(), snapshot)
-        self.assertEqual(self.catalog(catalog.base_url, 'another-key').source, 'builtin')
-        self.assertEqual(self.catalog(catalog.base_url + '/another').source, 'builtin')
+        for different in (self.catalog(catalog.base_url, 'another-key'),
+                          self.catalog(catalog.base_url + '/another')):
+            self.assertEqual(different.source, 'empty')
+            self.assertEqual(different.snapshot(), {})
         self.assertEqual(self.catalog(catalog.base_url, '').source, 'builtin')
 
     def test_offline_refresh_preserves_last_good_snapshot_and_reports_failure(self):
@@ -536,7 +592,8 @@ class ModelCatalogTests(unittest.TestCase):
     def test_corrupt_and_expired_cache_handling(self):
         cache = self.config_path.parent / 'models_cache.json'
         cache.write_text('{invalid', encoding='utf-8')
-        self.assertEqual(self.catalog().source, 'builtin')
+        self.assertEqual(self.catalog().source, 'empty')
+        self.assertEqual(self.catalog().snapshot(), {})
         catalog, _ = self.refresh(self.catalog(), [{'id': 'video-v2'}])
         document = json.loads(catalog.cache_path.read_text(encoding='utf-8'))
         document['fetched_at'] = time.time() - 25 * 3600
@@ -546,7 +603,8 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertTrue(reopened.expired)
         document['models']['video-v2']['durations'] = ['bad']
         catalog.cache_path.write_text(json.dumps(document), encoding='utf-8')
-        self.assertEqual(self.catalog(catalog.base_url).source, 'builtin')
+        self.assertEqual(self.catalog(catalog.base_url).source, 'empty')
+        self.assertEqual(self.catalog(catalog.base_url).snapshot(), {})
 
     def test_cache_paths_hash_each_normalized_identity_and_are_dynamic(self):
         catalog = self.catalog(base=' https://api.kkone.vip/v1/ ', key=' fixture-key ')
@@ -623,7 +681,8 @@ class ModelCatalogTests(unittest.TestCase):
                 legacy.write_text(json.dumps(invalid), encoding='utf-8')
                 previous = legacy.read_bytes()
                 reopened = self.catalog()
-                self.assertEqual(reopened.source, 'builtin')
+                self.assertEqual(reopened.source, 'empty')
+                self.assertEqual(reopened.snapshot(), {})
                 self.assertFalse(reopened.cache_path.exists())
                 self.assertEqual(legacy.read_bytes(), previous)
 
@@ -656,7 +715,8 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertEqual(legacy.read_bytes(), previous)
         self.assertEqual(set(self.catalog().snapshot()), {'video-v3'})
         catalog.cache_path.write_text('{invalid current cache', encoding='utf-8')
-        self.assertEqual(self.catalog().source, 'builtin')
+        self.assertEqual(self.catalog().source, 'empty')
+        self.assertEqual(self.catalog().snapshot(), {})
         self.assertEqual(legacy.read_bytes(), previous)
 
     def test_pack_records_survive_refresh_save_and_reload_but_stay_unavailable(self):

@@ -61,6 +61,14 @@ class VideoCapabilitiesTests(unittest.TestCase):
                 self.assertEqual(result['quick_presets'], presets)
                 self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']), (30, 10, 10))
 
+    def test_h3_case_variants_keep_verified_resolutions_and_limits(self):
+        for model in ('MiniMax-H3', 'minimax-h3', 'MINIMAX-H3（按秒计费）'):
+            with self.subTest(model=model):
+                result = capabilities(model)
+                self.assertEqual(result['resolutions'], ('768p', '1080p', '2K', '4K'))
+                self.assertEqual(tuple(result['max_' + kind] for kind in ('images', 'videos', 'audios')), (9, 3, 3))
+                self.assertEqual(result['output_sizes']['9:16'], ('768x1376', '1088x1920', '2K', '4K'))
+
     def test_catalog_family_is_authoritative_and_false_flags_are_respected(self):
         record = {'family': 'video-v3', 'audio': False, 'seed': False}
         result = capabilities('custom-provider-video', {'custom-provider-video': record})

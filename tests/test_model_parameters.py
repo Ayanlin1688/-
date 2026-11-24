@@ -175,6 +175,32 @@ class ModelContractTests(unittest.TestCase):
             self.assertEqual(result['status'], 'processing')
             self.assertEqual(result['progress'], 45)
 
+    def test_h3_catalog_variants_keep_wire_id_and_existing_http_protocol(self):
+        from core.model_catalog import _record_from_upstream
+        with LocalServer() as server:
+            client = ApiClient(server.base + '/v1', 'fixture-only')
+            self.addCleanup(client.close)
+            for model in ('MiniMax-H3', 'minimax-h3', 'MINIMAX-H3（按秒计费）'):
+                record = _record_from_upstream({'id': model, 'kind': 'image'})
+                catalog = {model: record}
+                for resolution, size, workflow in (
+                    ('768p', '768x1376', 'multi-reference'),
+                    ('1080p', '1088x1920', 'multi-reference'),
+                    ('2K', '2K', 'cf-multi-reference'),
+                    ('4K', '4K', 'cf-multi-reference'),
+                ):
+                    with self.subTest(model=model, resolution=resolution):
+                        client.create_task(model, 'fixture prompt', ['https://fixture.test/ref.png'],
+                                           params(resolution=resolution), catalog)
+                        path, _headers, raw = server.calls[-1]
+                        self.assertEqual(path, '/v1/videos')
+                        expected = dict(
+                            model=model, prompt='fixture prompt', images=['https://fixture.test/ref.png'],
+                            workflow_id=workflow, seconds=8, size=size)
+                        if resolution in ('2K', '4K'):
+                            expected['aspect_ratio'] = '9:16'
+                        self.assertEqual(json.loads(raw), expected)
+
     def test_v3_sku_invalid_durations_are_rejected_before_http(self):
         cases = (
             ('muse', 11, '720p'),

@@ -352,24 +352,102 @@ class ModelUiTests(unittest.TestCase):
                 controller.deleteLater()
                 page.deleteLater()
 
-    def test_sync_failure_without_matching_cache_reports_builtin_catalog(self):
+    def test_upstream_video_list_includes_h3_without_adding_unreturned_models(self):
         from ui.model_catalog_controller import ModelCatalogController
+        from ui.pages.video_creation_page import VideoCreationPage
+        video_models = [
+            'MiniMax-H3', 'muse（按秒计费）', 'video-v2',
+            'video-v2-480P（按条计费）', 'video-v2-480P（按秒计费）',
+            'video-v2-720P（按秒计费）', 'video-v2-fast', 'video-v2-特价版',
+            'video-v3', 'video-v3-480p', 'video-v3-720P（按条计费）',
+            'video-v3-flash-480p', 'video-v3-flash-720p', 'video-v3-特价版', 'wan-3-480',
+        ]
+        image_models = [
+            'gpt-image-2', 'gpt-image-2-cf', 'gpt-image-2.5-flare',
+            'gpt-image-2.5-flare-cf', 'gpt-image-2.5-sunburst', 'gpt-image-2.5-sunburst-cf',
+            'gpt-image-2.6-cf', 'gpt-image-2.6-flare', 'gpt-image-2.6-sunburst',
+            'grok-imagine-image', 'grok-imagine-image-edit',
+            'Nano Banana 2', 'Nano Banana 2.1', 'Nano Banana Pro',
+            'Seedream 5.0 Pro', 'Seedream 5.5',
+        ]
+        records = [dict(id=model, supported_endpoint_types=['openai-video']) for model in video_models]
+        records.extend(dict(id=model, supported_endpoint_types=['openai']) for model in image_models)
+        self.assertEqual(len(video_models), 15)
+        self.assertEqual(len(records), 31)
+        with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
+            server.routes['/v1/models'] = (200, {'data': records})
+            self.config.config['api'].update(base_url=server.base, api_key='fixture-key')
+            controller = ModelCatalogController(self.config, lambda *_: None, auto_sync=False)
+            page = VideoCreationPage(self.config)
+            controller.changed.connect(page.refresh_catalog)
+            try:
+                self.assertEqual(controller.snapshot(), {})
+                self.assertEqual(page.model_combo.count(), 0)
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertEqual(set(controller.snapshot()), set(video_models + image_models))
+                self.assertEqual([
+                    page.model_combo.itemData(index) for index in range(page.model_combo.count())
+                ], video_models)
+                h3_index = page.model_combo.findData('MiniMax-H3')
+                self.assertGreaterEqual(h3_index, 0)
+                page.model_combo.setCurrentIndex(h3_index)
+                self.assertEqual(page.model_combo.currentData(), 'MiniMax-H3')
+                self.assertTrue(page._model_supported())
+                self.assertTrue(page._model_protocol_known('MiniMax-H3'))
+                for unreturned in ('muse', 'wan-3.0', 'video-v1', 'grok-imagine-1.5-video'):
+                    self.assertNotIn(unreturned, controller.snapshot())
+                    self.assertEqual(page.model_combo.findData(unreturned), -1)
+
+                server.routes['/v1/models'] = (200, {'data': records[1:]})
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertNotIn('MiniMax-H3', controller.snapshot())
+                self.assertEqual(page.model_combo.findData('MiniMax-H3'), -1)
+                self.assertEqual([
+                    page.model_combo.itemData(index) for index in range(page.model_combo.count())
+                ], video_models[1:])
+
+                server.routes['/v1/models'] = (200, {'data': []})
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertEqual(controller.snapshot(), {})
+                self.assertEqual(page.model_combo.count(), 0)
+                self.assertFalse(page._model_supported())
+            finally:
+                controller.shutdown()
+                wait_until(lambda: not controller.jobs.busy)
+                controller.deleteLater()
+                page.deleteLater()
+
+    def test_sync_failure_without_matching_cache_reports_empty_catalog(self):
+        from ui.model_catalog_controller import ModelCatalogController
+        from ui.pages.video_creation_page import VideoCreationPage
         with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
             server.routes['/v1/models'] = (503, {'error': 'offline fixture'})
             self.config.config['api'].update(base_url=server.base, api_key='fixture-key')
             controller = ModelCatalogController(self.config, lambda *_: None, auto_sync=False)
+            page = VideoCreationPage(self.config)
+            controller.changed.connect(page.refresh_catalog)
             messages = []
             controller.sync_finished.connect(lambda *args: messages.append(args))
             try:
                 controller.refresh()
                 wait_until(lambda: not controller.jobs.busy)
                 self.assertTrue(messages)
-                self.assertIn('内置目录', messages[-1][2])
+                self.assertIn('暂无可用模型', messages[-1][2])
+                self.assertNotIn('内置目录', messages[-1][2])
                 self.assertNotIn('离线缓存', messages[-1][2])
+                self.assertFalse(messages[-1][0])
+                self.assertEqual(messages[-1][1], 0)
+                self.assertEqual(controller.snapshot(), {})
+                self.assertEqual(page.model_combo.count(), 0)
+                self.assertFalse(page._model_supported())
             finally:
                 controller.shutdown()
                 wait_until(lambda: not controller.jobs.busy)
                 controller.deleteLater()
+                page.deleteLater()
 
     def test_workspace_and_settings_share_dynamic_capabilities(self):
         from ui.main_window import MainWindow
@@ -618,6 +696,8 @@ class ModelUiTests(unittest.TestCase):
 
     def test_catalog_refresh_during_batch_is_applied_after_completion(self):
         from core.api_client import ApiClient
+        from core.line_routing import normalize_base_url
+        from core.model_catalog import ModelCatalog
         from test_pool_execution import PoolServer
         from ui.main_window import MainWindow
         root = Path(self.temp.name).resolve()
@@ -632,11 +712,19 @@ class ModelUiTests(unittest.TestCase):
             self.config.config['api'].update(base_url=server.base, api_key='fixture-key')
             self.config.save_config()
             server.processing_seconds = .4
+            metadata.routes['/models'] = (200, {'data': [{'id': 'video-v3'}]})
+            client = ApiClient(metadata.base, 'fixture-key')
+            try:
+                catalog = ModelCatalog(self.config.path, normalize_base_url(server.base), 'fixture-key')
+                self.assertEqual(set(catalog.refresh(client)), {'video-v3'})
+            finally:
+                client.close()
             metadata.routes['/models'] = (200, {'data': [{'id': 'video-v3-480p'}]})
             window = MainWindow(self.config, network_time=False)
             workspace = window.workspace_page
             self.config.config['workspace']['poll_interval'] = .01
             try:
+                wait_until(lambda: not window.model_catalog.jobs.busy)
                 wait_until(lambda: len(workspace.queue_panel._tasks) == 1)
                 with patch.object(workspace, '_choose_unmatched_policy', return_value='仍提交文生视频'):
                     workspace.start_button.click()

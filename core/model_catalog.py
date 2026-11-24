@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import time
+import unicodedata
 from urllib.parse import urlparse
 
 
@@ -45,21 +46,20 @@ def _unique(values):
 
 
 def _base_family(model):
-    value = str(model or '').strip().replace('（', '(').replace('）', ')')
-    normalized = value.casefold()
-    if value == 'MiniMax-H3' or value.startswith('MiniMax-H3(') or value.startswith('MiniMax-H3-'):
+    normalized = unicodedata.normalize('NFKC', str(model or '')).strip().casefold()
+    if re.match(r'^minimax-h3(?:$|[-(])', normalized):
         return 'MiniMax-H3'
-    if value == 'grok-imagine-1.5-video':
-        return value
+    if normalized == 'grok-imagine-1.5-video':
+        return normalized
     if re.match(r'^seedance(?:$|[-_.0-9])', normalized) or normalized in {'sd-2.5', 'sd2.5'}:
         return 'video-v3'
     if normalized in {'muse', 'muse(按秒计费)', 'wan-3.0', 'wan-3-480'}:
         return 'video-v3'
-    if re.match(r'^video-v1(?:$|[-(])', value):
+    if re.match(r'^video-v1(?:$|[-(])', normalized):
         return 'video-v1'
-    if re.match(r'^video-v2(?:$|[-(])', value):
+    if re.match(r'^video-v2(?:$|[-(])', normalized):
         return 'video-v2'
-    if re.match(r'^video-v3(?:$|[-(])', value):
+    if re.match(r'^video-v3(?:$|[-(])', normalized):
         return 'video-v3'
     return ''
 
@@ -71,11 +71,6 @@ def classify_model(model_id, endpoint_types=()):
         return 'unknown'
     candidate = re.sub(r'-pack$', '', value, flags=re.I)
     if _base_family(candidate):
-        return 'video'
-    # Wan is intentionally not a built-in model, but a live catalog may still
-    # advertise this identifier.  Keep classification stable without making it
-    # appear in the offline picker or assigning it a guessed protocol family.
-    if candidate.casefold() == 'wan-3.0':
         return 'video'
     if _IMAGE_MODEL_RE.search(candidate):
         return 'image'
@@ -161,7 +156,7 @@ def _defaults(family, model=''):
         return dict(resolutions=resolutions, ratios=('16:9', '9:16', '1:1', '4:3', '3:4', '21:9'), durations=(5, 10, 15),
                     audio=True, seed=False, max_images=9, max_videos=3, max_audios=3, protocol_known=True)
     if family == 'video-v3':
-        normalized = str(model or '').strip().replace('（', '(').replace('）', ')').casefold()
+        normalized = unicodedata.normalize('NFKC', str(model or '')).strip().casefold()
         if normalized == 'muse':
             durations = tuple(range(4, 11))
         elif normalized == 'muse(按秒计费)':
@@ -267,8 +262,8 @@ def _record_from_upstream(row):
         endpoint_types = [endpoint_types]
     endpoint_types = [item.strip() for item in endpoint_types or () if isinstance(item, str) and item.strip()] if isinstance(endpoint_types, (list, tuple)) else []
     explicit_kind = str(row.get('kind') or row.get('type') or '').strip().lower()
-    if family == 'video-v3':
-        # Known V3 identifiers are video models even when a provider's generic
+    if _base_family(base_model):
+        # Known video identifiers are video models even when a provider's generic
         # metadata labels the row incorrectly.
         kind = 'video'
     elif {item.lower() for item in endpoint_types} & _VIDEO_ENDPOINTS:
@@ -398,8 +393,8 @@ class ModelCatalog:
                     # A read-only cache is still usable; the next refresh can retry migration.
                     pass
         except Exception:
-            self._models = self._with_line_defaults(builtin_models())
-            self.source = 'builtin'
+            self._models = {}
+            self.source = 'empty'
             self.fetched_at = 0
             self.expired = False
 
@@ -485,6 +480,9 @@ class ModelCatalog:
             return self.snapshot()
         except Exception as error:
             self.last_error = _redact_error(error, self.api_key)
+            if not self._models:
+                self.log('模型目录同步失败，暂无可用模型，请重新同步', 'warning')
+                return self.snapshot()
             fallback = '离线缓存' if self.source in {'cache', 'upstream'} else '内置模型目录'
             self.log(f'模型目录同步失败，当前使用{fallback}', 'warning')
             return self.snapshot()

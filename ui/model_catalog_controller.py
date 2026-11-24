@@ -235,7 +235,7 @@ class ModelCatalogController(QObject):
             details = [tr('线路 {line}：{count} 个').format(line=self._line_name(identity), count=count)
                        for identity, count in succeeded]
             if failures:
-                fallbacks = {'cache': [], 'builtin': [], 'upstream': []}
+                fallbacks = {'cache': [], 'builtin': [], 'upstream': [], 'empty': []}
                 for identity, _ in failures:
                     candidate = self._catalogs[identity]
                     fallbacks.setdefault(candidate.source, []).append(self._line_name(identity))
@@ -246,6 +246,8 @@ class ModelCatalogController(QObject):
                     fallback_details.append(tr('内置目录：{lines}').format(lines='、'.join(fallbacks['builtin'])))
                 if fallbacks['upstream']:
                     fallback_details.append(tr('本次拉取结果：{lines}').format(lines='、'.join(fallbacks['upstream'])))
+                if fallbacks['empty']:
+                    fallback_details.append(tr('暂无可用模型，请重新同步：{lines}').format(lines='、'.join(fallbacks['empty'])))
                 fallback_text = '；'.join(fallback_details)
                 if details:
                     message = tr('已同步：{details}；{failure_count} 条线路失败，当前使用：{fallbacks}').format(
