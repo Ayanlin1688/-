@@ -218,7 +218,8 @@ class EcommerceManagerTests(unittest.TestCase):
         self.assertFalse(self.manager._can_switch(EcommerceImageError('rejected', 400)))
         self.assertFalse(self.manager._can_switch(EcommerceImageError('connection failed')))
 
-    def test_distinct_chat_and_image_lines_thinking_and_redaction(self):
+    def test_builtin_chat_and_image_lines_thinking_and_redaction(self):
+        from core.builtin_relay import BUILTIN_RELAY
         with tempfile.TemporaryDirectory() as temporary:
             config = ConfigManager(Path(temporary) / 'config.json')
             config.config = dict(
@@ -242,17 +243,17 @@ class EcommerceManagerTests(unittest.TestCase):
                 ['douyin'], '商品', '商品信息', 'zh', 1, 0, '1:1', '3:4', '1K', thinking=True)
         analysis_call = self.analysis.call_args
         self.assertEqual(analysis_call.args[:3],
-                         ('https://chat.example/v1', 'chat-secret', 'override-analysis'))
+                         (BUILTIN_RELAY['base_url'], 'active-secret', 'override-analysis'))
         self.assertTrue(analysis_call.kwargs['thinking'])
         self.assertTrue(callable(analysis_call.kwargs['on_reasoning']))
         image_call = self.image.call_args
         self.assertEqual(image_call.args[:3],
-                         ('https://image.example/v1', 'image-secret', 'override-image'))
+                         (BUILTIN_RELAY['base_url'], 'active-secret', 'override-image'))
         self.assertTrue(self.store.get_group(group_id)['config']['thinking'])
         self.assertNotIn('chat-secret', json.dumps(self.store.get_group(group_id), ensure_ascii=False))
         self.assertNotIn('image-secret', json.dumps(self.store.get_group(group_id), ensure_ascii=False))
         self.assertNotIn('active-secret', json.dumps(self.store.get_group(group_id), ensure_ascii=False))
-        for secret in ('chat-secret', 'image-secret'):
+        for secret in ('active-secret',):
             self.assertNotIn(secret, manager._clean('failure: ' + secret))
 
     def test_disabled_model_pools_use_only_the_selected_models(self):
@@ -1436,7 +1437,8 @@ class EcommerceConfigTests(unittest.TestCase):
                                  task_strategy={'max_concurrency': 2})
             manager = EcommerceImageManager.build_from_config(config)
             self.assertEqual(manager.output_root.name, 'primary')
-            self.assertEqual((manager.base_url, manager.api_key), ('offline-base', TEST_KEY))
+            from core.builtin_relay import BUILTIN_RELAY
+            self.assertEqual((manager.base_url, manager.api_key), (BUILTIN_RELAY['base_url'], TEST_KEY))
             self.assertEqual((manager.analysis_model, manager.image_model), ('analysis-override', 'image-override'))
             self.assertEqual(manager.concurrency, 2)
             config.config['paths']['output'] = ''

@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Iterable
 
+from .builtin_relay import BUILTIN_RELAY, ensure_builtin_relay, set_builtin_api_key
 from .history_store import HistoryStore
 from .ecommerce.persistence import EcommerceImageStore
 from .model_catalog import normalize_model_id
@@ -61,9 +62,9 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "seed": "",
     },
     "api": {
-        "base_url": "https://api.kkone.vip/v1",
+        "base_url": BUILTIN_RELAY["base_url"],
         "api_key": "",
-        "upload_url": "https://video.kkone.vip/api/uploads",
+        "upload_url": BUILTIN_RELAY["upload_url"],
         "upload_api_key": "",
         "auto_upload_missing": True,
     },
@@ -311,6 +312,7 @@ class ConfigManager:
                 if isinstance(default, dict) and key in raw and not isinstance(raw[key], dict):
                     raw[key] = copy.deepcopy(default)
             self.config = _deep_merge(DEFAULT_CONFIG, raw)
+            relay_changed = ensure_builtin_relay(self.config)
             appearance = self.config['appearance']
             if appearance.get('theme') not in ('auto', 'light', 'dark'):
                 appearance['theme'] = 'auto'
@@ -413,6 +415,12 @@ class ConfigManager:
                     self.load_error += f'；原文件已备份为 {backup.name}'
             except OSError:
                 pass
+        changed = ensure_builtin_relay(self.config)
+        if not self.load_error and (changed or locals().get('relay_changed', False)):
+            try:
+                self.save_config()
+            except OSError:
+                pass
         return copy.deepcopy(self.config)
 
     def save_config(self, config: dict[str, Any] | None = None) -> None:
@@ -445,6 +453,8 @@ class ConfigManager:
                 target[key] = child
             target = child
         target[keys[-1]] = value
+        if keys == ('api', 'api_key'):
+            set_builtin_api_key(self.config, value)
         for key, alias in DIRECTORY_ALIASES:
             if keys == ('paths', key):
                 self.config[alias] = value

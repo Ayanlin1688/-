@@ -1067,4 +1067,17 @@ EN.update({
         'This model does not support this parameter; it is not sent',
     '此模型未提供此参数的可选值': 'This model provides no options for this parameter',
     '支持': 'Supported',
+    '地址已内置，无需填写': 'The address is built in; no configuration is needed',
+    '内置中转站 · aigcjiance  ·  已内置  ·  视频 / 文本 / 生图':
+        'Built-in relay · aigcjiance  ·  Built in  ·  Video / Text / Image',
+    '线路状态': 'Connection status',
+    '内置线路': 'Built-in connection',
+    '检查 API Key 的连接状态': 'Check the API key connection',
+    'API Key 已生效': 'API key is active',
+    '鉴权失败，请检查 API Key': 'Authentication failed; check the API key',
+    '请求受限，请稍后重试': 'Request limited; try again later',
+    '服务暂时不可用，请稍后重试': 'Service unavailable; try again later',
+    '连接失败，请检查网络或模型配置': 'Connection failed; check network or model settings',
+    '内置上传凭据缺失，请联系维护者': 'Built-in upload credentials are missing; contact the maintainer',
+    '参考素材上传鉴权失败，请联系维护者': 'Upload authentication failed; contact the maintainer',
 })

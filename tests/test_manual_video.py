@@ -422,7 +422,8 @@ class ManualVideoTests(unittest.TestCase):
         uploader.upload_images.return_value = ['https://upload.example/veo-reference.png']
         task = self._tasks(model='veo-3', refs={'images': [str(image)]})[0]
 
-        with mock.patch('core.image_uploader.ImageUploader.from_config', return_value=uploader) as make_uploader:
+        with mock.patch('core.image_uploader.ImageUploader.from_config', return_value=uploader) as make_uploader, \
+                mock.patch('core.manual_video.resolve_line', return_value=dict(self.config.config['api'])):
             result = self.manager.run_tasks([task])[0]
 
         self.assertEqual(result['status'], 'succeeded')
@@ -755,7 +756,8 @@ class ManualVideoTests(unittest.TestCase):
         self.config.config['api']['base_url'] = f'http://127.0.0.1:{server.server_port}/v1'
         v1 = self._tasks(model='video-v1')[0]
         v2 = self._tasks(model='video-v2')[0]
-        results = self.manager.run_tasks([v1, v2])
+        with mock.patch('core.manual_video.resolve_line', return_value=dict(self.config.config['api'])):
+            results = self.manager.run_tasks([v1, v2])
         self.assertEqual([item['status'] for item in results], ['succeeded', 'succeeded'])
         posts = [path for method, path, _ in _OpenAIHandler.requests_seen if method == 'POST']
         # The manager intentionally runs independent tasks concurrently; the
@@ -810,7 +812,8 @@ class ManualVideoTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         self.config.config['api']['base_url'] = f'http://127.0.0.1:{server.server_port}/v1'
         task = self._tasks(model='veo-3')[0]
-        result = self.manager.run_tasks([task])[0]
+        with mock.patch('core.manual_video.resolve_line', return_value=dict(self.config.config['api'])):
+            result = self.manager.run_tasks([task])[0]
         self.assertEqual(result['status'], 'succeeded')
         self.assertEqual(result['protocol'], 'gemini')
         self.assertEqual(Path(result['file_path']).read_bytes(), MP4)

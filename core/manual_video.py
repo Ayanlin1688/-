@@ -721,6 +721,10 @@ class ManualVideoManager:
             raise ManualVideoError('任务已取消', category='cancelled')
         except ManualVideoError:
             raise
+        except RequestError as error:
+            if str(error) == '内置上传凭据缺失，请联系维护者':
+                raise ManualVideoError(str(error), category='configuration') from None
+            raise ManualVideoError('参考图片上传失败，请稍后重试', category='reference', retryable=True) from None
         except Exception:
             raise ManualVideoError('参考图片上传失败，请检查图床线路后重试', category='reference', retryable=True) from None
         if len(uploaded) != len(local) or any(not isinstance(url, str) or not url.strip() for url in uploaded):
@@ -745,6 +749,12 @@ class ManualVideoManager:
             raise ManualVideoError('任务已取消', category='cancelled') from None
         except ManualVideoError:
             raise
+        except RequestError as error:
+            if str(error) == '内置上传凭据缺失，请联系维护者':
+                raise ManualVideoError(str(error), category='configuration') from None
+            if error.status_code in (401, 403):
+                raise ManualVideoError('参考素材上传鉴权失败，请联系维护者', category='reference') from None
+            raise ManualVideoError('参考素材上传失败，请稍后重试', category='reference', retryable=True) from None
         except Exception:
             raise ManualVideoError('参考素材上传失败，请检查素材上传线路后重试', category='reference', retryable=True) from None
         finally:

@@ -34,7 +34,7 @@ class UploadFixTests(unittest.TestCase):
                     captured.append((filename, stream.read(), content_type))
                     return response(200, {'url': 'https://fixture.test/media'})
                 session = Mock(); session.request.side_effect = send
-                client = ImageUploader('https://fixture.test/upload', session=session)
+                client = ImageUploader('https://fixture.test/upload', 'fixture-upload-token', session=session)
                 with patch('core.image_uploader.normalized_reference_path') as normalize:
                     self.assertEqual(client.upload_file(path, kind=kind), 'https://fixture.test/media')
                 normalize.assert_not_called()
@@ -54,7 +54,7 @@ class UploadFixTests(unittest.TestCase):
                     return response(200, {'url': 'https://fixture.test/media'})
 
                 session = Mock(); session.request.side_effect = send
-                client = ImageUploader('https://fixture.test/upload', session=session)
+                client = ImageUploader('https://fixture.test/upload', 'fixture-upload-token', session=session)
                 self.assertEqual(client.upload_file(path, kind=kind), 'https://fixture.test/media')
                 self.assertEqual(calls, [expected])
                 client.close()
@@ -65,14 +65,14 @@ class UploadFixTests(unittest.TestCase):
             path = Path(directory) / '片段.mp4'; path.write_bytes(b'media')
             for status in (400, 401, 403, 413, 415, 422, 429):
                 session = Mock(); session.request.return_value = response(status, {'error': 'rejected'})
-                client = ImageUploader('https://fixture.test/upload', session=session)
+                client = ImageUploader('https://fixture.test/upload', 'fixture-upload-token', session=session)
                 with self.assertRaises(RequestError):
                     client.upload_file(path, kind='videos')
                 self.assertEqual(session.request.call_count, 1)
                 client.close()
             for url in ('file:///private.mp4', 'https:', '', 'javascript:alert(1)'):
                 session = Mock(); session.request.return_value = response(200, {'url': url})
-                client = ImageUploader('https://fixture.test/upload', session=session)
+                client = ImageUploader('https://fixture.test/upload', 'fixture-upload-token', session=session)
                 with self.assertRaises(RequestError):
                     client.upload_file(path, kind='videos')
                 self.assertEqual(session.request.call_count, 1)
@@ -83,14 +83,14 @@ class UploadFixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / '片段.mp4'; path.write_bytes(b'media')
             for status, payload, expected in (
-                (401, {'error': 'unauthorized'}, '参考素材上传鉴权失败：上传 Token 与生成 API Key 不同，请在设置中填写图床上传 Token'),
+                (401, {'error': 'unauthorized'}, '参考视频上传鉴权失败，请联系维护者'),
                 (403, {'error': 'forbidden'}, '上传鉴权失败'),
                 (413, {'error': 'payload too large'}, '200MB'),
                 (503, {'error': 'service unavailable'}, '服务暂时不可用'),
             ):
                 session = Mock()
                 session.request.side_effect = [response(status, payload)] * (2 if status == 503 else 1)
-                client = ImageUploader('https://fixture.test/upload', session=session)
+                client = ImageUploader('https://fixture.test/upload', 'fixture-upload-token', session=session)
                 with self.subTest(status=status), self.assertRaises(RequestError) as caught:
                     client.upload_file(path, kind='videos')
                 self.assertIn(expected, str(caught.exception))
@@ -101,7 +101,7 @@ class UploadFixTests(unittest.TestCase):
         from core.http_client import Cancelled, RequestError
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / '旁白.wav'; path.write_bytes(b'media')
-            client = ImageUploader('https://fixture.test/upload')
+            client = ImageUploader('https://fixture.test/upload', 'fixture-upload-token')
             with patch.object(client, '_upload_once', side_effect=[RequestError('network', retry_safe=True), 'https://fixture.test/media']) as upload, patch('core.image_uploader.time.sleep'):
                 self.assertEqual(client.upload_file(path, kind='audios'), 'https://fixture.test/media')
                 self.assertEqual(upload.call_count, 2)
@@ -154,7 +154,7 @@ class UploadFixTests(unittest.TestCase):
             session = Mock()
             session.request.side_effect = [requests.exceptions.ReadTimeout('read timeout'),
                                            requests.exceptions.ReadTimeout('read timeout')]
-            client = ImageUploader('https://fixture.test/upload', session=session)
+            client = ImageUploader('https://fixture.test/upload', 'fixture-upload-token', session=session)
             with patch('core.image_uploader.time.sleep'), self.assertRaises(RequestError):
                 client.upload_file(path, kind='videos')
             self.assertEqual(session.request.call_count, 2)
@@ -185,6 +185,22 @@ class UploadFixTests(unittest.TestCase):
             self.assertEqual(headers['Authorization'], 'Bearer upload-token')
             self.assertNotIn('video-key', str(headers))
 
+    def test_missing_upload_token_fails_before_any_request(self):
+        from core.http_client import RequestError
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'fixture.png'
+            path.write_bytes(b'fixture-image')
+            session = Mock()
+            manager = Mock()
+            manager.config = {'api': {'api_key': 'fixture-generation-key', 'upload_api_key': ''}}
+            client = ImageUploader.from_config(manager, session=session)
+            with self.assertRaisesRegex(RequestError, '内置上传凭据缺失，请联系维护者'):
+                client.upload_image(path)
+            with self.assertRaisesRegex(RequestError, '内置上传凭据缺失，请联系维护者'):
+                client.upload_file(path)
+            session.request.assert_not_called()
+            client.close()
+
     def test_media_upload_does_not_retry_four_xx_auth_response(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / '中文图片.png'; path.write_bytes(b'image-contents')
@@ -199,7 +215,7 @@ class UploadFixTests(unittest.TestCase):
             with self.assertRaises(RequestError) as caught:
                 client.upload_image(path)
             self.assertEqual(str(caught.exception),
-                             '参考素材上传鉴权失败：上传 Token 与生成 API Key 不同，请在设置中填写图床上传 Token')
+                             '参考素材上传鉴权失败，请联系维护者')
             self.assertEqual(len(calls), 1)
             _, url, headers, timeout, data = calls[0]
             self.assertEqual(url, 'https://configured/upload')

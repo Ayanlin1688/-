@@ -11,6 +11,9 @@ import time
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+from urllib.parse import urlsplit
+
+import requests
 
 from core.ecommerce.image_client import EcommerceImageError, ImageResult
 from core.manual_image import ManualImageError, ManualImageManager, ManualImageStore
@@ -77,6 +80,25 @@ class ManualImageTests(unittest.TestCase):
             },
         )
         self.callbacks = []
+        # The production resolver always selects the built-in endpoint. Keep
+        # this module's protocol fixtures strictly on their local HTTP server.
+        resolver = mock.patch('core.manual_image.resolve_line',
+                              side_effect=lambda config, _capability: dict(config['api']))
+        resolver.start()
+        self.addCleanup(resolver.stop)
+        original_request = requests.sessions.Session.request
+        self.nonlocal_requests = []
+
+        def local_request(session, method, url, *args, **kwargs):
+            parts = urlsplit(url)
+            if parts.scheme != 'http' or parts.hostname != '127.0.0.1':
+                self.nonlocal_requests.append((method, url))
+                raise AssertionError('manual image tests permit only local HTTP requests')
+            return original_request(session, method, url, *args, **kwargs)
+
+        network_guard = mock.patch.object(requests.sessions.Session, 'request', local_request)
+        network_guard.start()
+        self.addCleanup(network_guard.stop)
         self.manager = ManualImageManager(self.config, self.store,
                                           on_task=lambda item: self.callbacks.append(item))
 
@@ -84,6 +106,7 @@ class ManualImageTests(unittest.TestCase):
         self.manager.close()
         self.store.close()
         self.temp.cleanup()
+        self.assertEqual(self.nonlocal_requests, [], 'unexpected non-local request attempted')
 
     def _tasks(self, count=1, model='fixture-image', refs=()):
         return self.manager.prepare_tasks(

@@ -4,6 +4,7 @@ import mimetypes
 import json
 from pathlib import Path
 from urllib.parse import quote, urlsplit
+from .builtin_relay import BUILTIN_RELAY
 from .http_client import HttpClient, RequestError, extract, objects
 from .model_catalog import family_for
 from .model_parameters import GROK, H3, V3_MODELS, validate_task_parameters, model_prompt
@@ -160,7 +161,7 @@ def _clean_model_record(row, wire_id=None):
 
 
 class ApiClient(HttpClient):
-    def __init__(self, base_url='https://api.kkone.vip/v1', api_key='', debug_mode=False, log_secrets=(), **kwargs):
+    def __init__(self, base_url=BUILTIN_RELAY['base_url'], api_key='', debug_mode=False, log_secrets=(), **kwargs):
         self.log_secrets = tuple(log_secrets)
         super().__init__(api_key, **kwargs)
         self.base_url = base_url.strip().rstrip('/')

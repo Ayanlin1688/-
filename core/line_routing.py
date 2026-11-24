@@ -4,6 +4,8 @@ from __future__ import annotations
 from copy import deepcopy
 from urllib.parse import urlsplit, urlunsplit
 
+from .builtin_relay import BUILTIN_RELAY
+
 
 CAPABILITIES = ('video', 'chat', 'image')
 _LINE_FIELDS = ('base_url', 'api_key', 'upload_url', 'upload_api_key')
@@ -24,7 +26,8 @@ def _active_line(config):
     line = deepcopy(api) if isinstance(api, dict) else {}
     for field in _LINE_FIELDS:
         line.setdefault(field, '')
-    line['base_url'] = normalize_base_url(line.get('base_url'))
+    line['base_url'] = BUILTIN_RELAY['base_url']
+    line['upload_url'] = BUILTIN_RELAY['upload_url']
     line['source'] = 'active'
     return line
 
@@ -32,27 +35,6 @@ def _active_line(config):
 def resolve_line(config, capability):
     """Return the active API or an enabled station selected for a capability."""
     config = config if isinstance(config, dict) else {}
-    routing = config.get('line_routing', {})
-    station_id = routing.get(capability, 'active') if isinstance(routing, dict) else 'active'
-    if not station_id or station_id == 'active':
-        return _active_line(config)
-
-    stations = config.get('stations', [])
-    if isinstance(stations, dict):
-        candidates = stations.values()
-    elif isinstance(stations, (list, tuple)):
-        candidates = stations
-    else:
-        candidates = ()
-    for station in candidates:
-        if not isinstance(station, dict):
-            continue
-        if station.get('id') != station_id or not station.get('enabled'):
-            continue
-        line = {field: station.get(field) or '' for field in _LINE_FIELDS}
-        line['base_url'] = normalize_base_url(line['base_url'])
-        line['source'] = str(station_id)
-        return line
     return _active_line(config)
 
 

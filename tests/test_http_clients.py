@@ -162,9 +162,9 @@ class HttpTests(unittest.TestCase):
         self.assertEqual(upload_credentials(dict(api_key='provider-key', upload_api_key='upload-token')),
                          (DEFAULT_UPLOAD_URL, 'upload-token'))
         self.assertEqual(upload_credentials(dict(api_key='provider-key', upload_url='https://custom.invalid/upload')),
-                         ('https://custom.invalid/upload', ''))
+                         (DEFAULT_UPLOAD_URL, ''))
         self.assertEqual(upload_credentials(dict(api_key='provider-key', upload_url='https://custom.invalid/upload', upload_api_key='image-key')),
-                         ('https://custom.invalid/upload', 'image-key'))
+                         (DEFAULT_UPLOAD_URL, 'image-key'))
 
     def test_default_upload_host_never_falls_back_to_generation_key(self):
         from core.http_client import RequestError
@@ -179,10 +179,7 @@ class HttpTests(unittest.TestCase):
             uploader = ImageUploader.from_config(manager, session=session)
             with self.assertRaises(RequestError):
                 uploader.upload_file(path, kind='videos')
-            headers = session.request.call_args.kwargs['headers']
-            self.assertNotIn('Authorization', headers)
-            self.assertNotIn('X-Upload-Token', headers)
-            self.assertEqual(session.request.call_count, 1)
+            session.request.assert_not_called()
             uploader.close()
 
     def test_all_requests_use_connect_and_read_timeouts(self):
@@ -431,7 +428,7 @@ class HttpTests(unittest.TestCase):
             root = Path(temp)
             good = root / '好.png'; good.write_bytes(b'good-image')
             bad = root / '坏.png'; bad.write_bytes(b'bad-image')
-            uploader = ImageUploader(server.base + '/upload', log=lambda *args: None)
+            uploader = ImageUploader(server.base + '/upload', 'fixture-upload-token', log=lambda *args: None)
             urls = uploader.upload_images([good, bad, good])
             self.assertEqual(urls, [server.base + '/image.png', None, server.base + '/image.png'])
             self.assertIn(b'name="files"', server.calls[0][2])

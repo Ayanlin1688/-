@@ -25,6 +25,7 @@ from core.i18n import translate_text, tr
 from ..i18n_helpers import register_item_sources, retranslate_tree, translate_multiline
 from core.api_errors import classify_connection_error, classify_http_error
 from core.line_routing import normalize_base_url, resolve_line
+from core.builtin_relay import ensure_builtin_relay, set_builtin_api_key
 from core.line_probe import probe_line, probe_upload, looks_like_upload_token, valid_http_url
 from core.model_catalog import classify_model, normalize_model_id
 from ..components.model_options import apply_model_options
@@ -307,7 +308,7 @@ class SettingsPage(QWidget):
         self.setObjectName("settingsPage")
         self.config_manager = config_manager
         self.log_callback = log_callback
-        self._sanitize_upload_fields_once()
+        ensure_builtin_relay(self.config_manager.config)
         self.jobs = BackgroundJobs(self)
         self.jobs.log_message.connect(self.log_callback)
         # 模型同步提示单例：同一时刻最多一条；连续触发合并为最新一条（1.5s 防抖）。
@@ -327,19 +328,9 @@ class SettingsPage(QWidget):
         self._station_nav_buttons = {}
         self._station_page_key_fields = {}
         self.page_stack = QStackedWidget()
-        # —— 服务线路页 ——
-        self.root = self._make_page('stations')
-        self._page_title(self.root, '中转站', '每个中转站独立成一页；左侧导航可直达；「设为当前」后任务走该线路')
-        self._build_stations()
-        self.root.addStretch(1)
-        # —— 新增中转站页（共用编辑器） ——
-        self.root = self._make_page('station-new')
-        self._page_title(self.root, '新增中转站', '填写后保存即可；也可从「中转站管理」一键保存当前 API 配置')
-        self._build_station_editor_page()
-        self.root.addStretch(1)
         # —— 设置各分类页 ——
         self.root = self._make_page('api')
-        self._page_title(self.root, '当前线路', '任务提交使用此线路；切换中转站后自动同步')
+        self._page_title(self.root, '当前线路', '地址已内置，无需填写')
         self._build_api(); self.root.addStretch(1)
         self.root = self._make_page('pool')
         self._page_title(self.root, '模型池', '多模型调度、故障转移与健康状态')
@@ -376,7 +367,7 @@ class SettingsPage(QWidget):
         self.rail_scroll.setWidget(self.rail)
         shell.addWidget(self.rail_scroll)
         shell.addWidget(self.page_stack, 1)
-        self._switch_page('stations', highlight=True)
+        self._switch_page('api', highlight=True)
         self.pool_timer = QTimer(self)
         self.pool_timer.setInterval(1000)
         self.pool_timer.timeout.connect(self.refresh_pool_state)
@@ -412,7 +403,7 @@ class SettingsPage(QWidget):
         index = self.page_stack.currentIndex()
         if 0 <= index < len(self._page_order):
             return self._page_order[index]
-        return 'stations'
+        return 'api'
 
     def _switch_page(self, key, highlight=True):
         if key not in self._page_order:
@@ -496,18 +487,6 @@ class SettingsPage(QWidget):
         layout.addSpacing(16)
         # —— 网络与数据：中转站管理 + 每站一条 + 当前线路 + GitHub 同步 ——
         add_head('网络与数据')
-        add_entry('中转站管理', 'stations')
-        self._station_nav_layout = QVBoxLayout(); self._station_nav_layout.setSpacing(4)
-        layout.addLayout(self._station_nav_layout)
-        self._station_nav_add = QPushButton(tr('+ 新增中转站'))
-        self._station_nav_add.setObjectName('stationNavButton')
-        self._station_nav_add.setCursor(Qt.PointingHandCursor)
-        self._station_nav_add.setMinimumHeight(32)
-        self._station_nav_add.clicked.connect(lambda: self._open_station_editor(None))
-        layout.addWidget(self._station_nav_add)
-        self._page_buttons['station-new'] = self._station_nav_add
-        self._station_nav_buttons = {}
-        self._sync_station_nav()
         add_entry('当前线路', 'api')
         add_entry('GitHub 同步', 'sync')
         layout.addSpacing(16)
@@ -984,8 +963,8 @@ class SettingsPage(QWidget):
                 return
             active = self.config_manager.config.get('stations_active', '')
             name = next((s.get('name') for s in self._stations() if s.get('id') == active and active), '')
-            group.titleLabel.setText(tr('当前线路 · {name}').format(name=name) if name else tr('当前线路'))
-            group.titleLabel.setToolTip(tr('此处编辑的是当前使用的中转站连接参数；修改会自动回写该中转站'))
+            group.titleLabel.setText(tr('当前线路'))
+            group.titleLabel.setToolTip(tr('地址已内置，无需填写'))
         except Exception:
             pass
 
@@ -998,6 +977,11 @@ class SettingsPage(QWidget):
         edit.setMinimumWidth(240)
         if path == ('api', 'base_url'):
             edit.editingFinished.connect(self._save_normalized_base_url)
+        elif path == ('api', 'api_key'):
+            def save_key(value):
+                set_builtin_api_key(self.config_manager.config, value)
+                self.config_manager.update(path, value)
+            edit.textChanged.connect(save_key)
         else:
             edit.textChanged.connect(lambda v: self.config_manager.update(path, v))
         host = QWidget()
@@ -1020,8 +1004,11 @@ class SettingsPage(QWidget):
             reveal.clicked.connect(lambda: self._toggle_secret(edit, reveal))
             row.addWidget(reveal)
         if path == ("api", "api_key"):
+            save = PushButton(tr('保存'))
+            save.clicked.connect(lambda: self.config_manager.update(path, edit.text()))
+            row.addWidget(save)
             self.test_button = PushButton(FIF.CONNECT, tr('测试连接'))
-            self.test_button.setToolTip(tr('分别检查视频、文本和图片 API；上传 Token 未配置时跳过上传测试'))
+            self.test_button.setToolTip(tr('检查 API Key 的连接状态'))
             self.test_button.clicked.connect(self.test_connection)
             row.addWidget(self.test_button)
         if column is not None:
@@ -1083,20 +1070,11 @@ class SettingsPage(QWidget):
     def _build_api(self):
         group = self._group("API 连接")
         self.api_group = group
-        self._build_routing_cards(group)
-        self.base_url = self._line(group, "API Base URL", ("api", "base_url"))
-        self.base_url.setPlaceholderText(tr('可只填域名，如 https://api.kkone.vip/ ，自动补 /v1；官方 DeepSeek 填 https://api.deepseek.com'))
+        status = CaptionLabel(tr('内置中转站 · aigcjiance  ·  已内置  ·  视频 / 文本 / 生图'))
+        status.setWordWrap(True)
+        group.addSettingCard(CustomSettingCard(tr('线路状态'), status, FIF.LINK))
         self.api_key = self._line(group, "API Key", ("api", "api_key"), True)
-        self.upload_url = self._line(group, "图床上传 URL", ("api", "upload_url"))
-        self.upload_key = self._line(group, '图床 API Key（上传 Token）', ('api', 'upload_api_key'), True)
-        self._register_upload_url_hint(self.upload_url, self.upload_key, self._api_upload_url_hint,
-                                       self._api_upload_url_hint_layout)
-        self.upload_key.setPlaceholderText(tr('服务商签发的素材上传 Token'))
-        self.upload_key.setToolTip(tr('默认图床使用 X-Upload-Token 和 Bearer 头；视频 API Key 不保证具有上传权限'))
-        self.base_url.textChanged.connect(self._persist_base_url_input)
-        for field in (self.api_key, self.upload_url, self.upload_key):
-            field.textChanged.connect(self._mirror_api_to_station)
-        self.upload_url.editingFinished.connect(lambda: self._repair_upload_fields(self.upload_url, self.upload_key))
+        self.api_key.textChanged.connect(lambda *_: self.api_credentials_changed.emit())
         self._refresh_api_group_title()
         self.auto_upload = self._switch(group, "自动上传缺失图片", ("api", "auto_upload_missing"), FIF.CLOUD)
         self.debug_mode = self._switch(group, '调试模式', ('diagnostics', 'debug_mode'), FIF.INFO)
@@ -2401,14 +2379,9 @@ class SettingsPage(QWidget):
             del blocker
 
     def test_connection(self):
-        self._repair_upload_fields(self.upload_url, self.upload_key)
-        self._save_normalized_base_url()
         config = copy.deepcopy(self.config_manager.config)
-        config.setdefault('api', {})['upload_url'] = self.upload_url.text().strip()
-        config['api']['upload_api_key'] = self.upload_key.text().strip()
         self.test_button.setEnabled(False)
         self.test_button.setText(tr('测试中'))
-        self.test_button.setToolTip(tr('正在测试连接，完成后恢复'))
 
         def check():
             results = {}
@@ -2418,55 +2391,39 @@ class SettingsPage(QWidget):
                     results[capability] = probe_line(
                         line.get('base_url', ''), line.get('api_key', ''), capability,
                         models=catalog_snapshot(self.config_manager, capability))
-                except Exception as error:
-                    results[capability] = dict(ok=False, level='error',
-                                               message=self._redact_probe_error(error), counts={})
-            try:
-                results['upload'] = probe_upload(config.get('api', {}))
-            except Exception as error:
-                results['upload'] = dict(ok=False, level='error',
-                                         message=self._redact_probe_error(error))
-            results['ok'] = all(results[key].get('ok') for key in ('video', 'chat', 'image'))
+                except Exception:
+                    results[capability] = dict(ok=False, message='连接失败，请检查网络')
             return results
 
-        def finish(result):
+        def finish(results):
             self.test_button.setEnabled(True)
             self.test_button.setText(tr('测试连接'))
-            self.test_button.setToolTip(tr('分别检查视频、文本和图片 API；上传 Token 未配置时跳过上传测试'))
-            self.last_connection_result = result
+            self.last_connection_result = results
+            if all(results.get(kind, {}).get('ok') for kind in ('video', 'chat', 'image')):
+                self._notice(tr('API Key 已生效'), True)
+                return
             messages = []
-            raw_details = []
-            for name, title in (('video', tr('视频 API')), ('chat', tr('AI分析（文本）API')),
-                                ('image', tr('图片 API')), ('upload', tr('上传 API'))):
-                item = result.get(name, {})
-                capability = name if name in ('video', 'chat', 'image') else 'upload'
-                message = self._format_probe_line(title, item, capability)
-                raw = self._format_probe_detail(title, item) + self._raw_probe_metadata(item)
-                if item.get('level') == 'warning':
-                    level = 'warning'
-                else:
-                    level = 'success' if item.get('ok') else 'error'
-                self.log_callback(raw, level)
-                messages.append(message)
-                raw_details.append(raw)
-            self._notice('\n'.join(messages), bool(result.get('ok')),
-                         level='warning' if any(item.get('level') == 'warning'
-                                                for item in result.values() if isinstance(item, dict))
-                         and result.get('ok') else None,
-                         tooltip=self._dedupe_probe_lines('\n'.join(raw_details)))
+            for kind, title in (('video', '视频'), ('chat', '文本'), ('image', '生图')):
+                result = results.get(kind, {})
+                if not result.get('ok'):
+                    status = result.get('status_code')
+                    if status in (401, 403):
+                        detail = '鉴权失败，请检查 API Key'
+                    elif status == 429:
+                        detail = '请求受限，请稍后重试'
+                    elif isinstance(status, int) and status >= 500:
+                        detail = '服务暂时不可用，请稍后重试'
+                    else:
+                        detail = '连接失败，请检查网络或模型配置'
+                    messages.append(tr(title) + '：' + tr(detail))
+            self._notice('\n'.join(messages), False)
 
-        def failed(message):
-            clean = self._redact_probe_error(message)
-            result = dict(ok=False,
-                          video=dict(ok=False, message=clean),
-                          chat=dict(ok=False, message=tr('测试未完成')),
-                          image=dict(ok=False, message=tr('测试未完成')),
-                          upload=dict(ok=True, level='warning', message=tr('测试未完成')))
-            finish(result)
+        def failed(_message):
+            finish({})
         try:
             self.jobs.start(check, finish, failed)
-        except Exception as error:
-            failed(error)
+        except Exception:
+            failed(None)
 
     def _notice(self, message, success=True, level=None, tooltip=None):
         tone = level or ('success' if success else 'error')

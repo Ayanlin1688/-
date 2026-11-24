@@ -129,7 +129,7 @@ class LanguageSwitchTests(unittest.TestCase):
                          ['Workspace', 'Image generation', 'Video creation', 'Ecommerce Image Maker', 'History', 'Settings'])
         self.assertEqual(self.window._about_item.text(), 'About')
         # 设置页：页面标题、卡片、按钮、状态文案
-        self.assertIn('Relay stations', self._current_page_titles())
+        self.assertIn('Active route', self._current_page_titles())
         self.assertEqual(self.settings.sync_models_button.text(), 'Sync upstream models')
         self.assertTrue(self.settings.license_status_label.text().startswith('License status'))
         self.assertFalse(has_cjk(self.settings.license_status_label.text()))
@@ -152,7 +152,7 @@ class LanguageSwitchTests(unittest.TestCase):
         self._switch('简体中文')
         self.assertEqual([item.text() for item in self.window._nav_items],
                          ['工作台', '图片生成', '视频制作', '电商图制作', '任务历史', '设置'])
-        self.assertIn('中转站', self._current_page_titles())
+        self.assertIn('当前线路', self._current_page_titles())
         self.assertEqual(self.settings.sync_models_button.text(), '同步上游模型')
         self.assertTrue(self.settings.license_status_label.text().startswith('许可状态'))
         self.assertEqual(self.history.filter_box.itemText(0), '全部状态')

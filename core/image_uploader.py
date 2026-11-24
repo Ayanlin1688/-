@@ -6,10 +6,11 @@ import tempfile
 import time
 from urllib.parse import urlsplit
 from pathlib import Path
+from .builtin_relay import BUILTIN_RELAY
 from .api_errors import classify_connection_error, classify_http_error
 from .http_client import HttpClient, RequestError, Cancelled, objects, extract
 
-DEFAULT_UPLOAD_URL = 'https://video.kkone.vip/api/uploads'
+DEFAULT_UPLOAD_URL = BUILTIN_RELAY['upload_url']
 
 
 def connection_probe_png():
@@ -22,10 +23,9 @@ def connection_probe_png():
 
 
 def upload_credentials(api_config):
-    url = (api_config.get('upload_url') or '').strip() or DEFAULT_UPLOAD_URL
-    key = api_config.get('upload_api_key', '').strip()
+    key = str(api_config.get('upload_api_key') or '').strip()
     # Upload authentication is separate from generation API credentials.
-    return url, key
+    return DEFAULT_UPLOAD_URL, key
 
 
 
@@ -106,6 +106,8 @@ class ImageUploader(HttpClient):
         return cls(*upload_credentials(config['api']), **kwargs)
 
     def upload_image(self, file_path):
+        if not self.api_key:
+            raise RequestError('内置上传凭据缺失，请联系维护者')
         for attempt in range(2):
             self.check_cancel()
             cleanup = None
@@ -122,7 +124,7 @@ class ImageUploader(HttpClient):
                     if attempt or not self._should_retry_upload(error):
                         error = self._classify_upload_error(error, 'images')
                         if 'upload token required' in str(error).lower():
-                            self.log('服务端要求独立素材上传 Token；请在设置中的“图床 API Key”填写服务商提供的上传凭据', 'error')
+                            self.log('内置上传凭据无效，请联系维护者', 'error')
                         raise error from None
                     self.log('图片上传将在 2 秒后重试一次', 'warning')
                     for _ in range(20):
@@ -134,6 +136,8 @@ class ImageUploader(HttpClient):
 
     def upload_file(self, file_path, kind=None):
         """Upload arbitrary reference media without image decoding or conversion."""
+        if not self.api_key:
+            raise RequestError('内置上传凭据缺失，请联系维护者')
         if kind is not None:
             from .video_capabilities import validate_media_file
             validate_media_file(file_path, kind)
@@ -174,8 +178,7 @@ class ImageUploader(HttpClient):
         if status == 413 or 'too large' in body or 'payload too large' in body:
             return RequestError(f'参考{label}超过服务商上传上限（{limit}），请压缩后重试', status, str(getattr(error, 'body', '') or ''))
         if status in (401, 403):
-            message = ('参考素材上传鉴权失败：上传 Token 与生成 API Key 不同，请在设置中填写图床上传 Token'
-                       if status == 401 else f'参考{label}上传鉴权失败，请检查素材上传凭据')
+            message = f'参考{label}上传鉴权失败，请联系维护者'
             return RequestError(message, status, str(getattr(error, 'body', '') or ''))
         if status in (400, 415):
             return RequestError(f'参考{label}上传参数或格式不被服务商接受，请检查文件后重试', status, str(getattr(error, 'body', '') or ''))
@@ -195,6 +198,8 @@ class ImageUploader(HttpClient):
 
     def _upload_once(self, file_path, timeout=None, *, retry_direct=False,
                      retry_timeouts=False):
+        if not self.api_key:
+            raise RequestError('内置上传凭据缺失，请联系维护者')
         try:
             path = Path(file_path)
             headers = {}
@@ -245,6 +250,8 @@ class ImageUploader(HttpClient):
             return dict(ok=False, status_code=getattr(error, 'status_code', None), message=self.redact(error))
 
     def upload_images(self, file_paths, check_cancel=None):
+        if file_paths and not self.api_key:
+            raise RequestError('内置上传凭据缺失，请联系维护者')
         urls = []
         for path in file_paths:
             if check_cancel:

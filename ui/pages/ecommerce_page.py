@@ -1297,7 +1297,7 @@ class EcommercePage(QWidget):
 
     @staticmethod
     def _line_host(line):
-        return (urlsplit(str(line.get('base_url') or '').strip()).hostname or '').lower() or tr('未配置')
+        return tr('已内置')
 
     def refresh_effective_lines(self, *_args):
         config = self.config_manager.config
@@ -1306,8 +1306,7 @@ class EcommercePage(QWidget):
             host = self._line_host(resolve_line(config, capability))
             configured = host != tr('未配置')
             label.setText(tr('已生效') if configured else tr('未配置'))
-            label.setToolTip(tr('{capability}线路：{host}').format(
-                capability=tr('AI 分析') if capability == 'chat' else tr('图片生成'), host=host))
+            label.setToolTip(tr('地址已内置，无需填写'))
             label.setStyleSheet('color: %s;' % (colors['text1'] if configured else colors['warning']))
             self._refresh_model_probe_identity(capability)
         self._fit_model_columns()
@@ -1352,19 +1351,12 @@ class EcommercePage(QWidget):
         return super().eventFilter(watched, event)
 
     def _refresh_line_routes(self, *_args):
-        stations = [station for station in self.config_manager.config.get('stations', [])
-                    if isinstance(station, dict) and station.get('enabled')]
-        routing = self.config_manager.config.get('line_routing', {})
         for capability, combo in (('chat', self.analysis_line_combo), ('image', self.image_line_combo)):
-            saved = (routing.get(capability, 'active') if isinstance(routing, dict) else 'active') or 'active'
             blocker = QSignalBlocker(combo)
             combo.clear()
-            combo.addItem(tr('当前线路'), userData='active')
-            for station in stations:
-                combo.addItem(str(station.get('name') or station.get('id') or ''),
-                              userData=station.get('id'))
-            index = combo.findData(saved)
-            combo.setCurrentIndex(index if index >= 0 else 0)
+            combo.addItem(tr('内置线路'), userData='active')
+            combo.setCurrentIndex(0)
+            combo.setEnabled(False)
             del blocker
 
     refresh_line_routes = _refresh_line_routes
