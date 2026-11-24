@@ -346,6 +346,24 @@ class ManualVideoTests(unittest.TestCase):
         self.assertIs(call[4], catalog)
         self.assertEqual(call[3]['resolution'], '1080p')
 
+    def test_runtime_catalog_keeps_the_existing_gemini_submission_protocol(self):
+        from core.model_catalog import _record_from_upstream
+
+        for model, family in (('veo-3', ''), ('gemini-video', ''), ('custom-video', 'gemini')):
+            with self.subTest(model=model):
+                record = _record_from_upstream({
+                    'id': model, 'kind': 'video', 'supported_endpoint_types': ['gemini'],
+                    'capabilities': {'durations': [5], 'ratios': ['16:9'], 'resolutions': ['720p']},
+                })
+                if family:
+                    record['family'] = family
+                self.assertFalse(record['protocol_known'])
+                self.config.config['_model_catalog'] = {model: record}
+                task = self.manager.prepare_tasks(
+                    'fixture', model, ratio='16:9', output_size='720p', duration=5)[0]
+                self.assertEqual(task['protocol'], 'gemini')
+                self.assertEqual(task['model'], model)
+
     def test_unsupported_openai_endpoint_falls_back_to_gemini_once(self):
         task = self._tasks()[0]
         with mock.patch.object(self.manager, '_run_openai',
@@ -563,8 +581,8 @@ class ManualVideoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '输出尺寸'):
             self.manager.prepare_tasks('fixture', 'video-v3', output_size='4K', duration=29)
 
-    def test_catalog_advertised_wan_uses_runtime_limits_without_becoming_builtin(self):
-        """Wan is provider-directory data only; never guess it in offline mode."""
+    def test_catalog_advertised_wan_uses_v3_limits_without_becoming_builtin(self):
+        """Wan follows the verified V3 contract when present in the directory."""
         from core.model_catalog import builtin_models
         from core.video_capabilities import capabilities
         from core.model_parameters import validate_task_parameters
@@ -581,13 +599,13 @@ class ManualVideoTests(unittest.TestCase):
         self.config.config['_model_catalog'] = catalog
         self.assertNotIn('wan-3.0', builtin_models())
         caps = capabilities('wan-3.0', catalog)
-        self.assertEqual(caps['durations'], (5, 10, 15, 30))
-        self.assertEqual((caps['max_images'], caps['max_videos'], caps['max_audios']), (10, 3, 5))
+        self.assertEqual(caps['durations'], tuple(range(4, 31)))
+        self.assertEqual((caps['max_images'], caps['max_videos'], caps['max_audios']), (30, 10, 10))
 
         refs = {
-            'images': ['https://img/a.png'] * 10,
-            'videos': ['https://media/a.mp4'] * 3,
-            'audios': ['https://media/a.wav'] * 5,
+            'images': ['https://img/a.png'] * 30,
+            'videos': ['https://media/a.mp4'] * 10,
+            'audios': ['https://media/a.wav'] * 10,
         }
         task = self.manager.prepare_tasks('fixture', 'wan-3.0', ratio='16:9',
                                           output_size='720p', duration=30, refs=refs)[0]
@@ -599,17 +617,48 @@ class ManualVideoTests(unittest.TestCase):
         model, prompt, images, params, passed_catalog = _FakeApiClient.create_calls[0]
         self.assertEqual(model, 'wan-3.0')
         self.assertIs(passed_catalog, catalog)
-        self.assertEqual(len(images), 10)
+        self.assertEqual(len(images), 30)
         fields = validate_task_parameters(model, prompt, params, len(images), catalog)
-        self.assertEqual(fields['seconds'], '30')
+        self.assertEqual(fields['duration'], 30)
         self.assertEqual(fields['resolution'], '720p')
-        self.assertEqual(len(fields['videos']), 3)
-        self.assertEqual(len(fields['audios']), 5)
-        for kind, limit in (('images', 10), ('videos', 3), ('audios', 5)):
+        self.assertEqual(len(fields['videos']), 10)
+        self.assertEqual(len(fields['audios']), 10)
+        for kind, limit in (('images', 30), ('videos', 10), ('audios', 10)):
             too_many = dict(refs, **{kind: refs[kind] + [refs[kind][0]]})
             with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, '最多'):
                 self.manager.prepare_tasks('fixture', 'wan-3.0', ratio='16:9',
                                             output_size='720p', duration=30, refs=too_many)
+
+    def test_prepare_tasks_rejects_unavailable_nonvideo_and_unconfirmed_catalog_models(self):
+        scenarios = (
+            ('future-motion', {
+                'id': 'future-motion', 'kind': 'video', 'family': '',
+                'available': True, 'protocol_known': False,
+                'ratios': ['16:9'], 'resolutions': ['720p'], 'durations': [5],
+            }, '协议尚未确认'),
+            ('video-v3', {
+                'id': 'video-v3', 'kind': 'video', 'family': 'video-v3',
+                'available': False, 'protocol_known': True,
+            }, '当前不可用'),
+            ('future-chat', {
+                'id': 'future-chat', 'kind': 'chat', 'family': '',
+                'available': True, 'protocol_known': True,
+            }, '不是视频模型'),
+            ('veo-3', {
+                'id': 'veo-3', 'kind': 'video', 'family': '',
+                'available': False, 'protocol_known': False,
+            }, '当前不可用'),
+            ('gemini-chat', {
+                'id': 'gemini-chat', 'kind': 'chat', 'family': '',
+                'available': True, 'protocol_known': True,
+            }, '不是视频模型'),
+        )
+        for model, record, expected_error in scenarios:
+            with self.subTest(model=model):
+                self.config.config['_model_catalog'] = {model: record}
+                with self.assertRaisesRegex(ValueError, expected_error):
+                    self.manager.prepare_tasks('fixture', model, ratio='16:9', duration=5)
+                self.assertEqual(self.store.count(), 0)
 
     def test_resolution_mapping_and_veo_inline_video_data(self):
         self.assertEqual(self.manager._api_resolution('video-v2', '1920x1088'), '1080p')

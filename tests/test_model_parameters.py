@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtTest import QTest
@@ -16,6 +17,17 @@ from core.task_manager import TaskWorker
 from test_http_clients import LocalServer
 from ui.widgets.params_card import ParamsCard
 from ui.pages.settings_page import SettingsPage
+
+
+class _FixtureUploader:
+    def __init__(self, base_url):
+        self.base_url = base_url
+
+    def upload_images(self, paths, _check_cancel=None):
+        return [self.base_url + '/fixture-reference.png' for _ in paths]
+
+    def close(self):
+        pass
 
 
 def params(**overrides):
@@ -103,9 +115,13 @@ class ModelContractTests(unittest.TestCase):
                 self.assertEqual(json.loads(server.calls[-1][2]), dict(model=model, prompt='text', images=[], videos=[], audios=[],
                     duration=5, aspect_ratio='9:16', resolution=resolution, generate_audio=False))
             for model in sorted(V3_MODELS):
-                client.create_task(model, 'text', [], params(resolution='720p', seed='4294967295'))
+                options = model_options(model)
+                client.create_task(model, 'text', [], params(
+                    duration=options['durations'][0],
+                    resolution=options['resolutions'][0], seed='4294967295'))
                 self.assertEqual(json.loads(server.calls[-1][2]), dict(model=model, prompt='text', images=[], videos=[], audios=[],
-                    duration=8, ratio='9:16', resolution='720p', generate_audio=False, seed=4294967295, bypass_face_check=False))
+                    duration=options['durations'][0], ratio='9:16', resolution=options['resolutions'][0],
+                    generate_audio=False, seed=4294967295, bypass_face_check=False))
 
     def test_video_v3_30_seconds_is_valid_before_submission(self):
         with LocalServer() as server:
@@ -116,6 +132,79 @@ class ModelContractTests(unittest.TestCase):
             self.assertEqual(body['resolution'], '720p')
             client.create_task('video-v3', 'text', [], params(duration=30, resolution='720p'))
             self.assertEqual(json.loads(server.calls[-1][2])['duration'], 30)
+
+    def test_v3_sku_http_fixture_uses_v1_videos_and_v3_reference_fields(self):
+        cases = (
+            ('muse', 6, '720p'),
+            ('muse（按秒计费）', 20, '720p'),
+            ('wan-3.0', 30, '720p'),
+            ('wan-3-480', 5, '480p'),
+            ('video-v3-1080P（按条计费）', 8, '1080p'),
+        )
+        with LocalServer() as server:
+            client = ApiClient(server.base + '/v1', 'fixture-only')
+            self.addCleanup(client.close)
+            for model, duration, resolution in cases:
+                with self.subTest(model=model):
+                    client.create_task(
+                        model, 'fixture prompt', ['https://fixture.test/ref.png'],
+                        params(duration=duration, resolution=resolution,
+                               videos=['https://fixture.test/ref.mp4'],
+                               audios=['https://fixture.test/ref.wav']))
+                    path, _headers, raw = server.calls[-1]
+                    body = json.loads(raw)
+                    self.assertEqual(path, '/v1/videos')
+                    self.assertEqual((body['model'], body['prompt']), (model, 'fixture prompt'))
+                    self.assertEqual((body['duration'], body['ratio'], body['resolution']),
+                                     (duration, '9:16', resolution))
+                    self.assertEqual(body['images'], ['https://fixture.test/ref.png'])
+                    self.assertEqual(body['videos'], ['https://fixture.test/ref.mp4'])
+                    self.assertEqual(body['audios'], ['https://fixture.test/ref.wav'])
+                    for field in ('aspect_ratio', 'seconds', 'size', 'workflow_id',
+                                  'reference_videos', 'reference_audios'):
+                        self.assertNotIn(field, body)
+
+    def test_v3_task_query_uses_v1_videos_fixture(self):
+        with LocalServer() as server:
+            client = ApiClient(server.base + '/v1', 'fixture-only')
+            self.addCleanup(client.close)
+
+            result = client.query_task('fixture-task', 'muse')
+
+            self.assertEqual(server.gets[-1], '/v1/videos/fixture-task')
+            self.assertEqual(result['status'], 'processing')
+            self.assertEqual(result['progress'], 45)
+
+    def test_v3_sku_invalid_durations_are_rejected_before_http(self):
+        cases = (
+            ('muse', 11, '720p'),
+            ('muse（按秒计费）', 15, '720p'),
+            ('wan-3-480', 4, '480p'),
+            ('video-v3', 31, '720p'),
+        )
+        with LocalServer() as server:
+            client = ApiClient(server.base + '/v1', 'fixture-only')
+            self.addCleanup(client.close)
+            for model, duration, resolution in cases:
+                with self.subTest(model=model, duration=duration):
+                    with self.assertRaisesRegex(ValueError, '参数校验失败'):
+                        client.create_task(model, 'fixture prompt', [],
+                                           params(duration=duration, resolution=resolution))
+                    self.assertEqual(server.calls, [])
+
+    def test_unknown_video_endpoint_remains_visible_but_cannot_be_submitted(self):
+        model = 'future-video'
+        catalog = self.catalog_record(
+            model, '', protocol_known=False, supported_endpoint_types=['openai-video'])
+        options = model_options(model, catalog)
+        self.assertEqual(options['kind'], 'video')
+        self.assertFalse(options['protocol_known'])
+        with LocalServer() as server:
+            client = ApiClient(server.base + '/v1', 'fixture-only')
+            self.addCleanup(client.close)
+            with self.assertRaisesRegex(ValueError, '提交协议尚未确认'):
+                client.create_task(model, 'fixture prompt', [], params(resolution='720p'), catalog)
+            self.assertEqual(server.calls, [])
 
     def test_invalid_parameters_fail_without_any_network_request(self):
         cases = [
@@ -333,7 +422,10 @@ class ModelWorkflowTests(unittest.TestCase):
             self.assertEqual(worker.tasks[0]['status'], 'failed')
 
     def test_h3_fixed_size_ratio_change_is_a_distinct_generation(self):
-        with LocalServer() as server, tempfile.TemporaryDirectory() as directory:
+        with LocalServer() as server, tempfile.TemporaryDirectory() as directory, \
+                patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}), \
+                patch('core.task_execution.ImageUploader.from_config',
+                      side_effect=lambda *_args, **_kwargs: _FixtureUploader(server.base)):
             root = Path(directory)
             (root / '1.txt').write_text('test', encoding='utf-8'); (root / '1.png').write_bytes(b'good-image')
             config = copy.deepcopy(DEFAULT_CONFIG)
@@ -349,7 +441,10 @@ class ModelWorkflowTests(unittest.TestCase):
             self.assertEqual([json.loads(body)['size'] for path, _, body in server.calls if path.endswith('/videos')], ['1920x1088', '1088x1920'])
 
     def test_v3_effective_audio_seed_changes_submit_and_poll_only_changes_do_not(self):
-        with LocalServer() as server, tempfile.TemporaryDirectory() as directory:
+        with LocalServer() as server, tempfile.TemporaryDirectory() as directory, \
+                patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}), \
+                patch('core.task_execution.ImageUploader.from_config',
+                      side_effect=lambda *_args, **_kwargs: _FixtureUploader(server.base)):
             root = Path(directory)
             (root / '1.txt').write_text('text', encoding='utf-8'); (root / '1.png').write_bytes(b'good-image')
             config = copy.deepcopy(DEFAULT_CONFIG)

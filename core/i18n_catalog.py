@@ -371,6 +371,15 @@ EN = {
     '{failure_count} 条线路失败已用离线缓存': '{failure_count} route(s) failed; offline cache used',
     '已同步：{details}': 'Synced: {details}',
     '模型目录同步部分完成：{names}，使用离线缓存': 'Model catalog sync partially completed for {names}; offline cache used',
+    '离线缓存：{lines}': 'Offline cache: {lines}',
+    '内置目录：{lines}': 'Built-in catalog: {lines}',
+    '本次拉取结果：{lines}': 'Catalog just fetched: {lines}',
+    '已同步：{details}；{failure_count} 条线路失败，当前使用：{fallbacks}':
+        'Synced: {details}; {failure_count} route(s) failed; currently using: {fallbacks}',
+    '{failure_count} 条线路失败，当前使用：{fallbacks}':
+        '{failure_count} route(s) failed; currently using: {fallbacks}',
+    '模型目录同步部分完成：{names}；当前使用：{fallbacks}':
+        'Model catalog sync partially completed: {names}; currently using: {fallbacks}',
     '请先填写 API Key；当前使用内置模型': 'Enter an API key first; built-in models are currently in use',
     '实际模型见当前任务，参数按模型适配': 'Actual model follows the task; parameters adapt per model',
     '轮询': 'Round robin',
@@ -1041,9 +1050,18 @@ EN.update({
     '未配置 API Key': 'API key not configured',
     '线路': 'Route',
     '线路 {line}：{count} 个': 'Route {line}: {count}',
+    '离线缓存：{lines}': 'Offline cache: {lines}',
+    '内置目录：{lines}': 'Built-in catalog: {lines}',
+    '本次拉取结果：{lines}': 'Catalog just fetched: {lines}',
     '请先填写 API Key；当前使用内置模型':
         'Enter the API key first; built-in models are used for now',
     '已同步：{details}': 'Synced: {details}',
+    '已同步：{details}；{failure_count} 条线路失败，当前使用：{fallbacks}':
+        'Synced: {details}; {failure_count} route(s) failed; currently using: {fallbacks}',
+    '{failure_count} 条线路失败，当前使用：{fallbacks}':
+        '{failure_count} route(s) failed; currently using: {fallbacks}',
+    '模型目录同步部分完成：{names}；当前使用：{fallbacks}':
+        'Model catalog sync partially completed: {names}; currently using: {fallbacks}',
     '已同步：{details}；{failure_count} 条线路失败已用离线缓存':
         'Synced: {details}; {failure_count} route(s) failed and are using the offline cache',
     '{failure_count} 条线路失败已用离线缓存':

@@ -4,6 +4,7 @@ These limits describe provider capabilities; they never add models to a catalog.
 """
 import logging
 import re
+import unicodedata
 
 from .model_catalog import family_for
 from .model_parameters import BASE_RATIOS, H3_SIZES
@@ -20,6 +21,42 @@ def output_size(ratio, resolution):
     import math
     long = math.ceil(short * max(width, height) / min(width, height) / 2) * 2
     return f'{long}x{short}' if width >= height else f'{short}x{long}'
+
+
+def _normalized_model_name(model):
+    return unicodedata.normalize('NFKC', str(model or '')).strip().casefold()
+
+
+def _is_v3_model(model, family):
+    if family == 'video-v3':
+        return True
+    name = _normalized_model_name(model)
+    return bool(
+        re.match(r'^video-v3(?:$|[-(])', name)
+        or name in {'muse', 'muse(按秒计费)', 'wan-3.0', 'wan-3-480',
+                    'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5'}
+    )
+
+
+def _v3_duration_options(model):
+    name = _normalized_model_name(model)
+    if name == 'muse(按秒计费)':
+        durations = (10, 20, 30, 40, 50)
+        return durations, 10, durations
+    if name == 'muse':
+        return tuple(range(4, 11)), 8, (4, 6, 8, 10)
+    if name == 'wan-3-480':
+        return tuple(range(5, 31)), 30, (5, 10, 15, 30)
+    return tuple(range(4, 31)), 30, (5, 10, 15, 30)
+
+
+def _v3_resolution(model):
+    name = _normalized_model_name(model)
+    if name in {'wan-3-480', 'video-v3-480p', 'video-v3-flash-480p'} or 'video-v3-480p' in name:
+        return ('480p',)
+    if 'video-v3-1080p' in name:
+        return ('1080p',)
+    return ('720p',)
 
 
 def capabilities(model, catalog=None):
@@ -46,12 +83,13 @@ def capabilities(model, catalog=None):
         resolutions = (('480p',) if '480p' in lower else ('720p',)
                        if any(value in lower for value in ('720p', 'fast', '特价'))
                        else ('480p', '720p', '1080p'))
-    elif family == 'video-v3' or (not family and re.match(r'^video-v3(?:$|[^0-9])', lower)):
+    elif _is_v3_model(model, family):
         # Current upstream behavior accepts 4-30 seconds; the published docs
-        # still say 4-29 and have not been updated. The 480p SKU shares duration.
-        durations, default, presets = tuple(range(4, 31)), 30, (5, 10, 15, 30)
+        # still say 4-29 and have not been updated. V3 SKU duration and
+        # resolution differences are selected by their provider model ID.
+        durations, default, presets = _v3_duration_options(model)
         ratios = ('16:9', '9:16', '1:1')
-        resolutions = ('480p',) if '480p' in lower else ('720p',)
+        resolutions = _v3_resolution(model)
         limits, audio, seed = (30, 10, 10), True, True
     elif family in ('video-v1', 'grok-imagine-1.5-video'):
         # Preserve the existing, separately verified legacy protocols.

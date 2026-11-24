@@ -36,7 +36,7 @@ try:
                                     QMediaPlayer, QVideoFrame, QVideoSurfaceFormat)
 except ImportError:  # pragma: no cover - optional multimedia backend
     QMediaContent = QMediaPlayer = QAbstractVideoSurface = None
-from qfluentwidgets import ComboBox, InfoBar, LineEdit, PrimaryPushButton, PushButton, StrongBodyLabel, TitleLabel, ToolButton, setCustomStyleSheet, FluentIcon as FIF
+from qfluentwidgets import ComboBox, InfoBar, InfoBarPosition, LineEdit, PrimaryPushButton, PushButton, StrongBodyLabel, TitleLabel, ToolButton, setCustomStyleSheet, FluentIcon as FIF
 
 from core.i18n import register_retranslate, tr
 from core.line_routing import resolve_line
@@ -1352,8 +1352,8 @@ class VideoCreationPage(QWidget):
                 hint.setToolTip('\n'.join(names))
                 hint.setVisible(False)
                 self._rebuild_media_rows(kind)
-                if kind == 'videos' and str(self._active_model).lower() == 'wan-3.0':
-                    label.setToolTip(tr('当前接口最多 3 个参考视频'))
+                if kind == 'videos':
+                    label.setToolTip(tr('当前接口最多 3 个参考视频').replace('3', str(caps['max_videos'])))
                 else:
                     label.setToolTip('')
         if rebuild:
@@ -1373,7 +1373,10 @@ class VideoCreationPage(QWidget):
         self._protocol_support.clear()
         self._records = _video_records(self.config_manager); current = selected or self.model_combo.currentData() or ''; blocker = QSignalBlocker(self.model_combo); self.model_combo.clear()
         for model_id, record in self._records.items():
-            self.model_combo.addItem(str(record.get('display_name') or record.get('name') or model_id), userData=model_id)
+            label = str(record.get('display_name') or record.get('name') or model_id)
+            if not self._model_protocol_known(model_id):
+                label += ' · ' + tr('协议待确认')
+            self.model_combo.addItem(label, userData=model_id)
         del blocker; index = self.model_combo.findData(normalize_model_id(current, self._records.keys())); self.model_combo.setCurrentIndex(index if index >= 0 else (0 if self.model_combo.count() else -1)); self._model_changed(self.model_combo.currentIndex())
     def _model_changed(self, index):
         model = str(self.model_combo.itemData(index) or '')
@@ -1384,28 +1387,44 @@ class VideoCreationPage(QWidget):
         previous_size = self.output_size_combo.currentText()
         changed = model != self._active_model
         self._capabilities = caps; self._active_model = model
-        self.model_combo.setToolTip(model)
+        protocol_known = self._model_protocol_known(model)
+        self.model_combo.setToolTip(model if protocol_known else model + '\n' + tr('模型提交协议尚未确认，无法提交'))
+        self.parameters_hint.setText(
+            tr('模型参数会根据画幅与线路能力自动调整。') if protocol_known
+            else tr('协议待确认，参数仅供查看，当前模型不可提交'))
         blocker = QSignalBlocker(self.ratio_combo)
         self.ratio_combo.clear(); self.ratio_combo.addItems(list(caps['ratios']))
         self.ratio_combo.setCurrentText(previous_ratio if previous_ratio in caps['ratios'] else caps['ratios'][0]); del blocker
         previous = self.duration_spin.value()
         value = caps['default_duration'] if changed else min(caps['durations'], key=lambda n: abs(n - previous))
         self.duration_spin.setRange(min(caps['durations']), max(caps['durations'])); self.duration_spin.setValue(value)
+        continuous = tuple(caps['durations']) == tuple(range(caps['durations'][0], caps['durations'][-1] + 1))
+        step = (caps['durations'][1] - caps['durations'][0]
+                if len(caps['durations']) > 1 and all(
+                    right - left == caps['durations'][1] - caps['durations'][0]
+                    for left, right in zip(caps['durations'], caps['durations'][1:])) else 1)
+        self.duration_spin.setSingleStep(step)
+        self.duration_spin.setReadOnly(not continuous)
         self._rebuild_duration_buttons(tuple(caps['quick_presets']))
+        for control in (self.duration_spin, self.ratio_combo, self.output_size_combo, self.count_spin):
+            control.setEnabled(protocol_known)
+        for button in self.duration_buttons:
+            button.setEnabled(protocol_known)
         self._duration_changed(self.duration_spin.value())
         self._style_duration_buttons()
         self._update_duration_range_label()
         clipped = False
-        for kind in ('images', 'videos', 'audios'):
-            values = getattr(self, 'reference_' + kind)
-            limit = caps['max_' + kind]
-            clipped |= len(values) > limit
-            kept = list(values[:limit])
-            dropped = set(values[limit:])
-            setattr(self, 'reference_' + kind, kept)
-            for url in dropped:
-                self._media_local_paths.pop(url, None)
-                self._media_names.pop(url, None)
+        if protocol_known:
+            for kind in ('images', 'videos', 'audios'):
+                values = getattr(self, 'reference_' + kind)
+                limit = caps['max_' + kind]
+                clipped |= len(values) > limit
+                kept = list(values[:limit])
+                dropped = set(values[limit:])
+                setattr(self, 'reference_' + kind, kept)
+                for url in dropped:
+                    self._media_local_paths.pop(url, None)
+                    self._media_names.pop(url, None)
         if clipped:
             self._warning(tr('已按当前模型上限裁剪参考素材'))
         self._sync_reference_labels()
@@ -1424,7 +1443,7 @@ class VideoCreationPage(QWidget):
                 widget.deleteLater()
         self.duration_buttons.clear()
         presets = tuple(int(value) for value in presets)
-        two_columns = len(presets) == 4
+        two_columns = len(presets) >= 4
         columns = 2 if two_columns else max(1, len(presets))
         for index, value in enumerate(presets):
             button = PushButton(tr('{n}秒').format(n=value), self.parameters_content)
@@ -1490,7 +1509,7 @@ class VideoCreationPage(QWidget):
         valid = bool(self.prompt_edit.toPlainText().strip()) and len(self.prompt_edit.toPlainText()) <= 5000 and bool(self.model_combo.currentData())
         supported = self._model_supported()
         self.generate_button.setEnabled(valid and supported and not uploading and not failed_upload)
-        self.generate_button.setToolTip('' if supported else tr('当前模型不支持视频提交，请同步模型或更换模型'))
+        self.generate_button.setToolTip('' if supported else self._unsupported_model_message())
         self.model_combo.setEnabled(not uploading)
         for kind, button in (('videos', self.reference_videos_button), ('audios', self.reference_audios_button)):
             limit = (self._capabilities or {}).get('max_' + kind, 0)
@@ -1502,11 +1521,24 @@ class VideoCreationPage(QWidget):
         record = self._records.get(model, {})
         if not record.get('available', True) or record.get('kind') != 'video':
             return False
+        return self._model_protocol_known(model)
+
+    def _model_protocol_known(self, model):
+        model = str(model or '')
+        if not model:
+            return False
         if 'veo' in model.lower() or 'gemini' in model.lower():
             return True  # The existing Gemini route has its own submission contract.
         if model not in self._protocol_support:
             self._protocol_support[model] = bool(model_options(model, self._records).get('protocol_known'))
         return self._protocol_support[model]
+
+    def _unsupported_model_message(self):
+        model = str(self.model_combo.currentData() or '')
+        record = self._records.get(model, {})
+        if record.get('kind') == 'video' and record.get('available', True) and not self._model_protocol_known(model):
+            return tr('模型提交协议尚未确认，无法提交')
+        return tr('当前模型不支持视频提交，请同步模型或更换模型')
 
     def _expand_prompt(self):
         dialog = QDialog(self); dialog.setWindowTitle(tr('放大画面描述')); dialog.resize(px(640), px(420)); layout = QVBoxLayout(dialog); editor = QPlainTextEdit(dialog); editor.setPlainText(self.prompt_edit.toPlainText()); layout.addWidget(editor); save = PrimaryPushButton(tr('保存'), dialog); save.clicked.connect(lambda: (self.prompt_edit.setPlainText(editor.toPlainText()), dialog.accept())); layout.addWidget(save); dialog.exec_()
@@ -1516,7 +1548,7 @@ class VideoCreationPage(QWidget):
             app.clipboard().setText(self.prompt_edit.toPlainText())
 
     def _warning(self, text):
-        try: InfoBar.warning(tr('提示'), text, parent=self)
+        try: InfoBar.warning(tr('提示'), text, position=InfoBarPosition.TOP_LEFT, parent=self)
         except Exception: pass
     def _success(self, text):
         try: InfoBar.success(tr('已提交'), text, parent=self)
@@ -1535,7 +1567,7 @@ class VideoCreationPage(QWidget):
         if len(prompt) > 5000: self._warning(tr('画面描述不能超过5000字')); return False
         if not model: self._warning(tr('请选择视频模型')); return False
         if not self._model_supported():
-            self._warning(tr('当前模型不支持视频提交，请同步模型或更换模型')); return False
+            self._warning(self._unsupported_model_message()); return False
         if self._upload_worker is not None or self._compress_worker is not None:
             self._warning(tr('参考素材正在上传，请稍候')); return False
         if self.mode == 'reference' and self._retry_upload is not None:

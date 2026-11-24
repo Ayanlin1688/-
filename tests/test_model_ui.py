@@ -1,6 +1,7 @@
 """Real Fluent selectors and asynchronous catalog refresh with local HTTP fixtures."""
 import os
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -259,7 +260,7 @@ class ModelUiTests(unittest.TestCase):
 
     def test_local_sync_refreshes_catalog_and_persists_no_runtime_config(self):
         from ui.model_catalog_controller import ModelCatalogController, runtime_config
-        with CatalogServer() as server:
+        with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
             server.routes['/v1/models'] = (200, {'data': [
                 {'id': 'MiniMax-H3', 'kind': 'video'},
                 {'id': 'video-v3-480p', 'kind': 'video'},
@@ -281,6 +282,90 @@ class ModelUiTests(unittest.TestCase):
                 wait_until(lambda: not controller.jobs.busy)
                 self.assertEqual(set(controller.snapshot()), {'MiniMax-H3', 'video-v3-480p'})
                 self.assertTrue(any('使用离线缓存' in text for text, _ in logs))
+            finally:
+                controller.shutdown()
+                wait_until(lambda: not controller.jobs.busy)
+                controller.deleteLater()
+
+    def test_refresh_replaces_old_cache_and_debounced_key_change_fetches_new_catalog(self):
+        from ui.model_catalog_controller import ModelCatalogController
+        from ui.pages.video_creation_page import VideoCreationPage
+        with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
+            upstream_video_models = [
+                'video-v3', 'video-v3-480p', 'video-v3-flash-480p', 'video-v3-flash-720p',
+                'wan-3-480', 'video-v3-720P（按条计费）', 'video-v3-1080P（按条计费）',
+                'muse', 'muse（按秒计费）', 'video-v3-480P（按条计费）',
+                'video-v3-特价版', 'video-v3（限时低价渠道）', 'wan-3.0',
+                'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5',
+            ]
+            server.routes['/v1/models'] = (200, {'data': [
+                {'id': model, 'supported_endpoint_types': ['openai-video']}
+                for model in upstream_video_models
+            ]})
+            self.config.config['api'].update(base_url=server.base, api_key='fixture-key-one')
+            controller = ModelCatalogController(self.config, lambda *_: None, auto_sync=True)
+            page = VideoCreationPage(self.config)
+            controller.changed.connect(page.refresh_catalog)
+            try:
+                self.assertEqual(page.model_combo.findData('muse'), -1)
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertEqual(set(controller.snapshot()), set(upstream_video_models))
+                displayed = {
+                    page.model_combo.itemData(index)
+                    for index in range(page.model_combo.count())
+                }
+                self.assertEqual(displayed, set(upstream_video_models))
+                self.assertTrue(page._model_protocol_known(page.model_combo.currentData()))
+
+                server.routes['/v1/models'] = (200, {'data': [
+                    {'id': 'muse', 'supported_endpoint_types': ['openai-video']},
+                    {'id': 'wan-3-480', 'supported_endpoint_types': ['openai-video']},
+                ]})
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertEqual(set(controller.snapshot()), {'muse', 'wan-3-480'})
+                self.assertEqual({
+                    page.model_combo.itemData(index)
+                    for index in range(page.model_combo.count())
+                }, {'muse', 'wan-3-480'})
+
+                server.routes['/v1/models'] = (200, {'data': [{'id': 'video-v3-flash-480p'}]})
+                self.config.config['api']['api_key'] = 'fixture-key-two'
+                controller.credentials_changed()
+                self.assertNotIn('muse', controller.snapshot())
+                self.assertNotIn('muse', {
+                    page.model_combo.itemData(index)
+                    for index in range(page.model_combo.count())
+                })
+                wait_until(lambda: any(path == '/v1/models' and auth == 'Bearer fixture-key-two'
+                                       for path, auth in server.calls))
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertEqual(set(controller.snapshot()), {'video-v3-flash-480p'})
+                self.assertEqual({
+                    page.model_combo.itemData(index)
+                    for index in range(page.model_combo.count())
+                }, {'video-v3-flash-480p'})
+            finally:
+                controller.shutdown()
+                wait_until(lambda: not controller.jobs.busy)
+                controller.deleteLater()
+                page.deleteLater()
+
+    def test_sync_failure_without_matching_cache_reports_builtin_catalog(self):
+        from ui.model_catalog_controller import ModelCatalogController
+        with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
+            server.routes['/v1/models'] = (503, {'error': 'offline fixture'})
+            self.config.config['api'].update(base_url=server.base, api_key='fixture-key')
+            controller = ModelCatalogController(self.config, lambda *_: None, auto_sync=False)
+            messages = []
+            controller.sync_finished.connect(lambda *args: messages.append(args))
+            try:
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertTrue(messages)
+                self.assertIn('内置目录', messages[-1][2])
+                self.assertNotIn('离线缓存', messages[-1][2])
             finally:
                 controller.shutdown()
                 wait_until(lambda: not controller.jobs.busy)
@@ -309,20 +394,27 @@ class ModelUiTests(unittest.TestCase):
 
     def test_late_response_from_old_credentials_never_overwrites_cache(self):
         from ui.model_catalog_controller import ModelCatalogController
-        with CatalogServer() as old, CatalogServer() as new:
+        with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
             entered, release = threading.Event(), threading.Event()
+            calls = 0
+            calls_lock = threading.Lock()
             def delayed():
+                nonlocal calls
+                with calls_lock:
+                    calls += 1
+                    current_call = calls
+                if current_call > 1:
+                    return {'data': [{'id': 'video-v3'}]}
                 entered.set()
                 release.wait(5)
                 return {'data': [{'id': 'video-v2'}]}
-            old.routes['/v1/models'] = (200, delayed)
-            new.routes['/v1/models'] = (200, {'data': [{'id': 'video-v3'}]})
-            self.config.config['api'].update(base_url=old.base, api_key='old-fixture-key')
+            server.routes['/v1/models'] = (200, delayed)
+            self.config.config['api'].update(base_url=server.base, api_key='old-fixture-key')
             controller = ModelCatalogController(self.config, lambda *_: None, auto_sync=False)
             try:
                 controller.refresh()
                 wait_until(entered.is_set)
-                self.config.config['api'].update(base_url=new.base, api_key='new-fixture-key')
+                self.config.config['api']['api_key'] = 'new-fixture-key'
                 controller.credentials_changed()
                 controller.refresh()
                 wait_until(lambda: not controller.syncing)
@@ -332,16 +424,99 @@ class ModelUiTests(unittest.TestCase):
                 wait_until(lambda: not controller.jobs.busy)
                 self.assertEqual(set(controller.snapshot()), {'video-v3'})
                 self.assertEqual(cache.read_bytes(), expected)
-                self.assertEqual(json.loads(expected)['base_url'], new.base + '/v1')
+                self.assertEqual(json.loads(expected)['base_url'], server.base + '/v1')
             finally:
                 release.set()
                 controller.shutdown()
                 wait_until(lambda: not controller.jobs.busy)
                 controller.deleteLater()
 
+    def test_switching_back_to_cached_key_keeps_identity_and_rejects_late_response(self):
+        from ui.model_catalog_controller import ModelCatalogController
+
+        def model_list(model_id):
+            return {'data': [{
+                'id': model_id,
+                'supported_endpoint_types': ['openai-video'],
+                'capabilities': {'durations': [4], 'ratios': ['16:9'], 'resolutions': ['720p']},
+            }]}
+
+        with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
+            key_a = 'fixture-key-a'
+            key_b = 'fixture-key-b'
+            self.config.config['api'].update(base_url=server.base, api_key=key_a)
+            controller = ModelCatalogController(self.config, lambda *_: None, auto_sync=False)
+            messages = []
+            controller.sync_finished.connect(lambda *args: messages.append(args))
+            late_a_entered = threading.Event()
+            release_late_a = threading.Event()
+            failure_returned = threading.Event()
+
+            def fail_a_refresh():
+                failure_returned.set()
+                return {'error': {'message': 'offline fixture'}}
+
+            def delayed_a_refresh():
+                late_a_entered.set()
+                release_late_a.wait(5)
+                return model_list('a-late-model')
+
+            try:
+                server.routes['/v1/models'] = (200, model_list('a-cached-model'))
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                a_cache = controller.catalog.cache_path
+                a_cache_before = a_cache.read_bytes()
+                a_document = json.loads(a_cache_before)
+                self.assertEqual(a_document['base_url'], server.base + '/v1')
+                self.assertEqual(a_document['key_fingerprint'], hashlib.sha256(key_a.encode()).hexdigest())
+
+                self.config.config['api']['api_key'] = key_b
+                controller.credentials_changed()
+                server.routes['/v1/models'] = (200, model_list('b-cached-model'))
+                controller.refresh()
+                wait_until(lambda: not controller.jobs.busy)
+                b_cache = controller.catalog.cache_path
+                b_cache_before = b_cache.read_bytes()
+                b_document = json.loads(b_cache_before)
+                self.assertEqual(b_document['key_fingerprint'], hashlib.sha256(key_b.encode()).hexdigest())
+
+                server.routes['/v1/models'] = (200, delayed_a_refresh)
+                self.config.config['api']['api_key'] = key_a
+                controller.credentials_changed()
+                controller.refresh()
+                wait_until(late_a_entered.is_set)
+
+                self.config.config['api']['api_key'] = key_b
+                controller.credentials_changed()
+                self.config.config['api']['api_key'] = key_a
+                controller.credentials_changed()
+                self.assertEqual(controller.identity(), (server.base + '/v1', key_a))
+                self.assertEqual(set(controller.snapshot()), {'a-cached-model'})
+
+                server.routes['/v1/models'] = (200, fail_a_refresh)
+                controller.refresh()
+                wait_until(lambda: failure_returned.is_set() and not controller.syncing)
+                wait_until(lambda: len(messages) >= 3 and '离线缓存' in messages[-1][2])
+                self.assertEqual(controller.catalog.source, 'cache')
+                self.assertEqual(set(controller.snapshot()), {'a-cached-model'})
+                self.assertEqual(a_cache.read_bytes(), a_cache_before)
+
+                release_late_a.set()
+                wait_until(lambda: not controller.jobs.busy)
+                self.assertEqual(controller.identity(), (server.base + '/v1', key_a))
+                self.assertEqual(set(controller.snapshot()), {'a-cached-model'})
+                self.assertEqual(a_cache.read_bytes(), a_cache_before)
+                self.assertEqual(b_cache.read_bytes(), b_cache_before)
+            finally:
+                release_late_a.set()
+                controller.shutdown()
+                wait_until(lambda: not controller.jobs.busy)
+                controller.deleteLater()
+
     def test_sync_adds_new_model_and_disables_delisted_pool_entry(self):
         from ui.main_window import MainWindow
-        with CatalogServer() as server:
+        with CatalogServer() as server, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
             self.config.config['api'].update(base_url=server.base, api_key='fixture-key')
             self.config.config['model_pool']['models'] = [dict(name='video-v2', enabled=True, status='健康')]
             self.config.save_config()
@@ -351,7 +526,7 @@ class ModelUiTests(unittest.TestCase):
                 window.settings_page.sync_models_button.click()
                 wait_until(lambda: not window.model_catalog.jobs.busy)
                 combo = window.workspace_page.params_card.model
-                self.assertEqual(combo.currentData(), 'video-v3-480p')
+                self.assertNotEqual(combo.findData('video-v3-480p'), -1)
                 self.assertEqual(combo.count(), 1)
                 _, check, pool_combo, label = window.settings_page.model_rows[0]
                 self.assertEqual(pool_combo.currentData(), 'video-v2')
@@ -370,16 +545,14 @@ class ModelUiTests(unittest.TestCase):
         self.addCleanup(controller.shutdown)
         return controller
 
-    def test_catalog_snapshots_merge_with_video_priority_and_isolate_routes(self):
+    def test_catalog_uses_the_builtin_route_for_every_capability(self):
         from test_task_manager import wait_until
-        with CatalogServer() as video, CatalogServer() as chat:
+        with CatalogServer() as video, CatalogServer() as chat, \
+                patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': video.base}):
             video.routes['/v1/models'] = (200, {'data': [
                 {'id': 'shared-chat-id', 'kind': 'chat', 'name': 'video route copy'},
-                {'id': 'video-v3'},
-            ]})
-            chat.routes['/v1/models'] = (200, {'data': [
-                {'id': 'shared-chat-id', 'kind': 'chat', 'name': 'chat route copy'},
                 {'id': 'chat-only', 'kind': 'chat'},
+                {'id': 'video-v3'},
             ]})
             self.config.config['api'].update(base_url=video.base, api_key='video-fixture-key')
             self.config.config['stations'] = [dict(
@@ -396,33 +569,32 @@ class ModelUiTests(unittest.TestCase):
             self.assertIn('video-v3', merged)
             self.assertIn('chat-only', merged)
             self.assertEqual(merged['shared-chat-id']['display_name'], 'video route copy')
-            self.assertEqual(chat_only['shared-chat-id']['display_name'], 'chat route copy')
-            self.assertEqual(set(chat_only), {'shared-chat-id', 'chat-only'})
-            self.assertIn('video-v3', video_only)
-            self.assertNotIn('chat-only', video_only)
+            self.assertEqual(chat_only, video_only)
+            self.assertEqual(set(chat_only), {'shared-chat-id', 'chat-only', 'video-v3'})
+            self.assertEqual(chat.calls, [])
 
-    def test_catalog_refresh_keeps_successful_route_when_another_route_fails(self):
+    def test_catalog_refresh_uses_saved_snapshot_when_builtin_sync_fails(self):
         from test_task_manager import wait_until
-        with CatalogServer() as video, CatalogServer() as chat:
+        with CatalogServer() as video, patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': video.base}):
             video.routes['/v1/models'] = (200, {'data': [{'id': 'video-route-model'}]})
-            chat.routes['/v1/models'] = (503, {'error': 'offline fixture'})
             self.config.config['api'].update(base_url=video.base, api_key='video-fixture-key')
-            self.config.config['stations'] = [dict(
-                id='chat-route', name='Chat route', enabled=True,
-                base_url=chat.base, api_key='chat-fixture-key')]
-            self.config.config['line_routing']['chat'] = 'chat-route'
             controller = self._make_catalog_controller()
             messages = []
             controller.sync_finished.connect(lambda *args: messages.append(args))
             controller.refresh()
             wait_until(lambda: not controller.jobs.busy)
+            self.assertIn('video-route-model', controller.snapshot())
+            video.routes['/v1/models'] = (503, {'error': 'offline fixture'})
+            controller.refresh()
+            wait_until(lambda: not controller.jobs.busy)
             self.assertFalse(controller.syncing)
             self.assertIn('video-route-model', controller.snapshot())
-            self.assertTrue(any('1 条线路失败' in row[2] for row in messages))
+            self.assertTrue(any('离线缓存' in row[2] for row in messages))
 
-    def test_reload_lines_rebuilds_identity_set_and_syncs_new_route(self):
+    def test_legacy_station_route_is_ignored_by_builtin_catalog(self):
         from test_task_manager import wait_until
-        with CatalogServer() as video, CatalogServer() as chat:
+        with CatalogServer() as video, CatalogServer() as chat, \
+                patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': video.base}):
             video.routes['/v1/models'] = (200, {'data': [{'id': 'video-model'}]})
             chat.routes['/v1/models'] = (200, {'data': [{'id': 'chat-model', 'kind': 'chat'}]})
             self.config.config['api'].update(base_url=video.base, api_key='video-fixture-key')
@@ -440,8 +612,9 @@ class ModelUiTests(unittest.TestCase):
             self.config.config['line_routing']['chat'] = 'chat-route'
             controller.reload_lines()
             wait_until(lambda: not controller.jobs.busy)
-            self.assertEqual(set(controller.snapshot_for('chat')), {'chat-model'})
-            self.assertIn('video-model', controller.snapshot())
+            self.assertEqual(set(controller.snapshot_for('chat')), {'video-model'})
+            self.assertEqual(set(controller.snapshot_for('video')), {'video-model'})
+            self.assertEqual(chat.calls, [])
 
     def test_catalog_refresh_during_batch_is_applied_after_completion(self):
         from core.api_client import ApiClient
@@ -454,7 +627,8 @@ class ModelUiTests(unittest.TestCase):
         self.config.config['paths'].update(prompts=str(prompts), output=str(root/'out'))
         self.config.config['task_strategy']['unmatched_prompt'] = '仍提交文生视频'
         self.config.config['workspace'].update(model='video-v3', resolution='720p', poll_interval=3)
-        with PoolServer() as server, CatalogServer() as metadata:
+        with PoolServer() as server, CatalogServer() as metadata, \
+                patch.dict('core.line_routing.BUILTIN_RELAY', {'base_url': server.base}):
             self.config.config['api'].update(base_url=server.base, api_key='fixture-key')
             self.config.save_config()
             server.processing_seconds = .4

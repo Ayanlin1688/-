@@ -152,7 +152,9 @@ class ModelCatalogController(QObject):
             return
         self.debounce.stop()
         if self.auto_sync and new_identities:
-            self._start_refresh(new_identities)
+            # API Key fields emit on each edit. Wait for the value to settle,
+            # then refresh the newly selected identity once.
+            self.debounce.start()
 
     def refresh(self):
         if self._closing:
@@ -233,14 +235,27 @@ class ModelCatalogController(QObject):
             details = [tr('线路 {line}：{count} 个').format(line=self._line_name(identity), count=count)
                        for identity, count in succeeded]
             if failures:
-                names = '、'.join(self._line_name(identity) for identity, _ in failures)
+                fallbacks = {'cache': [], 'builtin': [], 'upstream': []}
+                for identity, _ in failures:
+                    candidate = self._catalogs[identity]
+                    fallbacks.setdefault(candidate.source, []).append(self._line_name(identity))
+                fallback_details = []
+                if fallbacks['cache']:
+                    fallback_details.append(tr('离线缓存：{lines}').format(lines='、'.join(fallbacks['cache'])))
+                if fallbacks['builtin']:
+                    fallback_details.append(tr('内置目录：{lines}').format(lines='、'.join(fallbacks['builtin'])))
+                if fallbacks['upstream']:
+                    fallback_details.append(tr('本次拉取结果：{lines}').format(lines='、'.join(fallbacks['upstream'])))
+                fallback_text = '；'.join(fallback_details)
                 if details:
-                    message = tr('已同步：{details}；{failure_count} 条线路失败已用离线缓存').format(
-                        details='、'.join(details), failure_count=len(failures))
+                    message = tr('已同步：{details}；{failure_count} 条线路失败，当前使用：{fallbacks}').format(
+                        details='、'.join(details), failure_count=len(failures), fallbacks=fallback_text)
                 else:
-                    message = tr('{failure_count} 条线路失败已用离线缓存').format(
-                        failure_count=len(failures))
-                self.log(tr('模型目录同步部分完成：{names}，使用离线缓存').format(names=names), 'warning')
+                    message = tr('{failure_count} 条线路失败，当前使用：{fallbacks}').format(
+                        failure_count=len(failures), fallbacks=fallback_text)
+                names = '、'.join(self._line_name(identity) for identity, _ in failures)
+                self.log(tr('模型目录同步部分完成：{names}；当前使用：{fallbacks}').format(
+                    names=names, fallbacks=fallback_text), 'warning')
             elif details:
                 message = tr('已同步：{details}').format(details='、'.join(details))
                 self.log(message, 'success')

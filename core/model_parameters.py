@@ -3,10 +3,17 @@
 Only the existing text/image generation flows are exposed. No upload behavior lives here.
 """
 import re
+import unicodedata
 
 from .model_catalog import family_for, options_for, _VIDEO_ENDPOINTS
 
-V3_MODELS = {'video-v3', 'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5'}
+V3_MODELS = {
+    'video-v3', 'video-v3-480p', 'video-v3-flash-480p', 'video-v3-flash-720p',
+    'wan-3-480', 'video-v3-720P（按条计费）', 'video-v3-1080P（按条计费）',
+    'muse', 'muse（按秒计费）', 'video-v3-480P（按条计费）',
+    'video-v3-特价版', 'video-v3（限时低价渠道）', 'wan-3.0',
+    'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5',
+}
 GROK = 'grok-imagine-1.5-video'
 H3 = 'MiniMax-H3'
 MODELS = ['video-v1', 'video-v2', 'video-v2-fast', 'video-v3', H3, GROK]
@@ -22,6 +29,18 @@ H3_SIZES = {
 }
 H3_RESOLUTIONS = ('480p', '768p', '1080p', '2K', '4K')
 BASE_RATIOS = ('16:9', '9:16', '1:1', '4:3', '3:4')
+
+
+def _protocol_family(model, catalog=None):
+    family = family_for(model, catalog)
+    if family:
+        return family
+    name = unicodedata.normalize('NFKC', str(model or '')).strip().casefold()
+    if (re.match(r'^video-v3(?:$|[-(])', name)
+            or name in {'muse', 'muse(按秒计费)', 'wan-3.0', 'wan-3-480',
+                        'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5'}):
+        return 'video-v3'
+    return ''
 
 
 def legacy_model_options(model):
@@ -45,7 +64,7 @@ def legacy_model_options(model):
 
 def model_options(model, catalog=None):
     from .video_capabilities import capabilities
-    family = family_for(model, catalog)
+    family = _protocol_family(model, catalog)
     verified = family in ('MiniMax-H3', 'video-v2', 'video-v3')
     if catalog is None:
         if not verified:
@@ -58,11 +77,20 @@ def model_options(model, catalog=None):
         options['available'] = bool(isinstance(record, dict) and record.get('available', True))
         options['kind'] = record.get('kind', 'unknown') if isinstance(record, dict) else 'unknown'
         endpoints = (record or {}).get('supported_endpoint_types') or ()
-        verified = verified or bool({str(item).strip().lower() for item in endpoints} & _VIDEO_ENDPOINTS)
+        advertised_protocol = family in ('video-v1', GROK) and bool(
+            {str(item).strip().lower() for item in endpoints} & _VIDEO_ENDPOINTS)
+        verified = verified or advertised_protocol
     if verified:
         caps = capabilities(model, catalog)
         options.update({key: caps[key] for key in ('ratios', 'resolutions', 'durations', 'max_images', 'max_videos', 'max_audios')})
         options.update(audio=caps['supports_audio'], seed=caps['supports_seed'], protocol_known=True)
+    elif catalog is not None and not family and options.get('kind') == 'video':
+        # Provider metadata may populate the visible parameter panel for an
+        # unknown video model, but endpoint advertisement alone does not
+        # establish a safe submission protocol.
+        caps = capabilities(model, catalog)
+        options.update({key: caps[key] for key in ('ratios', 'resolutions', 'durations', 'max_images', 'max_videos', 'max_audios')})
+        options.update(audio=caps['supports_audio'], seed=caps['supports_seed'], protocol_known=False)
     return options
 
 
@@ -81,12 +109,20 @@ def generation_fields(model, params, image_count, catalog=None):
         raise ValueError(f'模型 {model} 不是视频模型，无法提交视频任务')
     if options.get('protocol_known') is False:
         raise ValueError(f'模型 {model} 的提交协议尚未确认，无法安全提交')
-    family = family_for(model, catalog)
+    family = _protocol_family(model, catalog)
     duration = params.get('duration')
     ratio = params.get('aspect_ratio')
     resolution = params.get('resolution')
     if type(duration) is not int or duration not in options['durations']:
-        allowed = '5、10、15' if family in {'video-v1', 'video-v2'} else f"{options['durations'][0]}–{options['durations'][-1]}"
+        durations = options['durations']
+        if family in {'video-v1', 'video-v2'}:
+            allowed = '5、10、15'
+        elif len(durations) == 1:
+            allowed = str(durations[0])
+        elif durations == tuple(range(durations[0], durations[-1] + 1)):
+            allowed = f'{durations[0]}–{durations[-1]}'
+        else:
+            allowed = '、'.join(str(value) for value in durations)
         raise ValueError(f'{model} duration/seconds 必须是 {allowed} 秒的整数，当前为 {duration!r}')
     if ratio not in options['ratios']:
         raise ValueError(f"{model} 比例必须为 {' / '.join(options['ratios'])}，当前为 {ratio!r}")
@@ -159,7 +195,7 @@ def generation_fields(model, params, image_count, catalog=None):
 def validate_task_parameters(model, prompt, params, image_count, catalog=None):
     try:
         fields = generation_fields(model, params, image_count, catalog)
-        if not isinstance(prompt, str) or (not prompt.strip() and not (family_for(model, catalog) == 'video-v1' and image_count)):
+        if not isinstance(prompt, str) or (not prompt.strip() and not (_protocol_family(model, catalog) == 'video-v1' and image_count)):
             raise ValueError('提示词必须是非空文本')
         return fields
     except ValueError as error:
@@ -167,7 +203,7 @@ def validate_task_parameters(model, prompt, params, image_count, catalog=None):
 
 
 def model_prompt(model, prompt, catalog=None):
-    if family_for(model, catalog) == 'video-v2':
+    if _protocol_family(model, catalog) == 'video-v2':
         labels = {'图': 'Image', '视频': 'Video', '音频': 'Audio'}
         return re.sub(r'@参考(图|视频|音频)(\d+)', lambda match: '@' + labels[match[1]] + match[2], prompt)
     return prompt

@@ -33,6 +33,34 @@ class VideoCapabilitiesTests(unittest.TestCase):
             with self.subTest(model=model):
                 self.assertEqual(capabilities(model)['resolutions'], resolutions)
 
+    def test_v3_sku_capability_snapshots(self):
+        cases = (
+            ('muse', tuple(range(4, 11)), ('720p',), (4, 6, 8, 10)),
+            ('muse（按秒计费）', (10, 20, 30, 40, 50), ('720p',), (10, 20, 30, 40, 50)),
+            ('wan-3.0', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('wan-3-480', tuple(range(5, 31)), ('480p',), (5, 10, 15, 30)),
+            ('video-v3-480p', tuple(range(4, 31)), ('480p',), (5, 10, 15, 30)),
+            ('video-v3-flash-480p', tuple(range(4, 31)), ('480p',), (5, 10, 15, 30)),
+            ('video-v3-flash-720p', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('video-v3-720P（按条计费）', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('video-v3-1080P（按条计费）', tuple(range(4, 31)), ('1080p',), (5, 10, 15, 30)),
+            ('video-v3-480P（按条计费）', tuple(range(4, 31)), ('480p',), (5, 10, 15, 30)),
+            ('video-v3-特价版', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('video-v3（限时低价渠道）', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('seedance-2.5', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('seedance2.5', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('sd-2.5', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('sd2.5', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+        )
+        for model, durations, resolutions, presets in cases:
+            with self.subTest(model=model):
+                result = capabilities(model)
+                self.assertEqual(result['durations'], durations)
+                self.assertEqual(result['resolutions'], resolutions)
+                self.assertEqual(result['ratios'], ('16:9', '9:16', '1:1'))
+                self.assertEqual(result['quick_presets'], presets)
+                self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']), (30, 10, 10))
+
     def test_catalog_family_is_authoritative_and_false_flags_are_respected(self):
         record = {'family': 'video-v3', 'audio': False, 'seed': False}
         result = capabilities('custom-provider-video', {'custom-provider-video': record})

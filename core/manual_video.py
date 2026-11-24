@@ -389,7 +389,19 @@ class ManualVideoManager:
             raise ValueError('请选择视频生成模型')
         if mode not in ('text', 'reference'):
             raise ValueError('生成模式无效')
-        caps = capabilities(model, self._video_catalog())
+        catalog = self._video_catalog()
+        config = getattr(self.config_manager, 'config', {})
+        protocol = self._preferred_protocol(model, config, catalog)
+        if catalog is not None:
+            from .model_parameters import model_options
+            options = model_options(model, catalog)
+            if options.get('available') is False:
+                raise ValueError('所选视频模型当前不可用，请同步模型目录后重试')
+            if options.get('kind') not in (None, 'video'):
+                raise ValueError('所选模型不是视频模型，无法创建视频任务')
+            if protocol != 'gemini' and (options.get('protocol_known') is False or options.get('kind') == 'unknown'):
+                raise ValueError('模型提交协议尚未确认，无法提交')
+        caps = capabilities(model, catalog)
         if type(duration) is not int or duration not in caps['durations']:
             raise ValueError('渲染时长不在当前模型支持范围内')
         if ratio not in caps['ratios']:
@@ -432,9 +444,6 @@ class ManualVideoManager:
             refs[key] = list(value)
         if family_for(model, self._video_catalog()) == 'MiniMax-H3' and not refs['images'] and (refs['videos'] or refs['audios']):
             raise ValueError('H3 参考视频/音频必须同时提供至少 1 张参考图')
-        config = getattr(self.config_manager, 'config', {})
-        catalog = self._video_catalog()
-        protocol = self._preferred_protocol(model, config, catalog)
         now = time.time()
         tasks = []
         for index in range(1, count + 1):

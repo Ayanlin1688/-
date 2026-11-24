@@ -45,12 +45,15 @@ def _unique(values):
 
 
 def _base_family(model):
-    value = str(model or '').strip().replace('（', '(')
+    value = str(model or '').strip().replace('（', '(').replace('）', ')')
+    normalized = value.casefold()
     if value == 'MiniMax-H3' or value.startswith('MiniMax-H3(') or value.startswith('MiniMax-H3-'):
         return 'MiniMax-H3'
     if value == 'grok-imagine-1.5-video':
         return value
-    if value in {'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5'}:
+    if re.match(r'^seedance(?:$|[-_.0-9])', normalized) or normalized in {'sd-2.5', 'sd2.5'}:
+        return 'video-v3'
+    if normalized in {'muse', 'muse(按秒计费)', 'wan-3.0', 'wan-3-480'}:
         return 'video-v3'
     if re.match(r'^video-v1(?:$|[-(])', value):
         return 'video-v1'
@@ -158,8 +161,22 @@ def _defaults(family, model=''):
         return dict(resolutions=resolutions, ratios=('16:9', '9:16', '1:1', '4:3', '3:4', '21:9'), durations=(5, 10, 15),
                     audio=True, seed=False, max_images=9, max_videos=3, max_audios=3, protocol_known=True)
     if family == 'video-v3':
-        resolutions = ('480p',) if re.search(r'v3[-_( ]?480p', model, re.I) else ('720p',)
-        return dict(resolutions=resolutions, ratios=('16:9', '9:16', '1:1'), durations=tuple(range(4, 31)),
+        normalized = str(model or '').strip().replace('（', '(').replace('）', ')').casefold()
+        if normalized == 'muse':
+            durations = tuple(range(4, 11))
+        elif normalized == 'muse(按秒计费)':
+            durations = (10, 20, 30, 40, 50)
+        elif normalized == 'wan-3-480':
+            durations = tuple(range(5, 31))
+        else:
+            durations = tuple(range(4, 31))
+        if normalized == 'wan-3-480' or re.search(r'(?:^|[-_(])480p(?:$|[-_(])', normalized):
+            resolutions = ('480p',)
+        elif re.search(r'(?:^|[-_(])1080p(?:$|[-_(])', normalized):
+            resolutions = ('1080p',)
+        else:
+            resolutions = ('720p',)
+        return dict(resolutions=resolutions, ratios=('16:9', '9:16', '1:1'), durations=durations,
                     audio=True, seed=True, max_images=30, max_videos=10, max_audios=10, protocol_known=True)
     if family == 'grok-imagine-1.5-video':
         return dict(resolutions=('480p', '720p', '1080p'), ratios=('16:9', '9:16', '1:1', '2:3', '3:2'), durations=tuple(range(1, 16)),
@@ -250,7 +267,15 @@ def _record_from_upstream(row):
         endpoint_types = [endpoint_types]
     endpoint_types = [item.strip() for item in endpoint_types or () if isinstance(item, str) and item.strip()] if isinstance(endpoint_types, (list, tuple)) else []
     explicit_kind = str(row.get('kind') or row.get('type') or '').strip().lower()
-    if explicit_kind in {'chat', 'llm', 'text'}:
+    if family == 'video-v3':
+        # Known V3 identifiers are video models even when a provider's generic
+        # metadata labels the row incorrectly.
+        kind = 'video'
+    elif {item.lower() for item in endpoint_types} & _VIDEO_ENDPOINTS:
+        # Keep newly advertised video models visible when generic metadata
+        # labels them as chat or image models.
+        kind = 'video'
+    elif explicit_kind in {'chat', 'llm', 'text'}:
         kind = 'chat'
     elif explicit_kind in {'video', 'image'}:
         kind = explicit_kind
@@ -460,7 +485,8 @@ class ModelCatalog:
             return self.snapshot()
         except Exception as error:
             self.last_error = _redact_error(error, self.api_key)
-            self.log('使用离线模型缓存', 'warning')
+            fallback = '离线缓存' if self.source in {'cache', 'upstream'} else '内置模型目录'
+            self.log(f'模型目录同步失败，当前使用{fallback}', 'warning')
             return self.snapshot()
 
     def redact(self, value):

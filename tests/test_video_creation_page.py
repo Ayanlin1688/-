@@ -240,7 +240,7 @@ class VideoCreationPageTests(unittest.TestCase):
         finally:
             apply_ui_mode('light')
 
-    def test_wan_is_hidden_without_catalog_entry_and_catalog_limits_are_respected(self):
+    def test_wan_is_hidden_without_catalog_entry_and_v3_reference_limits_are_respected(self):
         self._use_models(['video-v3'])
         self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
         from core.model_catalog import _record_from_upstream
@@ -253,20 +253,20 @@ class VideoCreationPageTests(unittest.TestCase):
         }
         self.page.refresh_catalog()
         self.assertNotEqual(self.page.model_combo.findData('wan-3.0'), -1)
+        self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('wan-3.0'))
         self.page._set_mode('reference')
         with patch('ui.pages.video_creation_page.QMediaPlayer', _ReferencePlayerFixture):
-            entries = [self._add_media('videos', f'video-{index}.mp4') for index in range(5)]
-        with patch.object(self.page, '_warning') as warning:
-            self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('wan-3.0'))
-        warning.assert_called_once_with('已按当前模型上限裁剪参考素材')
-        self.assertEqual(len(self.page._media_rows['videos']), 3)
-        self.assertEqual(len(self.page._media_local_paths), 3)
-        self.assertEqual(self.page.reference_videos_label.text(), '参考视频（3/3）')
-        self.assertEqual(self.page.reference_videos_label.toolTip(), '当前接口最多 3 个参考视频')
+            entries = [self._add_media('videos', f'video-{index}.mp4') for index in range(10)]
+        self.assertEqual(len(self.page._media_rows['videos']), 10)
+        self.assertEqual(len(self.page._media_local_paths), 10)
+        self.assertEqual(self.page.reference_videos_label.text(), '参考视频（10/10）')
+        self.assertEqual(self.page.reference_videos_label.toolTip(), '当前接口最多 10 个参考视频')
+        overflow = self.root / 'video-over-limit.mp4'
+        overflow.write_bytes(b'local reference fixture')
         with patch.object(self.page, '_warning') as warning, patch('ui.pages.video_creation_page.ImageUploader.from_config') as uploader:
-            self.assertFalse(self.page._accept_media_files([str(entries[3][0])], 'videos'))
+            self.assertFalse(self.page._accept_media_files([str(overflow)], 'videos'))
             uploader.assert_not_called()
-        warning.assert_called_once_with('参考素材超出模型上限，最多 3 个')
+        warning.assert_called_once_with('参考素材超出模型上限，最多 10 个')
 
     def test_reference_upload_failure_blocks_submit_until_retry_or_explicit_removal(self):
         self.page._set_mode('reference')
@@ -302,6 +302,111 @@ class VideoCreationPageTests(unittest.TestCase):
         warning.assert_called_once()
         self.assertEqual(tuple(len(getattr(self.page, 'reference_' + kind)) for kind in ('images', 'videos', 'audios')), (9, 3, 3))
 
+    def test_v3_models_in_picker_come_from_catalog_and_use_model_specific_parameters(self):
+        names = [
+            'muse', 'muse（按秒计费）', 'wan-3.0', 'wan-3-480',
+            'video-v3-flash-480p', 'video-v3-flash-720p',
+            'video-v3-480P（按条计费）', 'video-v3-1080P（按条计费）',
+        ]
+        self._use_models(['video-v3'])
+        self.assertEqual(self.page.model_combo.findData('muse'), -1)
+        self._use_models(names)
+        self.assertEqual(
+            [self.page.model_combo.itemData(index) for index in range(self.page.model_combo.count())],
+            names,
+        )
+        expected = {
+            'muse': ((4, 10), tuple(range(4, 11)), ('720p',)),
+            'muse（按秒计费）': ((10, 50), (10, 20, 30, 40, 50), ('720p',)),
+            'wan-3.0': ((4, 30), tuple(range(4, 31)), ('720p',)),
+            'wan-3-480': ((5, 30), tuple(range(5, 31)), ('480p',)),
+            'video-v3-flash-480p': ((4, 30), tuple(range(4, 31)), ('480p',)),
+            'video-v3-flash-720p': ((4, 30), tuple(range(4, 31)), ('720p',)),
+            'video-v3-480P（按条计费）': ((4, 30), tuple(range(4, 31)), ('480p',)),
+            'video-v3-1080P（按条计费）': ((4, 30), tuple(range(4, 31)), ('1080p',)),
+        }
+        for model, (duration_range, durations, resolutions) in expected.items():
+            self.page.model_combo.setCurrentIndex(self.page.model_combo.findData(model))
+            caps = self.page._capabilities
+            self.assertEqual((self.page.duration_spin.minimum(), self.page.duration_spin.maximum()), duration_range)
+            self.assertEqual(tuple(caps['durations']), durations)
+            self.assertEqual(tuple(caps['resolutions']), resolutions)
+            self.assertEqual(tuple(caps['ratios']), ('16:9', '9:16', '1:1'))
+            self.assertEqual(tuple(caps['max_' + kind] for kind in ('images', 'videos', 'audios')), (30, 10, 10))
+            if model == 'muse（按秒计费）':
+                self.assertEqual(tuple(button.property('duration') for button in self.page.duration_buttons), (10, 20, 30, 40, 50))
+                self.assertEqual(self.page.duration_spin.singleStep(), 10)
+                self.assertTrue(self.page.duration_spin.isReadOnly())
+            else:
+                self.assertFalse(self.page.duration_spin.isReadOnly())
+
+    def test_catalog_video_with_unconfirmed_protocol_is_visible_and_cannot_submit(self):
+        from core.model_catalog import _record_from_upstream
+        self.config.model_catalog_controller.snapshot_for.return_value = {
+            'future-motion': _record_from_upstream(dict(
+                id='future-motion', kind='unknown', supported_endpoint_types=['openai-video'],
+                durations=[6, 12], ratios=['16:9'], resolutions=['1080p'],
+                max_images=2, max_videos=1, max_audios=0)),
+        }
+        self.page.reference_images = ['kept-image'] * 12
+        self.page.refresh_catalog()
+        index = self.page.model_combo.findData('future-motion')
+        self.assertGreaterEqual(index, 0)
+        self.assertIn('协议待确认', self.page.model_combo.itemText(index))
+        self.assertIn('尚未确认', self.page.model_combo.toolTip())
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertIn('尚未确认', self.page.generate_button.toolTip())
+        self.assertFalse(self.page.duration_spin.isEnabled())
+        self.assertFalse(self.page.ratio_combo.isEnabled())
+        self.assertEqual(self.page.reference_images, ['kept-image'] * 12)
+        self.page.prompt_edit.setPlainText('Offline prompt')
+        with patch.object(self.page, '_warning') as warning, patch.object(self.page, '_manager_instance') as manager:
+            self.assertFalse(self.page.submit_generation())
+        warning.assert_called_once_with('模型提交协议尚未确认，无法提交')
+        manager.assert_not_called()
+
+    def test_invalid_discrete_duration_is_rejected_before_manager_creation(self):
+        from PyQt5.QtCore import QSignalBlocker
+        self._use_models(['muse（按秒计费）'])
+        self.page.prompt_edit.setPlainText('Offline prompt')
+        blocker = QSignalBlocker(self.page.duration_spin)
+        self.page.duration_spin.setValue(15)
+        del blocker
+        with patch.object(self.page, '_warning') as warning, patch.object(self.page, '_manager_instance') as manager:
+            self.assertFalse(self.page.submit_generation())
+        warning.assert_called_once_with('视频参数不在当前模型支持范围内')
+        manager.assert_not_called()
+
+    def test_invalid_duration_warning_fits_page_at_all_scales(self):
+        from qfluentwidgets import InfoBar
+        from PyQt5.QtCore import QSignalBlocker
+
+        self._use_models(['muse'])
+        self.page.prompt_edit.setPlainText('本地非法时长验证')
+        for bar in self.page.findChildren(InfoBar):
+            bar.close()
+        QTest.qWait(250)
+        for scale in ('1.0', '1.25', '1.5', '1.75'):
+            with self.subTest(scale=scale):
+                apply_interface_scale(self.app, FakeScreen(), scale)
+                self.page.resize(1366, 768)
+                flush_layout(self.app, self.page)
+                blocker = QSignalBlocker(self.page.duration_spin)
+                self.page.duration_spin.setRange(4, 30)
+                self.page.duration_spin.setValue(11)
+                del blocker
+                existing_bars = set(self.page.findChildren(InfoBar))
+                with patch.object(self.page, '_manager_instance') as manager:
+                    self.page.submit_generation()
+                manager.assert_not_called()
+                QTest.qWait(300)
+                bars = [bar for bar in self.page.findChildren(InfoBar) if bar not in existing_bars]
+                self.assertEqual(len(bars), 1)
+                self.assertEqual(bars[0].contentLabel.text(), '视频参数不在当前模型支持范围内')
+                self.assertTrue(self.page.rect().contains(bars[0].geometry()))
+                bars[0].close()
+                QTest.qWait(250)
+
     def test_unknown_model_requires_video_endpoint_and_uses_catalog_capabilities(self):
         from core.model_catalog import _record_from_upstream
         self.config.model_catalog_controller.snapshot_for.return_value = {
@@ -315,17 +420,20 @@ class VideoCreationPageTests(unittest.TestCase):
         self.page.refresh_catalog()
         self.page.prompt_edit.setPlainText('Offline prompt')
         self.assertEqual(self.page.model_combo.currentData(), 'future-motion')
-        self.assertTrue(self.page.generate_button.isEnabled())
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertIn('协议待确认', self.page.model_combo.currentText())
+        self.assertIn('尚未确认', self.page.generate_button.toolTip())
         self.assertEqual(self.page._capabilities['source'], 'upstream')
         self.assertEqual(self.page._capabilities['durations'], (6, 12))
         self.assertEqual(tuple(self.page._capabilities['max_' + kind] for kind in ('images', 'videos', 'audios')), (2, 1, 0))
         self.assertEqual(self.page.model_combo.findData('unknown-without-endpoint'), -1)
         self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('unsupported-motion'))
         self.assertFalse(self.page.generate_button.isEnabled())
-        self.assertIn('不支持视频提交', self.page.generate_button.toolTip())
-        with patch.object(self.page, '_warning') as warning:
+        self.assertIn('尚未确认', self.page.generate_button.toolTip())
+        with patch.object(self.page, '_warning') as warning, patch.object(self.page, '_manager_instance') as manager:
             self.assertFalse(self.page.submit_generation())
-        warning.assert_called_once()
+        warning.assert_called_once_with('模型提交协议尚未确认，无法提交')
+        manager.assert_not_called()
 
     def test_catalog_refresh_preserves_selection_then_falls_back_when_removed(self):
         self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('veo-3'))
@@ -424,7 +532,7 @@ class VideoCreationPageTests(unittest.TestCase):
             self.page._accept_media_files([str(path) for path in paths], 'audios')
             self._wait_upload()
         self.assertEqual(self.page.reference_audios, ['https://fixture.test/first.mp3'])
-        self.assertEqual(self.page.upload_status.text(), '参考素材上传鉴权失败：上传 Token 与生成 API Key 不同，请在设置中填写图床上传 Token')
+        self.assertEqual(self.page.upload_status.text(), '参考素材上传鉴权失败，请联系维护者')
         self.assertEqual(self.page._retry_upload, ([str(paths[1])], 'audios'))
         warning.assert_called_once()
         uploader = Mock(); uploader.upload_file.return_value = 'https://fixture.test/second.mp3'

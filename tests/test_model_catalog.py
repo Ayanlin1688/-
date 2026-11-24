@@ -24,7 +24,9 @@ _CLASSIFICATION_MODELS = {
         'MiniMax-H3', 'video-v2', 'video-v2-fast', 'video-v2-特价版',
         'video-v2-480P', 'video-v2-720P', 'video-v3', 'video-v3-480p',
         'video-v3-480P（按条计费）', 'video-v3-720P（按条计费）',
-        'video-v3-特价版', 'wan-3.0',
+        'video-v3-特价版', 'video-v3（限时低价渠道）', 'video-v3-flash-480p',
+        'video-v3-flash-720p', 'muse', 'muse（按秒计费）', 'wan-3.0', 'wan-3-480',
+        'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5',
     ],
     'image': [
         'gpt-image-2', 'gpt-image-2-cf', 'gpt-image-2.5-flare',
@@ -177,10 +179,10 @@ class ModelClassificationTests(unittest.TestCase):
         self.assertFalse(row['protocol_known'])
         self.assertEqual(row['supported_endpoint_types'], ['openai-video'])
 
-    def test_70_offline_models_have_expected_kind_and_pack_availability(self):
+    def test_80_offline_models_have_expected_kind_and_pack_availability(self):
         cases = [(model, kind) for kind, models in _CLASSIFICATION_MODELS.items() for model in models]
-        self.assertEqual(len(cases), 70)
-        self.assertEqual(len({model for model, _ in cases}), 70)
+        self.assertEqual(len(cases), 80)
+        self.assertEqual(len({model for model, _ in cases}), 80)
         for model, kind in cases:
             with self.subTest(model=model):
                 self.assertEqual(model_catalog.classify_model(model), kind)
@@ -359,9 +361,42 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertEqual(self.module.family_for('video-v2-特价'), 'video-v2')
         self.assertEqual(self.module.family_for('seedance2.5'), 'video-v3')
         self.assertEqual(self.module.family_for('video-v20'), '')
-        self.assertFalse(options('wan-3.0')['protocol_known'])
-        self.assertEqual(options('wan-3.0')['resolutions'], ())
+        self.assertTrue(options('wan-3.0')['protocol_known'])
+        self.assertEqual(options('wan-3.0')['resolutions'], ('720p',))
+        self.assertEqual(options('wan-3.0')['durations'], tuple(range(4, 31)))
+        self.assertEqual(options('wan-3-480')['resolutions'], ('480p',))
+        self.assertEqual(options('wan-3-480')['durations'], tuple(range(5, 31)))
+        self.assertEqual(options('muse')['durations'], tuple(range(4, 11)))
+        self.assertEqual(options('muse')['resolutions'], ('720p',))
+        self.assertEqual(options('muse（按秒计费）')['durations'], (10, 20, 30, 40, 50))
+        self.assertEqual(options('video-v3-flash-480p')['resolutions'], ('480p',))
+        self.assertEqual(options('video-v3-flash-720p')['resolutions'], ('720p',))
+        self.assertEqual(options('video-v3-480P（按条计费）')['resolutions'], ('480p',))
+        self.assertEqual(options('video-v3-1080P（按条计费）')['resolutions'], ('1080p',))
+        self.assertEqual(options('video-v3')['durations'], tuple(range(4, 31)))
+        self.assertEqual(options('video-v3')['ratios'], ('16:9', '9:16', '1:1'))
+        self.assertEqual((options('muse')['max_images'], options('muse')['max_videos'], options('muse')['max_audios']), (30, 10, 10))
         self.assertNotIn('wan-3.0', self.module.builtin_models())
+        self.assertNotIn('muse', self.module.builtin_models())
+
+    def test_known_v3_names_override_incorrect_upstream_kind_metadata(self):
+        records = [{'id': name, 'kind': 'chat'} for name in (
+            'muse', 'muse（按秒计费）', 'wan-3.0', 'wan-3-480', 'video-v3-flash-480p',
+            'video-v3-flash-720p', 'video-v3-1080P（按条计费）', 'video-v3（限时低价渠道）',
+            'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5')]
+        _, snapshot = self.refresh(self.catalog(), records)
+        self.assertEqual(set(snapshot), {row['id'] for row in records})
+        self.assertTrue(all(row['kind'] == 'video' for row in snapshot.values()))
+        self.assertTrue(all(row['family'] == 'video-v3' for row in snapshot.values()))
+
+    def test_unknown_video_endpoint_remains_visible_without_guessed_protocol(self):
+        _, snapshot = self.refresh(self.catalog(), [{
+            'id': 'future-motion-4', 'kind': 'chat',
+            'supported_endpoint_types': ['openai-video']}])
+        record = snapshot['future-motion-4']
+        self.assertEqual(record['kind'], 'video')
+        self.assertEqual(record['family'], '')
+        self.assertFalse(record['protocol_known'])
 
     def test_no_key_uses_builtin_and_never_contacts_the_client(self):
         catalog = self.catalog(key='')
@@ -473,7 +508,7 @@ class ModelCatalogTests(unittest.TestCase):
         self.assertEqual(cache.read_bytes(), previous)
         self.assertTrue(catalog.last_error)
         self.assertNotIn('fixture-key', catalog.last_error)
-        self.assertTrue(any('使用离线模型缓存' in message for message, _ in self.logs))
+        self.assertTrue(any('使用离线缓存' in message for message, _ in self.logs))
 
     def test_successful_empty_list_removes_all_models_and_survives_reload(self):
         with CatalogServer() as server:
