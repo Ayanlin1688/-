@@ -1,4 +1,4 @@
-"""Stage 8 acceptance: round-2 refinements (toolbar alignment, dialogs, stations nav)."""
+"""Stage 8 acceptance: toolbar alignment, dialogs and built-in API navigation."""
 import copy
 import os
 import tempfile
@@ -7,8 +7,9 @@ from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QLabel
 from PyQt5.QtTest import QTest
+from qfluentwidgets import LineEdit
 from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
 from ui.components.studio_dialog import StudioDialog
@@ -80,7 +81,8 @@ class Round2RefineTests(unittest.TestCase):
         md.close(); QTest.qWait(120)
 
     def test_model_combo_shows_compact_closed_text(self):
-        combo = ModelComboBox()
+        combo = ModelComboBox(self.window)
+        combo.resize(340, 33)
         records = {'video-v3': {'id': 'video-v3', 'kind': 'video', 'protocol_known': True,
                                 'resolutions': ['720p', '1080p'], 'pricing_text': '计费未提供'}}
         full = 'video-v3 · 720p / 1080p · 计费未提供'
@@ -90,25 +92,35 @@ class Round2RefineTests(unittest.TestCase):
         self.assertIn('video-v3', str(shown))
         self.assertNotIn('计费', str(shown))
 
-    def test_station_nav_per_station_and_dynamic_title(self):
+    def test_builtin_api_navigation_and_status(self):
         settings = self.window.settings_page
         self.window.switchTo(settings)
         QTest.qWait(200)
-        settings._capture_current_station()
-        QTest.qWait(80)
-        self.assertEqual(len(settings._station_nav_buttons), 1)
+        self.assertEqual(settings._station_nav_buttons, {})
+        self.assertNotIn('中转站管理', settings._rail_buttons)
+        self.assertNotIn('station-new', settings._pages)
+        self.assertFalse(any(key.startswith('station:') for key in settings._pages))
         self.assertIn('当前线路', settings.api_group.titleLabel.text())
-        station_id = settings._stations()[0]['id']
-        settings._station_nav_buttons[station_id].click()
+        settings._page_buttons['api'].click()
         QTest.qWait(120)
-        self.assertTrue(settings._station_nav_buttons[station_id].property('railActive'))
+        self.assertEqual(settings._current_page_key(), 'api')
+        self.assertTrue(settings._page_buttons['api'].property('railActive'))
+        content = settings._pages['api'][1]
+        self.assertEqual(content.findChildren(LineEdit), [settings.api_key])
+        self.assertEqual(settings.api_key.echoMode(), LineEdit.Password)
+        labels = ' '.join(label.text() for label in content.findChildren(QLabel))
+        self.assertIn('内置中转站 · aigcjiance', labels)
+        self.assertIn('已内置', labels)
+        self.assertIn('地址已内置，无需填写', labels)
+        self.assertNotIn('https://', labels)
+        self.assertNotIn('kkone.vip', labels)
         # 滚动联动不应崩溃且能高亮某个分类（切到长页面后滚动）
         settings._switch_page('task')
         QTest.qWait(80)
         settings.scroll.verticalScrollBar().setValue(600)
         QTest.qWait(120)
         active = [b for b in settings._rail_buttons.values() if b.property('railActive')]
-        self.assertTrue(active)
+        self.assertEqual(active, [settings._page_buttons['task']])
 
 
 if __name__ == '__main__':

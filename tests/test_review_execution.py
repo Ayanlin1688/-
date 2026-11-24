@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from core.video_downloader import VideoDownloader
 from core.config_manager import DEFAULT_CONFIG
+from core.builtin_relay import BUILTIN_RELAY
 from core.task_manager import TaskWorker
 from test_http_clients import LocalServer
 
@@ -231,20 +232,21 @@ class ExpiredDownloadRecoveryTests(unittest.TestCase):
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                config = copy.deepcopy(DEFAULT_CONFIG)
-                config['paths'] = dict(prompts=str(prompts), images='', output=str(root / 'output'))
-                config['api'].update(base_url=server.base, api_key='local-test')
-                config['task_strategy'].update(max_concurrency=1, auto_retry=True, max_retries=retries,
-                                               retry_interval=0, unmatched_prompt='仍提交文生视频')
-                worker = TaskWorker(config, [])
-                worker._scan()
-                worker.tasks[0].update(task_id='existing-paid-task', result_url='' if completed_without_url else server.base + '/expired')
-                if task_updates:
-                    worker.tasks[0].update(task_updates)
-                worker._execute(0, worker.tasks[0]['model'])
-                task = worker.tasks[0]
-                data = Path(task['result_path']).read_bytes() if task.get('result_path') else None
-                return task, server.gets, server.posts, data
+                with patch.dict(BUILTIN_RELAY, base_url=server.base + '/v1'):
+                    config = copy.deepcopy(DEFAULT_CONFIG)
+                    config['paths'] = dict(prompts=str(prompts), images='', output=str(root / 'output'))
+                    config['api'].update(base_url=server.base + '/v1', api_key='local-test')
+                    config['task_strategy'].update(max_concurrency=1, auto_retry=True, max_retries=retries,
+                                                   retry_interval=0, unmatched_prompt='仍提交文生视频')
+                    worker = TaskWorker(config, [])
+                    worker._scan()
+                    worker.tasks[0].update(task_id='existing-paid-task', result_url='' if completed_without_url else server.base + '/expired')
+                    if task_updates:
+                        worker.tasks[0].update(task_updates)
+                    worker._execute(0, worker.tasks[0]['model'])
+                    task = worker.tasks[0]
+                    data = Path(task['result_path']).read_bytes() if task.get('result_path') else None
+                    return task, server.gets, server.posts, data
             finally:
                 server.shutdown()
                 server.server_close()

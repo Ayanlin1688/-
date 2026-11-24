@@ -21,7 +21,9 @@ class PermitRetryTests(unittest.TestCase):
                 (images / f'{n}.png').write_bytes(f'good-image-{n}'.encode())
             config = copy.deepcopy(DEFAULT_CONFIG)
             config['paths'].update(prompts=str(prompts), images=str(images), output=str(root / 'output'))
-            config['api'].update(base_url=server.base, api_key='fixture', upload_url=server.base + '/upload')
+            config['api'].update(base_url=server.base, api_key='fixture',
+                                 upload_url=server.base + '/upload',
+                                 upload_api_key='fixture-upload-token')
             config['prompt_detection']['enabled'] = False
             config['workspace'].update(poll_interval=.01)
             config['task_strategy'].update(max_concurrency=2, auto_retry=True, retry_interval=.25, max_retries=1)

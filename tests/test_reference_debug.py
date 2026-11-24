@@ -1,5 +1,6 @@
 """Real local image uploads and request inspection for optional diagnostics."""
 import copy
+from contextlib import ExitStack
 from email.parser import BytesParser
 from email import policy
 import json
@@ -12,6 +13,7 @@ from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PyQt5.QtCore import QCoreApplication, QEvent
 from PyQt5.QtGui import QImage, QColor
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
@@ -69,6 +71,13 @@ class ReferenceDebugTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), ReferenceHandler)
         self.server.base = f'http://127.0.0.1:{self.server.server_port}'
+        patches = ExitStack()
+        self.addCleanup(patches.close)
+        patches.enter_context(patch.dict('core.builtin_relay.BUILTIN_RELAY', {
+            'base_url': self.server.base,
+            'upload_url': self.server.base + '/upload',
+        }))
+        patches.enter_context(patch('core.image_uploader.DEFAULT_UPLOAD_URL', self.server.base + '/upload'))
         self.server.calls = []; self.server.gets = []; self.server.polls = {}
         self.server.reject = False; self.server.always_processing = False
         self.server.uploads = []; self.server.reference_headers = []
@@ -230,3 +239,5 @@ class ReferenceDebugTests(unittest.TestCase):
             self.assertTrue(card.debug_summary.isHidden())
         finally:
             window.close()
+            window.deleteLater()
+            QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)

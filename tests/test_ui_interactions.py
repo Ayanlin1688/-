@@ -13,7 +13,9 @@ from PyQt5.QtGui import QImage, QColor
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QFileDialog
 from qfluentwidgets import ImageLabel, CaptionLabel, SwitchSettingCard, ComboBoxSettingCard, FluentWindow
+from core.builtin_relay import BUILTIN_RELAY
 from core.config_manager import ConfigManager
+from core.line_routing import resolve_line
 from core.matcher import StoryboardMatcher
 from ui.main_window import MainWindow
 from ui.components.match_dialog import MatchDialog
@@ -56,7 +58,11 @@ class InteractionTests(unittest.TestCase):
 
     def test_round_trip_and_deleted_model_can_be_followed_by_more_edits(self):
         settings = self.window.settings_page
-        settings.base_url.setText("https://example.invalid/v1")
+        config = settings.config_manager.config
+        config['api']['upload_api_key'] = 'fixture-upload'
+        builtin = next(row for row in config['stations'] if row['id'] == config['stations_active'])
+        builtin['upload_api_key'] = 'fixture-station-upload'
+        self.assertFalse(hasattr(settings, 'base_url'))
         settings.api_key.setText("test-only-secret")
         settings.strategy.setCurrentText("随机")
         settings.cooldown.setValue(63)
@@ -78,8 +84,19 @@ class InteractionTests(unittest.TestCase):
         self.window.close()
         reopened = MainWindow(ConfigManager(self.path), network_time=False)
         try:
-            self.assertEqual(reopened.settings_page.base_url.text(), "https://example.invalid/v1")
+            restored = reopened.settings_page.config_manager.config
+            self.assertFalse(hasattr(reopened.settings_page, 'base_url'))
+            self.assertEqual(restored['api']['base_url'], BUILTIN_RELAY['base_url'])
+            self.assertEqual(restored['api']['upload_url'], BUILTIN_RELAY['upload_url'])
             self.assertEqual(reopened.settings_page.api_key.text(), "test-only-secret")
+            builtin = next(row for row in restored['stations'] if row['id'] == restored['stations_active'])
+            self.assertEqual(builtin['api_key'], 'test-only-secret')
+            self.assertEqual(builtin['upload_api_key'], 'fixture-station-upload')
+            for kind in ('video', 'chat', 'image'):
+                line = resolve_line(restored, kind)
+                self.assertEqual(line['base_url'], BUILTIN_RELAY['base_url'])
+                self.assertEqual(line['api_key'], 'test-only-secret')
+                self.assertEqual(line['upload_api_key'], 'fixture-upload')
             # 界面可随语言切换（项文本会翻译），业务值始终保存在 itemData。
             self.assertEqual(reopened.settings_page.strategy.currentData(), "随机")
             self.assertEqual(reopened.settings_page.cooldown.value(), 63)

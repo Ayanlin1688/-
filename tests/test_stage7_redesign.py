@@ -1,4 +1,4 @@
-"""Stage 7 acceptance: workspace layout discipline, rounded chrome, relay stations."""
+"""Stage 7 acceptance: workspace layout, rounded chrome and built-in connection."""
 import copy
 import os
 import tempfile
@@ -7,9 +7,12 @@ from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QAbstractButton, QLabel
 from PyQt5.QtTest import QTest
+from qfluentwidgets import LineEdit
+from core.builtin_relay import BUILTIN_RELAY
 from core.config_manager import ConfigManager
+from core.line_routing import resolve_line
 from ui.main_window import MainWindow
 from test_task_manager import wait_until
 
@@ -74,8 +77,14 @@ class RelayStationTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.config = ConfigManager(Path(self.temp.name) / 'config.json')
         self.config.load_config()
-        self.config.config['api'].update(base_url='https://relay.alpha.example/v1', api_key='***',
-                                         upload_url='https://relay.alpha.example/upload')
+        self.config.config['api'].update(base_url='https://relay.alpha.example/v1', api_key='fixture-before',
+                                         upload_url='https://relay.alpha.example/upload',
+                                         upload_api_key='fixture-upload')
+        self.legacy_station = dict(id='alpha', name='Alpha', base_url='https://relay.alpha.example/v1',
+                                   api_key='fixture-legacy', upload_url='https://relay.alpha.example/upload',
+                                   upload_api_key='fixture-legacy-upload', capabilities=['video'], enabled=True)
+        self.config.config['stations'].append(copy.deepcopy(self.legacy_station))
+        self.config.config['line_routing'] = {kind: 'alpha' for kind in ('video', 'chat', 'image')}
         self.config.save_config()
         self.window = MainWindow(self.config, network_time=False)
         self.window.show()
@@ -88,43 +97,40 @@ class RelayStationTests(unittest.TestCase):
         self.window.deleteLater(); QTest.qWait(30)
         self.temp.cleanup()
 
-    def test_stations_named_categorized_and_switchable_with_persistence(self):
-        self.assertEqual(self.settings._stations(), [])
-        self.settings._capture_current_station()
-        stations = self.settings._stations()
-        self.assertEqual(len(stations), 1)
-        self.assertEqual(stations[0]['base_url'], 'https://relay.alpha.example/v1')
-        self.assertEqual(self.config.config['stations_active'], stations[0]['id'])
-        self.assertEqual(len(self.settings.station_rows), 1)
-
-        self.settings._open_station_editor(None)
-        self.settings.station_name.setText('创作线')
-        self.settings.station_base.setText('https://relay.beta.example/v1')
-        self.settings.station_key.setText('sk-beta')
-        self.settings.station_caps['video'].setChecked(False)
-        self.settings.station_caps['llm'].setChecked(True)
-        self.settings._save_station_editor()
+    def test_builtin_connection_keeps_legacy_station_data_and_persists_key(self):
+        config = self.config.config
         stations = self.settings._stations()
         self.assertEqual(len(stations), 2)
-        beta = stations[1]
-        self.assertEqual(beta['name'], '创作线')
-        self.assertEqual(beta['capabilities'], ['llm'])
-
-        self.settings._set_current_station(beta['id'])
-        self.assertEqual(self.config.config['stations_active'], beta['id'])
-        self.assertEqual(self.config.config['api']['base_url'], 'https://relay.beta.example/v1')
-        self.assertEqual(self.settings.base_url.text(), 'https://relay.beta.example/v1')
-
-        self.settings.base_url.setText('https://relay.beta2.example/v1')
-        QTest.qWait(30)
-        self.assertEqual(self.settings._stations()[1]['base_url'], 'https://relay.beta2.example/v1')
-
+        builtin = next(station for station in stations if station['id'] == config['stations_active'])
+        self.assertEqual(builtin['name'], BUILTIN_RELAY['name'])
+        self.assertEqual(builtin['base_url'], BUILTIN_RELAY['base_url'])
+        self.assertEqual(builtin['upload_url'], BUILTIN_RELAY['upload_url'])
+        self.assertEqual(builtin['capabilities'], BUILTIN_RELAY['capabilities'])
+        self.assertTrue(builtin['enabled'])
+        self.assertEqual(next(station for station in stations if station['id'] == 'alpha'), self.legacy_station)
+        content = self.settings._pages['api'][1]
+        self.assertEqual(content.findChildren(LineEdit), [self.settings.api_key])
+        labels = ' '.join(label.text() for label in content.findChildren(QLabel))
+        self.assertIn('内置中转站 · aigcjiance', labels)
+        self.assertIn('地址已内置，无需填写', labels)
+        self.assertNotIn('relay.alpha.example', labels)
+        self.assertNotIn('station-new', self.settings._pages)
+        self.assertFalse(any(key.startswith('station:') for key in self.settings._pages))
+        self.settings.api_key.setText('fixture-after')
+        save = [button for button in content.findChildren(QAbstractButton) if button.text() == '保存']
+        self.assertEqual(len(save), 1)
+        save[0].click()
+        self.assertEqual(builtin['api_key'], 'fixture-after')
+        self.assertEqual(config['api']['upload_api_key'], 'fixture-upload')
+        for kind in ('video', 'chat', 'image'):
+            line = resolve_line(config, kind)
+            self.assertEqual(line['base_url'], BUILTIN_RELAY['base_url'])
+            self.assertEqual(line['api_key'], 'fixture-after')
+            self.assertEqual(line['upload_api_key'], 'fixture-upload')
         restored = ConfigManager(self.config.path).load_config()
-        self.assertEqual(len(restored['stations']), 2)
-        self.assertEqual(restored['stations'][1]['name'], '创作线')
-
-        self.settings._delete_station(beta['id'])
-        self.assertEqual(len(self.settings._stations()), 1)
+        self.assertEqual(restored['stations'], config['stations'])
+        self.assertEqual(restored['api'], config['api'])
+        self.assertEqual(restored['line_routing'], {kind: 'active' for kind in ('video', 'chat', 'image')})
 
     def test_settings_rail_navigates_all_categories(self):
         names = list(self.settings._rail_buttons.keys())

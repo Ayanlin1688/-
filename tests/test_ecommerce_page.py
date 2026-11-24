@@ -17,8 +17,8 @@ from PyQt5.QtCore import QObject, Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QImage
 from PyQt5.QtTest import QSignalSpy, QTest
 from PyQt5.QtWidgets import QApplication, QLabel
-from qfluentwidgets import ComboBox
 
+from core.builtin_relay import BUILTIN_RELAY
 from core.config_manager import ConfigManager
 from core.i18n import tr
 from core.ecommerce.manager import EcommerceImageManager
@@ -27,6 +27,7 @@ from core.ecommerce.image_client import TIER_SHORT_EDGE
 from core.ecommerce.persistence import EcommerceImageStore
 from core.ecommerce.platforms import get_platform
 from core.i18n import set_language
+from core.line_routing import resolve_line
 from tests.test_ecommerce_manager import TEST_KEY, fake_analysis, fake_image as manager_fake_image
 from tests.test_task_manager import wait_until
 from ui import materials
@@ -1566,14 +1567,25 @@ class EcommercePageTests(unittest.TestCase):
         self.page.product_info.setPlainText('  \n ')
         self.assert_blocked()
 
-    def test_empty_api_key_or_base_url_blocks_before_worker_creation(self):
+    def test_empty_api_key_blocks_and_missing_custom_url_uses_builtin(self):
         self.fill_valid()
-        for key in ('base_url', 'api_key'):
-            original = self.config.config['api'][key]
-            self.config.config['api'][key] = ' '
-            self.assert_blocked()
-            self.assertIn('文本模型', self.notices.call_args.args[1])
-            self.config.config['api'][key] = original
+        self.config.config['api']['base_url'] = ' '
+        for api_key in ('', ' '):
+            with self.subTest(api_key=repr(api_key)):
+                self.config.config['api']['api_key'] = api_key
+                self.assert_blocked()
+                self.assertIn('文本模型', self.notices.call_args.args[1])
+        self.config.config['api']['api_key'] = TEST_KEY
+        self.assertEqual(self.page._arguments()['product_name'], '陶瓷茶杯')
+        manager = EcommerceImageManager.build_from_config(self.config)
+        self.assertEqual(manager.analysis_base_url, BUILTIN_RELAY['base_url'])
+        self.assertEqual(manager.image_base_url, BUILTIN_RELAY['base_url'])
+        self.assertEqual(manager.analysis_api_key, TEST_KEY)
+        self.assertEqual(manager.image_api_key, TEST_KEY)
+        self.assertIsNone(self.page._worker)
+        self.factory.assert_not_called()
+        self.analysis.assert_not_called()
+        self.image.assert_not_called()
 
     def test_output_count_ranges_match_reference_and_clamp(self):
         page = self.page
@@ -2238,19 +2250,27 @@ class EcommercePageTests(unittest.TestCase):
         ]
         self.config.config['line_routing'] = {'chat': 'chat-route', 'image': 'image-route'}
         self.page.refresh_effective_lines()
-        self.assertEqual(self.page.analysis_line_label.text(), '已生效')
-        self.assertEqual(self.page.image_line_label.text(), '已生效')
-        self.assertIn('chat.example', self.page.analysis_line_label.toolTip())
-        self.assertIn('image.example', self.page.image_line_label.toolTip())
+        for capability, label in (('chat', self.page.analysis_line_label),
+                                  ('image', self.page.image_line_label)):
+            self.assertEqual(label.text(), '已生效')
+            self.assertEqual(label.toolTip(), '地址已内置，无需填写')
+            self.assertEqual(resolve_line(self.config.config, capability)['base_url'],
+                             BUILTIN_RELAY['base_url'])
+            self.assertEqual(resolve_line(self.config.config, capability)['api_key'], TEST_KEY)
 
         self.config.config['line_routing']['chat'] = 'deleted-route'
         self.config.config['api']['base_url'] = 'https://active.example/v1'
         self.page.refresh_effective_lines()
         self.assertEqual(self.page.analysis_line_label.text(), '已生效')
-        self.assertIn('active.example', self.page.analysis_line_label.toolTip())
+        self.assertEqual(self.page.analysis_line_label.toolTip(), '地址已内置，无需填写')
+        self.assertEqual(resolve_line(self.config.config, 'chat')['base_url'], BUILTIN_RELAY['base_url'])
+        self.assertEqual(self.page.analysis_model_picker.value(), 'chat-good')
+        self.assertEqual(self.page.image_model_picker.value(), 'image-good')
 
-    def test_in_page_routes_persist_refresh_pickers_and_sync_settings_combos(self):
-        self.config.config['stations'] = [
+    def test_builtin_routes_and_key_settings_refresh_pickers_and_persist(self):
+        from ui.pages.settings_page import SettingsPage
+
+        legacy_stations = [
             {'id': 'chat-station', 'name': '文本站', 'enabled': True,
              'base_url': 'https://chat.example/v1', 'api_key': 'test-chat-key'},
             {'id': 'image-station', 'name': '图片站', 'enabled': True,
@@ -2258,79 +2278,66 @@ class EcommercePageTests(unittest.TestCase):
             {'id': 'disabled-station', 'name': '停用站', 'enabled': False,
              'base_url': 'https://disabled.example/v1', 'api_key': 'test-disabled-key'},
         ]
-        self.config.config['line_routing'] = {'chat': 'active', 'image': 'active'}
+        self.config.config['stations'].extend(legacy_stations)
+        self.config.config['line_routing'] = {'chat': 'chat-station', 'image': 'image-station'}
+        self.config.config['api']['upload_api_key'] = 'fixture-hidden-upload'
+        settings = SettingsPage(self.config, lambda *_: None, self.page)
+        settings.api_credentials_changed.connect(self.page.refresh_effective_lines)
+        settings.api_credentials_changed.connect(self.page.refresh_line_routes)
+        key_changes = QSignalSpy(settings.api_credentials_changed)
         self.page.refresh_line_routes()
         for combo in (self.page.analysis_line_combo, self.page.image_line_combo):
+            self.assertEqual(combo.count(), 1)
             self.assertEqual(combo.itemData(0), 'active')
-            self.assertNotIn('disabled-station', [combo.itemData(index) for index in range(combo.count())])
-
-        self.config.model_catalog_controller = Mock()
-        chat_settings_combo, image_settings_combo = ComboBox(), ComboBox()
-        chat_settings_combo.addItem('当前线路', userData='active')
-        chat_settings_combo.addItem('文本站', userData='chat-station')
-        image_settings_combo.addItem('当前线路', userData='active')
-        image_settings_combo.addItem('图片站', userData='image-station')
-        settings_refreshes = []
-
-        def refresh_settings_routes():
-            from PyQt5.QtCore import QSignalBlocker
-            for combo, capability in ((chat_settings_combo, 'chat'),
-                                      (image_settings_combo, 'image')):
-                blocker = QSignalBlocker(combo)
-                index = combo.findData(self.config.config['line_routing'][capability])
-                combo.setCurrentIndex(index)
-                del blocker
-            settings_refreshes.append(True)
-
-        self.page.line_changed.connect(refresh_settings_routes)
+            self.assertEqual(combo.currentText(), '内置线路')
+            self.assertFalse(combo.isEnabled())
         records_seen = []
+        selected_models = {
+            'chat': self.page.analysis_model_picker.value(),
+            'image': self.page.image_model_picker.value(),
+        }
 
         def snapshot(_config, capability):
-            route = self.config.config['line_routing'][capability]
-            model_id = f'{route}-{capability}-model'
-            records_seen.append((capability, route))
+            line = resolve_line(self.config.config, capability)
+            revision = 'updated' if line['api_key'] == 'fixture-updated-key' else 'initial'
+            model_id = f'{revision}-{capability}-model'
+            records_seen.append((capability, revision))
             return {model_id: {'id': model_id, 'kind': capability, 'available': True}}
 
         with patch('ui.pages.ecommerce_page.catalog_snapshot', side_effect=snapshot), \
                 patch.object(self.page, 'refresh_model_pickers', wraps=self.page.refresh_model_pickers) as refresh:
-            self.page.analysis_line_combo.setCurrentIndex(
-                self.page.analysis_line_combo.findData('chat-station'))
-            self.assertEqual(self.config.config['line_routing']['chat'], 'chat-station')
-            self.assertEqual(chat_settings_combo.currentData(), 'chat-station')
-            self.assertEqual(image_settings_combo.currentData(), 'active')
-            self.config.model_catalog_controller.reload_lines.assert_called_once_with()
+            settings.api_credentials_changed.connect(self.page.refresh_model_pickers)
+            self.page.refresh_model_pickers()
             refresh.assert_called_once_with()
-            self.assertIn('chat-station-chat-model', [self.page.analysis_model_picker.itemData(index)
-                                                       for index in range(self.page.analysis_model_picker.count())])
-            self.assertTrue(self.page.image_model_picker.minimumWidth() >= px(260))
-            self.assertTrue(any(item == ('chat', 'chat-station') for item in records_seen))
-
-            self.page.image_line_combo.setCurrentIndex(
-                self.page.image_line_combo.findData('image-station'))
-            self.assertEqual(self.config.config['line_routing']['image'], 'image-station')
-            self.assertEqual(chat_settings_combo.currentData(), 'chat-station')
-            self.assertEqual(image_settings_combo.currentData(), 'image-station')
-            self.assertEqual(self.config.model_catalog_controller.reload_lines.call_count, 2)
+            for capability, picker in (('chat', self.page.analysis_model_picker),
+                                       ('image', self.page.image_model_picker)):
+                values = [picker.itemData(index) for index in range(picker.count())]
+                self.assertIn(f'initial-{capability}-model', values)
+                self.assertEqual(picker.value(), selected_models[capability])
+            settings.api_key.setText('fixture-updated-key')
+            self.assertEqual(len(key_changes), 1)
             self.assertEqual(refresh.call_count, 2)
-            self.assertIn('image-station-image-model', [self.page.image_model_picker.itemData(index)
-                                                        for index in range(self.page.image_model_picker.count())])
-            self.assertTrue(any(item == ('image', 'image-station') for item in records_seen))
-
-            self.page.analysis_line_combo.setCurrentIndex(
-                self.page.analysis_line_combo.findData('active'))
-            self.assertEqual(self.config.config['line_routing']['chat'], 'active')
-            self.assertEqual(chat_settings_combo.currentData(), 'active')
-            self.page.image_line_combo.setCurrentIndex(
-                self.page.image_line_combo.findData('active'))
-            self.assertEqual(self.config.config['line_routing']['image'], 'active')
-            self.assertEqual(image_settings_combo.currentData(), 'active')
-            self.assertEqual(self.config.model_catalog_controller.reload_lines.call_count, 4)
-            self.assertEqual(refresh.call_count, 4)
-            self.assertIn('active-chat-model', [self.page.analysis_model_picker.itemData(index)
-                                                for index in range(self.page.analysis_model_picker.count())])
-            self.assertIn('active-image-model', [self.page.image_model_picker.itemData(index)
-                                                 for index in range(self.page.image_model_picker.count())])
-        self.assertEqual(len(settings_refreshes), 4)
+            for capability, picker in (('chat', self.page.analysis_model_picker),
+                                       ('image', self.page.image_model_picker)):
+                values = [picker.itemData(index) for index in range(picker.count())]
+                self.assertIn(f'updated-{capability}-model', values)
+                self.assertNotIn(f'initial-{capability}-model', values)
+                self.assertIn((capability, 'updated'), records_seen)
+                self.assertEqual(picker.value(), selected_models[capability])
+                self.assertGreaterEqual(picker.minimumWidth(), px(260))
+                line = resolve_line(self.config.config, capability)
+                self.assertEqual(line['source'], 'active')
+                self.assertEqual(line['base_url'], BUILTIN_RELAY['base_url'])
+                self.assertEqual(line['api_key'], 'fixture-updated-key')
+        persisted = json.loads(self.config.path.read_text(encoding='utf-8'))
+        self.assertEqual(persisted['line_routing'], {kind: 'active' for kind in ('video', 'chat', 'image')})
+        self.assertEqual(persisted['api']['api_key'], 'fixture-updated-key')
+        self.assertEqual(persisted['api']['upload_api_key'], 'fixture-hidden-upload')
+        builtin = next(station for station in persisted['stations']
+                       if station['id'] == persisted['stations_active'])
+        self.assertEqual(builtin['api_key'], 'fixture-updated-key')
+        self.assertEqual([station for station in persisted['stations']
+                          if station['id'] != persisted['stations_active']], legacy_stations)
 
     def test_model_picker_values_and_thinking_persist_and_empty_overrides_are_omitted(self):
         records = {

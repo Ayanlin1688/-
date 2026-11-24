@@ -396,6 +396,9 @@ class FontFallbackTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
         ensure_ui_font()
 
+    def setUp(self):
+        self.addCleanup(self.app.setFont, QFont(self.app.font()))
+
     def test_only_installed_families_are_selected_when_preferred_fonts_missing(self):
         for installed, expected in ((['SimSun'], ['SimSun']),
                                     (['Noto Sans CJK SC'], ['Noto Sans CJK SC']),

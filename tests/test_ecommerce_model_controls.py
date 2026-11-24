@@ -125,7 +125,7 @@ class EcommerceModelControlTests(unittest.TestCase):
         self.assertEqual(self.page.analysis_status_dot.toolTip(), tr('未配置该能力线路'))
         self.assertTrue(self.page.sync_analysis_models_button.isEnabled())
 
-    def test_model_route_and_credential_changes_reset_only_affected_status(self):
+    def test_model_and_key_changes_reset_status_while_legacy_routes_are_ignored(self):
         self.page.sync_analysis_models_button.click()
         self.finish_probe()
         self.page.sync_image_models_button.click()
@@ -133,17 +133,30 @@ class EcommerceModelControlTests(unittest.TestCase):
         self.page.analysis_model_picker.set_value('another-chat-model')
         self.assertEqual(self.page.analysis_status_dot._color.name(), '#92929b')
         self.assertEqual(self.page.image_status_dot._color.name(), '#67c23a')
-        self.config.config['stations'] = [dict(id='image-station', name='图片线路', enabled=True,
-                                             base_url='https://other.invalid/v1', api_key='station-fixture')]
+        image_identity = self.page._model_probe_fingerprint('image')
+        self.config.config['stations'].append(
+            dict(id='image-station', name='图片线路', enabled=True,
+                 base_url='https://other.invalid/v1', api_key='station-fixture'))
+        self.config.config['line_routing']['image'] = 'image-station'
         self.page.refresh_line_routes()
-        self.page.image_line_combo.setCurrentIndex(1)
-        self.assertEqual(self.page.image_status_dot._color.name(), '#92929b')
+        self.page.refresh_effective_lines()
+        self.assertEqual(self.page.image_line_combo.count(), 1)
+        self.assertEqual(self.page.image_line_combo.currentData(), 'active')
+        self.assertFalse(self.page.image_line_combo.isEnabled())
+        self.assertEqual(self.page._model_probe_fingerprint('image'), image_identity)
+        self.assertEqual(self.page.image_status_dot._color.name(), '#67c23a')
         self.page.sync_analysis_models_button.click()
         self.finish_probe()
-        self.config.config['api']['api_key'] = 'new-offline-key'
+        self.page.image_model_picker.set_value('another-image-model')
+        self.assertEqual(self.page.image_status_dot._color.name(), '#92929b')
+        self.assertEqual(self.page.analysis_status_dot._color.name(), '#67c23a')
+        self.page.sync_image_models_button.click()
+        self.finish_probe()
+        self.config.update(('api', 'api_key'), 'new-offline-key')
         self.page.refresh_effective_lines()
-        self.assertEqual(self.page.analysis_status_dot._color.name(), '#92929b')
-        self.assertEqual(self.page.analysis_status_dot.toolTip(), tr('未测试'))
+        for dot in (self.page.analysis_status_dot, self.page.image_status_dot):
+            self.assertEqual(dot._color.name(), '#92929b')
+            self.assertEqual(dot.toolTip(), tr('未测试'))
 
     def test_result_from_previous_selection_cannot_turn_new_selection_green(self):
         started, release, _calls = self.block_probe(dict(ok=True, message='旧模型测试成功'))

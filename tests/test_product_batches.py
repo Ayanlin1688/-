@@ -217,7 +217,8 @@ class ProductWorkerTests(unittest.TestCase):
                     (images / product / f"{name}.png").write_bytes(b"good-image")
             config = copy.deepcopy(DEFAULT_CONFIG)
             config["paths"] = {"prompts": str(prompts), "images": str(images), "output": str(output)}
-            config["api"].update(base_url=server.base, api_key="local-test", upload_url=server.base + "/upload")
+            config["api"].update(base_url=server.base, api_key="local-test",
+                                 upload_url=server.base + "/upload", upload_api_key="fixture-upload-token")
             config["workspace"]["poll_interval"] = 0.02
             manager = TaskManager()
             try:

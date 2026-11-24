@@ -45,7 +45,7 @@ class PolishRoundTests(unittest.TestCase):
     def test_settings_rail_five_sections_in_plan_order(self):
         settings = self.window.settings_page
         self.assertEqual(list(settings._rail_buttons.keys()),
-                         ['许可与激活', '外观与语言', '模型池', '默认参数', '中转站管理',
+                         ['许可与激活', '外观与语言', '模型池', '默认参数',
                           '当前线路', 'GitHub 同步', '任务策略', '定时执行'])
 
     def test_history_empty_state_and_action_navigates(self):

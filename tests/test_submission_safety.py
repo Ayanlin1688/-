@@ -469,7 +469,8 @@ class SamePromptSerializationTests(unittest.TestCase):
             manager = TaskManager()
             try:
                 with SlowFirstSubmitServer() as server:
-                    config['api'].update(base_url=server.base, api_key='***', upload_url=server.base + '/upload')
+                    config['api'].update(base_url=server.base, api_key='***',
+                                         upload_url=server.base + '/upload', upload_api_key='fixture-upload-token')
                     self.assertTrue(manager.start_tasks(config))
                     wait_until(lambda: not manager.is_running, timeout=20000)
                 posts = [path for path, _, _ in server.calls if path.endswith('/videos')]

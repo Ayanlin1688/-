@@ -24,17 +24,22 @@ class PipelineUiTests(unittest.TestCase):
 
     def test_scan_generate_history_reopen_redownload_and_safe_close(self):
         with LocalServer() as server, tempfile.TemporaryDirectory() as temp:
+            server.models = [{'id': 'video-v3', 'supported_endpoint_types': ['openai-video']}]
             root = Path(temp)
             prompt = root / '测试分镜.txt'; prompt.write_text('<Picture1> test', encoding='utf-8')
             image = root / '测试分镜.png'; image.write_bytes(b'fixture-image')
             manager = ConfigManager(root / 'config.json'); manager.load_config()
             manager.config['paths'] = dict(prompts=str(root), images=str(root), output=str(root / '视频输出'))
-            manager.config['api'].update(base_url=server.base + '/v1', api_key='test-only', upload_url=server.base + '/upload')
+            manager.config['api'].update(base_url=server.base, api_key='test-only',
+                                         upload_url=server.base + '/upload', upload_api_key='fixture-upload-token')
             manager.config['workspace']['poll_interval'] = 3
             manager.save_config()
-            window = MainWindow(manager, network_time=False); window.show()
+            window = MainWindow(manager, network_time=False, model_sync=True); window.show()
             workspace = window.workspace_page
             wait_until(lambda: len(workspace.data_source.matches) == 1 and not workspace.jobs.busy, timeout=30000)
+            wait_until(lambda: not window.model_catalog.jobs.busy, timeout=30000)
+            self.assertIn('video-v3', window.model_catalog.snapshot(),
+                          window.model_catalog.catalog.last_error)
             self.assertEqual(workspace.queue_panel.list.count(), 1)
             self.assertIn('已匹配 1', workspace.data_source.status_label.text())
             window.settings_page.test_button.click()

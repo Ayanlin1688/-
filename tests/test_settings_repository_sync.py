@@ -52,7 +52,8 @@ class SettingsRepositorySyncTests(unittest.TestCase):
         self.temp.cleanup()
 
     def git(self, *args):
-        result = subprocess.run(['git', *args], cwd=self.root, capture_output=True, timeout=10,
+        result = subprocess.run(['git', *args], cwd=self.root, env=dict(os.environ),
+                                capture_output=True, timeout=10,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', errors='replace'))
         return result.stdout.decode('utf-8').strip()

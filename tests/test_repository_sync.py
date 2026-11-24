@@ -1,3 +1,4 @@
+import os
 import subprocess
 import tempfile
 import unittest
@@ -28,7 +29,8 @@ class RepositorySyncTests(unittest.TestCase):
                                    retry_delay=0)
 
     def git(self, *args, cwd=None):
-        return subprocess.check_output(['git', *args], cwd=cwd or self.root, stderr=subprocess.STDOUT).decode('utf-8').strip()
+        return subprocess.check_output(['git', *args], cwd=cwd or self.root, env=dict(os.environ),
+                                       stderr=subprocess.STDOUT).decode('utf-8').strip()
 
     def assert_remote_commit(self, commit):
         self.assertEqual(self.git('ls-remote', 'origin', 'refs/heads/main').split()[0], commit)

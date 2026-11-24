@@ -8,10 +8,12 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtWidgets import QApplication
 from core.config_manager import DEFAULT_CONFIG
+from core.builtin_relay import BUILTIN_RELAY
 from core.task_manager import TaskManager, TaskControl
 from core.task_state import parameters_for_model
 from core.model_parameters import GROK, validate_task_parameters
@@ -110,7 +112,8 @@ class PoolExecutionTests(unittest.TestCase):
 
     def run_tasks(self, server, count=1):
         self.make_prompts(count)
-        self.config['api'].update(base_url=server.base, api_key='local-fixture-only', upload_url=server.base + '/upload')
+        self.config['api'].update(base_url=server.base, api_key='local-fixture-only',
+                                  upload_url=server.base + '/upload', upload_api_key='fixture-upload-token')
         self.manager.start_tasks(self.config)
         wait_until(lambda: not self.manager.is_running, timeout=30000)
         return self.manager.tasks
@@ -209,8 +212,9 @@ class PoolExecutionTests(unittest.TestCase):
             sock.bind(('127.0.0.1', 0)); port = sock.getsockname()[1]
         self.config['api'].update(base_url=f'http://127.0.0.1:{port}', api_key='local-fixture-only')
         self.config['model_pool'].update(enabled=False, auto_failover=False)
-        self.manager.start_tasks(self.config)
-        wait_until(lambda: not self.manager.is_running, timeout=20000)
+        with patch.dict(BUILTIN_RELAY, base_url=f'http://127.0.0.1:{port}'):
+            self.manager.start_tasks(self.config)
+            wait_until(lambda: not self.manager.is_running, timeout=20000)
         task = self.manager.tasks[0]
         self.assertEqual(task['status'], 'submission_unknown')
         self.assertEqual(task['retry_count'], 0)

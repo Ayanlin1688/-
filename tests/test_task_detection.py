@@ -57,6 +57,7 @@ class DetectedTaskTests(unittest.TestCase):
         for i in range(1,4):
             (images/f'1({i}).jpg').write_bytes(b'good-image')
         self.config = copy.deepcopy(DEFAULT_CONFIG)
+        self.config['api']['upload_api_key'] = 'fixture-upload-token'
         self.config['prompt_detection'] = dict(enabled=True, fallback_model='')
         self.config['_model_catalog'] = catalog_fixture()
         self.config['paths'] = dict(prompts=str(self.prompts), images=str(images), output=str(self.root/'out'))

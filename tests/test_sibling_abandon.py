@@ -37,7 +37,9 @@ class SiblingAbandonTests(unittest.TestCase):
         config = copy.deepcopy(DEFAULT_CONFIG)
         config['prompt_detection']['enabled'] = False
         config['paths'].update(prompts=str(prompts), images=str(images), output=str(root / 'out'))
-        config['api'].update(base_url=server.base, api_key='***', upload_url=server.base + '/upload')
+        config['api'].update(base_url=server.base, api_key='***',
+                             upload_url=server.base + '/upload',
+                             upload_api_key='fixture-upload-token')
         config['workspace'].update(poll_interval=.02, duration=8)
         config['task_strategy'].update(unmatched_prompt='仍提交文生视频', retry_interval=.01, max_concurrency=2)
         config['_submission_ledger_path'] = str(root / 'submissions.sqlite3')

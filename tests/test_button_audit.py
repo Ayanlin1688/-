@@ -3,6 +3,7 @@ import os
 import tempfile
 import unittest
 from contextlib import ExitStack
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -12,7 +13,9 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QAbstractButton, QLabel
 from qfluentwidgets import LineEdit
 
+from core.builtin_relay import BUILTIN_RELAY
 from core.config_manager import ConfigManager
+from core.line_routing import resolve_line
 from ui.main_window import MainWindow
 from ui.pages.workspace_page import WorkspacePage
 try:
@@ -34,7 +37,8 @@ class ButtonAuditTests(unittest.TestCase):
         self.history_handlers = {name: self.patches.enter_context(patch.object(WorkspacePage, name, autospec=True))
                                  for name in ('redownload', 'resolve_submission', 'regenerate')}
         self.config = ConfigManager(Path(self.temp.name) / 'config.json')
-        self.config.config['api'].update(base_url='https://buttons.invalid/v1', api_key='fixture-only')
+        self.config.config['api'].update(base_url='https://buttons.invalid/v1', api_key='fixture-only',
+                                         upload_api_key='fixture-upload')
         self.config.config['stations'] = [dict(id='alpha', name='Alpha', base_url='https://alpha.invalid/v1',
             api_key='fixture-alpha', upload_url='', upload_api_key='', capabilities=['video'])]
         self.config.config['stations_active'] = ''
@@ -63,57 +67,60 @@ class ButtonAuditTests(unittest.TestCase):
         self.assertEqual(len(buttons), 1, [(b.text(), b.toolTip()) for b in buttons])
         return buttons[0]
 
-    def test_all_settings_navigation_and_editor_cancel(self):
+    def test_all_settings_navigation_and_builtin_connection_fields(self):
         for key, button in list(self.settings._page_buttons.items()):
             button.click()
             self.assertEqual(self.settings._current_page_key(), key)
-        self.settings.add_station_button.click()
-        self.assertEqual(self.settings._current_page_key(), 'station-new')
-        self.button(self.settings.station_editor_host, text='取消').click()
-        self.assertEqual(self.settings._current_page_key(), 'stations')
+        self.settings._page_buttons['api'].click()
+        content = self.settings._pages['api'][1]
+        self.assertEqual(content.findChildren(LineEdit), [self.settings.api_key])
+        labels = ' '.join(label.text() for label in content.findChildren(QLabel))
+        self.assertIn('内置中转站 · aigcjiance', labels)
+        self.assertIn('已内置', labels)
+        self.assertNotIn('https://', labels)
+        self.assertNotIn('station-new', self.settings._pages)
+        self.assertFalse(any(key.startswith('station:') for key in self.settings._pages))
+        buttons = [button.text() for button in self.settings.findChildren(QAbstractButton)]
+        for text in ('新增中转站', '删除该中转站', '设为当前', '官方 DeepSeek'):
+            self.assertFalse(any(text in label for label in buttons), text)
 
-    def test_station_add_capture_edit_save_activate_and_remove_buttons(self):
+    def test_api_key_save_preserves_builtin_routes_and_hidden_station_data(self):
         settings = self.settings
-        settings.add_station_button.click()
-        settings.station_name.setText('New station')
-        settings.station_base.setText('https://new.invalid/v1')
-        settings.station_key.setText('fixture-new')
-        self.button(settings.station_editor_host, text='保存').click()
-        created = next(row for row in self.config.config['stations'] if row['name'] == 'New station')
-        self.assertEqual(created['base_url'], 'https://new.invalid/v1')
-        # Each summary row has its own captured station ID.
-        self.button(settings.station_rows[0][0], text='编辑').click()
-        self.assertEqual(settings._current_page_key(), 'station:alpha')
-        page = settings._pages['station:alpha'][1]
-        fields = page.findChildren(LineEdit)
-        fields[0].setText('Alpha revised')
-        self.button(page, text='保存修改').click()
-        self.assertEqual(self.config.config['stations'][0]['name'], 'Alpha revised')
-        self.button(settings.station_rows[0][0], text='设为当前').click()
-        self.assertEqual(self.config.config['stations_active'], 'alpha')
-        self.assertEqual(self.window.model_catalog.catalog.api_key, 'fixture-alpha')
-        page = settings._pages[f'station:{created["id"]}'][1]
-        self.button(page, text='设为当前').click()
-        self.assertEqual(self.config.config['stations_active'], created['id'])
-        page = settings._pages[f'station:{created["id"]}'][1]
-        self.button(page, text='删除该中转站').click()
-        self.assertEqual([row['id'] for row in self.config.config['stations']], ['alpha'])
-        self.button(settings.station_rows[0][0], tooltip='删除该中转站').click()
-        self.assertEqual(self.config.config['stations'], [])
-        settings.capture_station_button.click()
-        self.assertEqual(len(self.config.config['stations']), 1)
-        self.assertEqual(self.config.config['stations'][0]['api_key'], 'fixture-new')
+        legacy = deepcopy(next(row for row in self.config.config['stations'] if row['id'] == 'alpha'))
+        settings.api_key.setText('fixture-new')
+        self.button(settings.api_key.parentWidget(), text='保存').click()
+        config = self.config.config
+        builtin = next(row for row in config['stations'] if row['id'] == config['stations_active'])
+        self.assertEqual(config['api']['api_key'], 'fixture-new')
+        self.assertEqual(builtin['api_key'], 'fixture-new')
+        self.assertEqual(builtin['name'], BUILTIN_RELAY['name'])
+        self.assertEqual(builtin['capabilities'], BUILTIN_RELAY['capabilities'])
+        self.assertTrue(builtin['enabled'])
+        self.assertEqual(config['api']['upload_api_key'], 'fixture-upload')
+        self.assertEqual(builtin['upload_api_key'], 'fixture-upload')
+        self.assertEqual(next(row for row in config['stations'] if row['id'] == 'alpha'), legacy)
+        for kind in ('video', 'chat', 'image'):
+            line = resolve_line(config, kind)
+            self.assertEqual(line['base_url'], BUILTIN_RELAY['base_url'])
+            self.assertEqual(line['upload_url'], BUILTIN_RELAY['upload_url'])
+            self.assertEqual(line['api_key'], 'fixture-new')
+            self.assertEqual(line['upload_api_key'], 'fixture-upload')
+        self.assertEqual(self.window.model_catalog.catalog.api_key, 'fixture-new')
         restored = ConfigManager(self.config.path).load_config()
-        self.assertEqual(restored['stations'], self.config.config['stations'])
+        self.assertEqual(restored['stations'], config['stations'])
+        self.assertEqual(restored['api'], config['api'])
+        self.assertEqual(restored['line_routing'], config['line_routing'])
 
     def test_secret_reveal_and_model_add_remove(self):
-        for field in (self.settings.api_key, self.settings.upload_key):
-            button = self.button(field.parentWidget(), tooltip='显示或隐藏密钥')
-            self.assertEqual(field.echoMode(), LineEdit.Password)
-            button.click()
-            self.assertEqual(field.echoMode(), LineEdit.Normal)
-            button.click()
-            self.assertEqual(field.echoMode(), LineEdit.Password)
+        field = self.settings.api_key
+        button = self.button(field.parentWidget(), tooltip='显示或隐藏密钥')
+        self.assertEqual(field.echoMode(), LineEdit.Password)
+        button.click()
+        self.assertEqual(field.echoMode(), LineEdit.Normal)
+        button.click()
+        self.assertEqual(field.echoMode(), LineEdit.Password)
+        for attribute in ('base_url', 'upload_url', 'upload_key'):
+            self.assertFalse(hasattr(self.settings, attribute), attribute)
         before = len(self.settings.model_rows)
         self.settings.add_model.click()
         self.assertEqual(len(self.settings.model_rows), before + 1)
@@ -125,14 +132,18 @@ class ButtonAuditTests(unittest.TestCase):
     def test_connection_button_runs_check_and_restores_itself(self):
         line_result = dict(ok=True, level='success', message='local-fixture',
                            counts={'video': 1, 'chat': 1, 'image': 1}, model='fixture-model')
-        upload_result = dict(ok=False, level='error', message='local-upload-error')
         with patch('ui.pages.settings_page.probe_line', return_value=line_result) as check, \
-                patch('ui.pages.settings_page.probe_upload', return_value=upload_result):
+                patch('ui.pages.settings_page.probe_upload') as upload, \
+                patch.object(self.settings, '_notice') as notice:
             self.settings.test_button.click()
             wait_until(lambda: not self.settings.jobs.busy)
             self.assertEqual([entry.args[2] for entry in check.call_args_list], ['video', 'chat', 'image'])
-        self.assertTrue(self.settings.last_connection_result['ok'])
-        self.assertFalse(self.settings.last_connection_result['upload']['ok'])
+            for entry in check.call_args_list:
+                self.assertEqual(entry.args[:2], (BUILTIN_RELAY['base_url'], 'fixture-only'))
+            upload.assert_not_called()
+            notice.assert_called_once_with('API Key 已生效', True)
+        self.assertEqual(self.settings.last_connection_result,
+                         {kind: line_result for kind in ('video', 'chat', 'image')})
         self.assertTrue(self.settings.test_button.isEnabled())
         self.assertEqual(self.settings.test_button.text(), '测试连接')
 

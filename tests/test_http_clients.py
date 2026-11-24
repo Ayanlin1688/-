@@ -1,5 +1,6 @@
 """Real HTTP against a local fixture; never represents a paid provider run."""
 import json
+from contextlib import ExitStack
 from io import BytesIO
 import tempfile
 import threading
@@ -12,6 +13,7 @@ import requests
 from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 from core.api_client import ApiClient, GROK, V3_MODELS
+from core.builtin_relay import BUILTIN_RELAY
 from core.image_uploader import ImageUploader, upload_credentials, DEFAULT_UPLOAD_URL
 from core.video_downloader import VideoDownloader
 from core.http_client import RequestError, Cancelled, HttpClient
@@ -75,8 +77,9 @@ class FixtureHandler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(rest)))
             self.end_headers()
             self.wfile.write(rest)
-        elif self.path == '/models' or 'connection-check' in self.path:
-            self.respond({'data': []}, 401 if self.server.reject else 200)
+        elif self.path in ('/models', '/v1/models') or 'connection-check' in self.path:
+            self.respond({'data': getattr(self.server, 'models', [])},
+                         401 if self.server.reject else 200)
         else:
             task = self.path.split('/')[-1]
             n = self.server.polls.get(task, 0) + 1
@@ -94,17 +97,25 @@ class FixtureHandler(BaseHTTPRequestHandler):
 
 class LocalServer:
     def __enter__(self):
-        self.server = ThreadingHTTPServer(('127.0.0.1', 0), FixtureHandler)
-        self.server.calls = []; self.server.gets = []; self.server.polls = {}
-        self.server.reject = False; self.server.always_processing = False
-        self.server.ranges = []; self.server.suppress_result_url = 0
-        self.server.base = f'http://127.0.0.1:{self.server.server_port}'
-        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
-        self.thread.start()
-        return self.server
+        with ExitStack() as stack:
+            self.server = ThreadingHTTPServer(('127.0.0.1', 0), FixtureHandler)
+            stack.callback(self.server.server_close)
+            self.server.calls = []; self.server.gets = []; self.server.polls = {}
+            self.server.reject = False; self.server.always_processing = False
+            self.server.ranges = []; self.server.suppress_result_url = 0
+            self.server.base = f'http://127.0.0.1:{self.server.server_port}'
+            upload_url = self.server.base + '/upload'
+            stack.enter_context(patch.dict(BUILTIN_RELAY, base_url=self.server.base, upload_url=upload_url))
+            stack.enter_context(patch('core.image_uploader.DEFAULT_UPLOAD_URL', upload_url))
+            self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+            self.thread.start()
+            stack.callback(self.thread.join)
+            stack.callback(self.server.shutdown)
+            self._cleanup = stack.pop_all()
+            return self.server
 
-    def __exit__(self, *args):
-        self.server.shutdown(); self.server.server_close(); self.thread.join()
+    def __exit__(self, exc_type=None, exc_value=None, traceback=None):
+        return self._cleanup.__exit__(exc_type, exc_value, traceback)
 
 
 class HttpTests(unittest.TestCase):
@@ -381,8 +392,16 @@ class HttpTests(unittest.TestCase):
             path = Path(temp) / '图片.png'; path.write_bytes(b'actual-image-bytes')
             client = ApiClient(' ' + server.base + '/ ', ' secret-test ', log=lambda *args: None)
             params = dict(duration=10, aspect_ratio='9:16', resolution='720p', generate_audio=False)
+            v3_resolutions = {
+                'video-v3-480p': '480p',
+                'video-v3-flash-480p': '480p',
+                'wan-3-480': '480p',
+                'video-v3-480P（按条计费）': '480p',
+                'video-v3-1080P（按条计费）': '1080p',
+            }
             for model in ['video-v1', 'video-v2', 'video-v2-fast', *sorted(V3_MODELS), 'MiniMax-H3', GROK]:
-                values = dict(params, resolution='4K') if model == 'MiniMax-H3' else params
+                resolution = '4K' if model == 'MiniMax-H3' else v3_resolutions.get(model, '720p')
+                values = dict(params, resolution=resolution)
                 task = client.create_task(model, '@参考图1 汽车', [str(path)] if model == GROK else ['https://image'], values)
                 self.assertTrue(task.startswith('task-'))
                 endpoint, headers, body = server.calls[-1]
@@ -398,7 +417,7 @@ class HttpTests(unittest.TestCase):
                     self.assertEqual(payload['images'], ['https://image'])
                     self.assertEqual(payload['prompt'], '@Image1 汽车' if model in {'video-v2', 'video-v2-fast'} else '@参考图1 汽车')
                     if model in V3_MODELS:
-                        self.assertEqual(payload['resolution'], '720p')
+                        self.assertEqual(payload['resolution'], resolution)
                         self.assertEqual(payload['ratio'], '9:16')
                         self.assertNotIn('aspect_ratio', payload)
                     elif model == 'MiniMax-H3':

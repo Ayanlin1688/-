@@ -55,7 +55,9 @@ class BatchExecutionTests(unittest.TestCase):
         config = copy.deepcopy(DEFAULT_CONFIG)
         config['paths'] = {'prompts': str(root / '提示词'), 'images': str(root / '图片'),
                            'output': str(root / '输出')}
-        config['api'].update(base_url=server.base, api_key='***', upload_url=server.base + '/upload')
+        config['api'].update(base_url=server.base, api_key='***',
+                             upload_url=server.base + '/upload',
+                             upload_api_key='fixture-upload-token')
         config['workspace']['poll_interval'] = 0.02
         config['prompt_detection']['enabled'] = False
         config['task_strategy']['max_retries'] = 5

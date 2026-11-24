@@ -22,7 +22,9 @@ class ExecutionClosureTests(unittest.TestCase):
         (prompts / '01.txt').write_text('A product camera movement', encoding='utf-8')
         config = copy.deepcopy(DEFAULT_CONFIG)
         config['paths'].update(prompts=str(prompts), images='', output=str(root / 'out'))
-        config['api'].update(base_url=server.base, api_key='fixture', upload_url=server.base + '/upload')
+        config['api'].update(base_url=server.base, api_key='fixture',
+                             upload_url=server.base + '/upload',
+                             upload_api_key='fixture-upload-token')
         config['task_strategy'].update(max_concurrency=1, auto_retry=False, unmatched_prompt='仍提交文生视频')
         config['workspace'].update(poll_interval=.01, poll_timeout=.06)
         return config

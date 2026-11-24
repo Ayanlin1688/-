@@ -6,6 +6,7 @@ cannot deadlock the fixture. Unique image URLs and download bytes expose both
 cross-task reference leakage and accidental output reuse.
 """
 import copy
+from contextlib import ExitStack
 import json
 import os
 import re
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -117,14 +119,23 @@ class MatrixServer:
             b'local-http-matrix-fixture\x00' + task_id.encode() + b'\x00' +
             server.jobs[task_id]['payload']['prompt'].encode()) * 100
         self.server = server
+        self.patches = ExitStack()
+        self.patches.enter_context(patch.dict('core.builtin_relay.BUILTIN_RELAY', {
+            'base_url': server.base,
+            'upload_url': server.base + '/upload',
+        }))
+        self.patches.enter_context(patch('core.image_uploader.DEFAULT_UPLOAD_URL', server.base + '/upload'))
         self.thread = threading.Thread(target=server.serve_forever, daemon=True)
         self.thread.start()
         return server
 
     def __exit__(self, *args):
-        self.server.shutdown()
-        self.server.server_close()
-        self.thread.join(timeout=5)
+        try:
+            self.server.shutdown()
+            self.server.server_close()
+            self.thread.join(timeout=5)
+        finally:
+            self.patches.close()
 
 
 class ConcurrencyMatrixTests(unittest.TestCase):
@@ -139,7 +150,8 @@ class ConcurrencyMatrixTests(unittest.TestCase):
             config['paths'] = {key: str(root / key) for key in ('prompts', 'images', 'output')}
             config['_submission_ledger_path'] = str(root / 'ledger.sqlite3')
             config['api'].update(base_url=server.base, api_key='local-matrix-only',
-                                 upload_url=server.base + '/upload')
+                                 upload_url=server.base + '/upload',
+                                 upload_api_key='fixture-matrix-upload-token')
             config['workspace'].update(model='MiniMax-H3', resolution='768p', duration=8,
                                        aspect_ratio='9:16', poll_interval=.02, poll_timeout=20)
             config['prompt_detection']['enabled'] = False

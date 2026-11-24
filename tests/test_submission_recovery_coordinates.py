@@ -70,7 +70,7 @@ class RecoveryCoordinateTests(unittest.TestCase):
         output.mkdir()
         self.config = ConfigManager(root / 'config.json')
         self.config.config['paths'].update(prompts=str(prompts), output=str(output))
-        self.config.config['api'].update(base_url='https://recovery.invalid/v1', api_key='fixture-only')
+        self.config.config['api']['api_key'] = 'fixture-only'
         self.config.config['updates']['check_on_start'] = False
         self.config.config['task_strategy'].update(watch_interval=0, open_folder_after_download=False)
         self.config.save_config()

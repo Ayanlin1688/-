@@ -54,7 +54,8 @@ class UnattendedReliabilityTests(unittest.TestCase):
                 (pictures / f'{number}.png').write_bytes(f'image-{name}-{number}'.encode())
 
     def run_batch(self, server):
-        self.config['api'].update(base_url=server.base, api_key='***', upload_url=server.base + '/upload')
+        self.config['api'].update(base_url=server.base, api_key='fixture-generation-key',
+                                  upload_url=server.base + '/upload', upload_api_key='fixture-upload-token')
         self.manager.start_tasks(self.config)
         wait_until(lambda: not self.manager.is_running, timeout=45000)
 

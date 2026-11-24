@@ -49,7 +49,8 @@ class IdempotencyKeyTests(unittest.TestCase):
             (root / '图片' / '1汽车.png').write_bytes(b'good-image')
             config = copy.deepcopy(DEFAULT_CONFIG)
             config['paths'] = dict(prompts=str(root / '提示词'), images=str(root / '图片'), output=str(root / '输出'))
-            config['api'].update(base_url=server.base, api_key='***', upload_url=server.base + '/upload')
+            config['api'].update(base_url=server.base, api_key='fixture-generation-key',
+                                 upload_url=server.base + '/upload', upload_api_key='fixture-upload-token')
             config['workspace']['poll_interval'] = 0.05
             manager = TaskManager()
             manager.start_tasks(config)

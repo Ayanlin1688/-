@@ -14,6 +14,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from core.config_manager import ConfigManager, default_config_path
+from core.model_catalog import ModelCatalog
 from core.repository_sync import GitSyncError, RepositorySync
 from core.submission_ledger import SubmissionLedger, account_scope, ledger_path
 from test_submission_safety import SafetyServer
@@ -195,9 +196,19 @@ class OperationsReviewTests(unittest.TestCase):
             manager.config['workspace']['poll_interval'] = 0.01
             manager.config['task_strategy'].update(unmatched_prompt='仍提交文生视频', auto_retry=False)
             manager.save_config()
+            manager.load_config()
             original = manager.path.read_bytes()
+            catalog = ModelCatalog(manager.path, server.base, 'local-fixture-only')
+            models_client = Mock()
+            models_client.fetch_models.return_value = [
+                {'id': 'video-v3', 'supported_endpoint_types': ['openai-video']}]
+            self.assertIn('video-v3', catalog.refresh(models_client))
+            launch = ('from core.builtin_relay import BUILTIN_RELAY; '
+                      f'BUILTIN_RELAY.update(base_url={server.base!r}, '
+                      f'upload_url={server.base + "/upload"!r}); '
+                      'from scripts.run_live_smoke import main; raise SystemExit(main())')
             result = subprocess.run(
-                [sys.executable, '-X', 'utf8', str(ROOT / 'scripts' / 'run_live_smoke.py'),
+                [sys.executable, '-X', 'utf8', '-c', launch,
                  '--config', str(manager.path), '--submit'], cwd=ROOT,
                 capture_output=True, text=True, encoding='utf-8', timeout=20)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -226,7 +237,7 @@ class RepositoryProtectionReviewTests(unittest.TestCase):
         (self.root / 'main.py').write_text('print(1)\n', encoding='utf-8')
 
     def git(self, *args):
-        return subprocess.check_output(['git', *args], cwd=self.root,
+        return subprocess.check_output(['git', *args], cwd=self.root, env=dict(os.environ),
                                        stderr=subprocess.STDOUT).decode('utf-8').strip()
 
     def test_forced_history_database_staging_is_blocked_before_push(self):

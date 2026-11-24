@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+from PyQt5.QtCore import QCoreApplication, QEvent
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 from core.api_client import ApiClient, GROK, V3_MODELS
@@ -370,7 +371,12 @@ class ModelWorkflowTests(unittest.TestCase):
                     else:
                         self.assertEqual(json.loads(body)['model'], model)
             finally:
-                card.close(); settings.close()
+                card.close()
+                settings.close()
+                card.deleteLater()
+                settings.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                self.app.processEvents()
 
     def test_seedance_aliases_are_not_fabricated_but_family_mapping_remains_available(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -386,7 +392,12 @@ class ModelWorkflowTests(unittest.TestCase):
                         self.assertEqual(model_options(model)['durations'], tuple(range(4, 31)))
                         self.assertEqual(model_options(model)['max_images'], 30)
                     finally:
-                        card.close(); settings.close()
+                        card.close()
+                        settings.close()
+                        card.deleteLater()
+                        settings.deleteLater()
+                        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                        self.app.processEvents()
 
     def test_ui_model_limits_and_h3_selection_persist(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -423,7 +434,12 @@ class ModelWorkflowTests(unittest.TestCase):
                 self.assertEqual(reopened['defaults']['resolution'], '1080p')
                 self.assertEqual(reopened['defaults']['aspect_ratio'], '2:3')
             finally:
-                card.close(); settings.close()
+                card.close()
+                settings.close()
+                card.deleteLater()
+                settings.deleteLater()
+                QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+                self.app.processEvents()
 
     def test_worker_rejects_invalid_parameters_and_empty_prompt_before_upload(self):
         with LocalServer() as server, tempfile.TemporaryDirectory() as directory:

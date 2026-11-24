@@ -42,7 +42,9 @@ class TaskTests(unittest.TestCase):
         # retry behavior has separate local HTTP integration coverage.
         self.config['task_strategy']['auto_retry'] = False
         self.config['paths'] = dict(prompts=str(root / '提示词'), images=str(root / '图片'), output=str(root / '输出'))
-        self.config['api'].update(base_url=self.server.base, api_key='local-test', upload_url=self.server.base + '/upload')
+        self.config['api'].update(base_url=self.server.base, api_key='local-test',
+                                  upload_url=self.server.base + '/upload',
+                                  upload_api_key='fixture-upload-token')
         self.config['workspace']['poll_interval'] = 0.04
         self.manager = TaskManager()
         self.records = []
@@ -76,7 +78,8 @@ class TaskTests(unittest.TestCase):
         self.assertEqual([t['status'] for t in self.manager.tasks], ['completed'] * 3)
         self.assertEqual(Path(self.manager.tasks[0]['result_path']).name, '001_1汽车.mp4')
         self.assertTrue(all(Path(t['result_path']).exists() for t in self.manager.tasks))
-        self.assertTrue(all('Authorization' not in headers for path, headers, _ in self.server.calls if path == '/upload'))
+        self.assertEqual([headers.get('Authorization') for path, headers, _ in self.server.calls
+                          if path == '/upload'], ['Bearer fixture-upload-token'] * 3)
         self.assertEqual(len([r for r in self.records if r['status'] == 'completed']), 3)
         submitted = len(self.server.calls)
         self.config['workspace'].update(poll_interval=.1, max_retries=9, skip_threshold=9)
