@@ -743,7 +743,7 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
             self.window.grab()
             self.assertGreater(expensive.call_count, 1)
 
-    def test_many_resizes_keep_layout_live_but_never_reenable_blur_or_paint_gradient(self):
+    def test_many_resizes_defer_layout_and_never_reenable_blur_or_paint_gradient(self):
         for build in (19045, 22621):
             with self.subTest(build=build):
                 self.enable_blur(build)
@@ -763,9 +763,10 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
                         self.assertEqual(tint.call_count, 0)
                     else:
                         self.assertGreater(tint.call_count, 0)
-                self.assertGreaterEqual(layout.call_count, 12)
+                self.assertEqual(layout.call_count, 0)
                 self.assertEqual(self.fixture.restorations(), before)
                 self.window._interactive_move_resize(False)
+                self.assertGreaterEqual(layout.call_count, 1)
                 self.assertEqual(self.fixture.restorations(), before if build >= 22000 else before + 1)
 
     def test_burst_repaints_are_coalesced(self):
@@ -774,8 +775,10 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
         self.window._interactive_move_resize(True)
         for step in range(30):
             self.window.resize(1100 + step, 700 + step)
-        self.assertTrue(self.window._material_repaint.timer.isActive())
+        self.assertFalse(self.window._material_repaint.timer.isActive())
         self.window._material_repaint.flush()
+        self.window._material_repaint.callback.assert_not_called()
+        self.window._interactive_move_resize(False)
         self.window._material_repaint.callback.assert_called_once_with()
 
     def test_drag_preserves_opacity_frame_and_eight_direction_hit_testing(self):

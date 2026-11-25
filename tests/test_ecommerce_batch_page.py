@@ -1080,6 +1080,66 @@ class _BatchCase(unittest.TestCase):
             host.close()
             host.deleteLater()
 
+    def test_narrow_rows_stack_without_clipping_and_expand_again(self):
+        from tests.qt_scale_support import flush_layout
+        page, row = self.page, self.page.rows[0]
+        row.set_group_state(dict(group_id='responsive', status='succeeded',
+                                totals=dict(total=1, succeeded=1)))
+        page.show()
+        try:
+            for scale in (1., 1.25, 1.5, 1.75):
+                tokens.set_interface_scale(scale)
+                page.refresh_interface_scale()
+                for width in (700, 1920, 700):
+                    with self.subTest(scale=scale, width=width):
+                        page.resize(width, 768)
+                        flush_layout(self.app, page)
+                        available = page.body_scroll.viewport().width() - tokens.px(80)
+                        self.assertEqual(row._compact_layout, available < tokens.px(760))
+                        self.assertEqual(page.body_scroll.horizontalScrollBar().maximum(), 0)
+                        self.assertLessEqual(page.body_content.width(),
+                                             page.body_scroll.viewport().width())
+                        controls = (row.image_cell, row.name_edit, row.info_edit,
+                                    row.status_badge, row.platform_preview_button,
+                                    row.detail_button, row.regenerate_button)
+                        for index, control in enumerate(controls):
+                            self.assertTrue(row.rect().contains(control.geometry()))
+                            for other in controls[index + 1:]:
+                                self.assertFalse(control.geometry().intersects(other.geometry()))
+                        stats = [page.toolbar.itemAt(index).widget()
+                                 for index in range(page.toolbar.count())]
+                        self.assertEqual(stats.count(page.stats_label), 1)
+        finally:
+            tokens.set_interface_scale(1.0)
+            page.refresh_interface_scale()
+
+    def test_row_reflow_waits_for_drag_to_finish(self):
+        from tests.qt_scale_support import flush_layout
+        page, row = self.page, self.page.rows[0]
+        page.resize(1920, 900)
+        page.show()
+        flush_layout(self.app, page)
+        self.assertFalse(row._compact_layout)
+        try:
+            self.app.setProperty('interactiveWindowResize', True)
+            page._layout_call.suspend()
+            with patch.object(row, 'fit_columns', wraps=row.fit_columns) as fit:
+                for width in (1600, 1280, 1024, 700):
+                    page.resize(width, 768)
+                    self.app.processEvents()
+                    page._layout_call.flush()
+                fit.assert_not_called()
+                self.assertFalse(row._compact_layout)
+                self.app.setProperty('interactiveWindowResize', False)
+                page._layout_call.resume()
+                self.assertTrue(row._compact_layout)
+                self.assertEqual(fit.call_count, 1)
+            flush_layout(self.app, page)
+            self.assertEqual(page.body_scroll.horizontalScrollBar().maximum(), 0)
+        finally:
+            self.app.setProperty('interactiveWindowResize', False)
+            page._layout_call.resume()
+
 
 
 if __name__ == '__main__':

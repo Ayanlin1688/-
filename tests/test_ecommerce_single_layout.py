@@ -69,7 +69,7 @@ class EcommerceSingleLayoutTests(unittest.TestCase):
             rect = self.mapped_rect(scroll)
             self.assertGreaterEqual(rect.left(), 0)
             self.assertLess(rect.right(), self.page.single_columns_host.width())
-        # The outer horizontal viewport preserves both independent columns.
+        self.assertEqual(self.page.single_columns_scroll.horizontalScrollBar().maximum(), 0)
         self.assertEqual({s for s in self.page.single_view.findChildren(QScrollArea)
                           if s.window() is self.page.window()},
                          {self.page.body_scroll, self.page.result_scroll,
@@ -91,18 +91,22 @@ class EcommerceSingleLayoutTests(unittest.TestCase):
         self.assertTrue(self.page.result_scroll.widget().isAncestorOf(self.page.result_panel))
         self.assert_scrolls_fit()
 
-    def test_narrow_view_keeps_equal_columns_and_scrolls_to_results(self):
+    def test_narrow_view_stacks_columns_and_scrolls_to_results(self):
         self.page.resize(1000, 900)
         flush_layout(self.app, self.page)
-        self.assertEqual(self.page.single_columns_layout.direction(), QBoxLayout.LeftToRight)
+        self.assertEqual(self.page.single_columns_layout.direction(), QBoxLayout.TopToBottom)
         left, right = (self.mapped_rect(scroll) for scroll in
                        (self.page.body_scroll, self.page.result_scroll))
-        self.assertLess(left.right(), right.left())
-        self.assertAlmostEqual(left.top(), right.top(), delta=1)
+        self.assertLess(left.bottom(), right.top())
+        self.assertAlmostEqual(left.left(), right.left(), delta=1)
         self.assertAlmostEqual(left.width(), right.width(), delta=1)
         self.assert_scrolls_fit()
         scroll = self.page.single_columns_scroll
-        self.assertGreater(scroll.horizontalScrollBar().maximum(), 0)
+        self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+        self.assertGreater(scroll.verticalScrollBar().maximum(), 0)
+        for area in (self.page.body_scroll, self.page.result_scroll):
+            self.assertEqual(area.verticalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+            self.assertEqual(area.verticalScrollBar().maximum(), 0)
         scroll.ensureWidgetVisible(self.page.empty_title_label)
         flush_layout(self.app, self.page)
         self.assertTrue(scroll.viewport().rect().contains(
@@ -688,8 +692,8 @@ class EcommerceSingleLayoutTests(unittest.TestCase):
                     buttons = [self.mapped_rect(button, self.page.single_header)
                                for button in (self.page.history_tasks_button,
                                               self.page.batch_creation_button)]
-                    self.assertLess(title.right(), buttons[0].left())
-                    self.assertLess(buttons[0].right(), buttons[1].left())
+                    self.assertFalse(title.intersects(buttons[0]))
+                    self.assertFalse(buttons[0].intersects(buttons[1]))
                     for button in buttons:
                         self.assertTrue(self.page.single_header.rect().contains(button))
                         self.assertEqual(button.height(), px(36))
@@ -700,6 +704,48 @@ class EcommerceSingleLayoutTests(unittest.TestCase):
                         self.assertEqual((margins.left(), margins.top(), margins.right(), margins.bottom()),
                                          (px(20), px(18), px(20), px(18)))
                         self.assertIn(f'border-radius: {px(12)}px', card.styleSheet())
+
+    def test_physical_small_windows_stack_at_large_scales_without_horizontal_overflow(self):
+        for scale in ('1.0', '1.25', '1.5', '1.75'):
+            apply_interface_scale(self.app, FakeScreen(), scale)
+            for width in (1024, 1366, 1920):
+                with self.subTest(scale=scale, width=width):
+                    self.page.resize(width, 768)
+                    flush_layout(self.app, self.page)
+                    self.assert_scrolls_fit()
+                    expected = QBoxLayout.LeftToRight if width >= px(1280) else QBoxLayout.TopToBottom
+                    self.assertEqual(self.page.single_columns_layout.direction(), expected)
+                    scroll = self.page.single_columns_scroll
+                    if expected == QBoxLayout.TopToBottom:
+                        scroll.ensureWidgetVisible(self.page.start_button)
+                        flush_layout(self.app, self.page)
+                        center = self.page.start_button.mapTo(scroll.viewport(),
+                                                               self.page.start_button.rect().center())
+                        self.assertTrue(scroll.viewport().rect().contains(center))
+                    for button in (self.page.history_tasks_button, self.page.batch_creation_button):
+                        self.assertTrue(self.page.single_header.rect().contains(
+                            self.mapped_rect(button, self.page.single_header)))
+
+    def test_repeated_resize_preserves_layout_mode_and_interactive_resize_defers_layout(self):
+        self.page.resize(1024, 768)
+        flush_layout(self.app, self.page)
+        layout = self.page.single_columns_layout
+        with patch.object(layout, 'setDirection', wraps=layout.setDirection) as direction:
+            for width in (1010, 1030, 1000, 1040, 1024):
+                self.page.resize(width, 768)
+                self.page._single_layout_update.flush()
+            direction.assert_not_called()
+            self.app.setProperty('interactiveWindowResize', True)
+            try:
+                self.page.resize(1920, 1080)
+                self.page._fit_single_columns()
+                self.assertEqual(layout.direction(), QBoxLayout.TopToBottom)
+                direction.assert_not_called()
+            finally:
+                self.app.setProperty('interactiveWindowResize', False)
+            self.page._single_layout_update.flush()
+            self.assertEqual(layout.direction(), QBoxLayout.LeftToRight)
+            direction.assert_called_once_with(QBoxLayout.LeftToRight)
 
 
     def test_model_card_alignment_equal_columns_and_language_style(self):

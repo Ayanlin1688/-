@@ -207,42 +207,32 @@ class ThemeConsistencyTests(unittest.TestCase):
             for page in (w.image_generation_page, w.video_creation_page):
                 w.switchTo(page)
                 flush_layout(self.app, w)
-                if page is w.video_creation_page:
-                    wide = page.body_scroll.viewport().width() >= px(1280)
-                    expected = QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom
-                    self.assertEqual(page.body_layout.direction(), expected, scale)
-                    self.assertEqual(page.body_scroll.horizontalScrollBar().maximum(), 0)
-                    self.assertLessEqual(page.body_content.width(), page.body_scroll.viewport().width())
-                    if wide:
+                wide = page.body_scroll.viewport().width() >= px(1280)
+                expected = QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom
+                self.assertEqual(page.body_layout.direction(), expected, scale)
+                self.assertEqual(page.body_scroll.horizontalScrollBar().maximum(), 0)
+                self.assertLessEqual(page.body_content.width(), page.body_scroll.viewport().width())
+                if wide:
+                    if page is w.video_creation_page:
                         self.assertEqual(page.settings_card.width(), px(372))
                     else:
-                        self.assertEqual(page.left_column.width(), page.right_column.width())
-                        self.assertLess(page.left_column.geometry().bottom(), page.right_column.y())
+                        self.assertEqual(page.right_column.width(), px(480))
                 else:
-                    self.assertEqual(page.body_layout.direction(), QBoxLayout.LeftToRight, scale)
-                    self.assertEqual(page.body_scroll.horizontalScrollBar().maximum(),
-                                     max(0, page.body_content.width() - page.body_scroll.viewport().width()))
-            self.assertEqual(w.image_generation_page.right_column.width(), px(480))
+                    self.assertEqual(page.left_column.width(), page.right_column.width())
+                    self.assertLess(page.left_column.geometry().bottom(), page.right_column.y())
         self.config.config['appearance']['ui_scale'] = '1.0'
         w._apply_interface_scale()
         w.resize(1000, 900)
         for page in (w.image_generation_page, w.video_creation_page):
             w.switchTo(page)
             flush_layout(self.app, w)
-            if page is w.video_creation_page:
-                self.assertEqual(page.body_layout.direction(), QBoxLayout.TopToBottom)
-                self.assertEqual(page.body_scroll.horizontalScrollBar().maximum(), 0)
-                page.body_scroll.ensureWidgetVisible(page.history_next_button)
-                flush_layout(self.app, page)
-                center = page.history_next_button.mapTo(page.body_scroll.viewport(),
-                                                       page.history_next_button.rect().center())
-                self.assertTrue(page.body_scroll.viewport().rect().contains(center))
-            else:
-                self.assertEqual(page.body_layout.direction(), QBoxLayout.LeftToRight)
-                self.assertGreater(page.body_scroll.horizontalScrollBar().maximum(), 0)
-                page.body_scroll.ensureWidgetVisible(page.right_column, 0, 0)
-                self.app.processEvents()
-                self.assertGreater(page.body_scroll.horizontalScrollBar().value(), 0)
+            self.assertEqual(page.body_layout.direction(), QBoxLayout.TopToBottom)
+            self.assertEqual(page.body_scroll.horizontalScrollBar().maximum(), 0)
+            target = page.history_next_button if page is w.video_creation_page else page.cta_button
+            page.body_scroll.ensureWidgetVisible(target)
+            flush_layout(self.app, page)
+            center = target.mapTo(page.body_scroll.viewport(), target.rect().center())
+            self.assertTrue(page.body_scroll.viewport().rect().contains(center))
         self.assertEqual(w.image_generation_page.reference_grid.columns, 4)
 
     def test_repeated_page_switches_and_language_theme_do_not_rebuild_lists(self):

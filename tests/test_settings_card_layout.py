@@ -7,9 +7,9 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, Qt
+from PyQt5.QtCore import QAbstractAnimation, QCoreApplication, QEvent, QPoint, QRect, Qt
 from PyQt5.QtGui import QFont
-from PyQt5.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QApplication, QAbstractButton, QVBoxLayout, QWidget
 from qfluentwidgets import FluentIcon as FIF, LineEdit, OptionsConfigItem, OptionsValidator
 
 from core.config_manager import ConfigManager
@@ -185,9 +185,10 @@ class EcommerceModelGridLayoutTests(unittest.TestCase):
                                         (page.image_model_picker, page.image_line_combo,
                                          page.image_line_label, page.image_status_dot,
                                          page.sync_image_models_button)):
-                                for left, right in zip(row, row[1:]):
-                                    self.assertLess(left.geometry().right(), right.geometry().left())
-                                self.assertLessEqual(row[-1].geometry().right(), row[-1].parentWidget().width())
+                                for position, first in enumerate(row):
+                                    self.assertTrue(first.parentWidget().rect().contains(first.geometry()))
+                                    for second in row[position + 1:]:
+                                        self.assertFalse(first.geometry().intersects(second.geometry()))
                             for widget in (page.analysis_model_picker, page.analysis_line_combo,
                                            page.analysis_line_label, page.analysis_status_dot,
                                            page.sync_analysis_models_button, page.image_model_picker,
@@ -255,6 +256,25 @@ class SettingsResultBarTests(unittest.TestCase):
                 bar.close()
                 QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
 
+    def test_license_version_description_wraps_at_supported_scales(self):
+        self.page._switch_page('license')
+        area, content = self.page._pages['license']
+        self.assertTrue(self.page.version_caption.wordWrap())
+        for scale in ('1.0', '1.25', '1.5', '1.75'):
+            apply_interface_scale(self.app, FakeScreen(), scale)
+            for width in (1024, 1366, 1920):
+                with self.subTest(scale=scale, width=width):
+                    self.root.resize(width, 768)
+                    flush_layout(self.app, self.root)
+                    self.assertEqual(area.horizontalScrollBar().maximum(), 0)
+                    self.assertLessEqual(content.width(), area.viewport().width())
+                    caption = self.page.version_caption
+                    self.assertGreaterEqual(caption.height(), caption.heightForWidth(caption.width()))
+                    area.ensureWidgetVisible(caption)
+                    flush_layout(self.app, self.root)
+                    center = caption.mapTo(area.viewport(), caption.rect().center())
+                    self.assertTrue(area.viewport().rect().contains(center))
+
     def test_result_bar_tracks_window_resize_while_details_stay_in_tooltip(self):
         message = '视频 API：失败 · 与中转站的 SSL 连接被中断'
         details = 'HTTPSConnectionPool(host=probe.invalid): SSLError: ' + 'model-not-found ' * 30
@@ -281,6 +301,32 @@ class SettingsResultBarTests(unittest.TestCase):
             flush_layout(self.app, self.root)
             self.assertAlmostEqual(self.page.pool_category_title.width(), self.page.pool_tabs.width(), delta=2)
             self.assertTrue(self.page.pool_category_title.alignment() & Qt.AlignHCenter)
+
+    def test_model_pool_controls_fit_cards_and_remain_reachable_after_reflow(self):
+        self.page._switch_page('pool')
+        area, content = self.page._pages['pool']
+        for scale in ('1.0', '1.25', '1.5', '1.75'):
+            apply_interface_scale(self.app, FakeScreen(), scale)
+            for width in (900, 1156, 1800):
+                self.root.resize(width, 700)
+                for kind in ('video', 'chat', 'image'):
+                    with self.subTest(scale=scale, width=width, kind=kind):
+                        self.page.pool_tabs.setCurrentItem(kind)
+                        flush_layout(self.app, self.root)
+                        self.assertEqual(area.horizontalScrollBar().maximum(), 0)
+                        buttons = [button for button in content.findChildren(QAbstractButton)
+                                   if button.isVisible() and button.width() > 0]
+                        for button in buttons:
+                            with self.subTest(button=button.text()):
+                                self.assertTrue(button.parentWidget().rect().contains(button.geometry()))
+                                bounds = QRect(button.mapTo(area.viewport(), QPoint()), button.size())
+                                scrollbar = area.verticalScrollBar()
+                                scrollbar.setValue(scrollbar.value() + bounds.center().y()
+                                                   - area.viewport().rect().center().y())
+                                self.app.processEvents()
+                                bounds = QRect(button.mapTo(area.viewport(), QPoint()), button.size())
+                                self.assertTrue(area.viewport().rect().adjusted(-1, -1, 1, 1).contains(bounds),
+                                                (button.text(), bounds.getRect()))
 
 
 class UiFontTests(unittest.TestCase):

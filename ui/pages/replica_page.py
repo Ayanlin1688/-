@@ -77,7 +77,7 @@ class _DropZone(QFrame):
 class _PageStack(QStackedWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._height_call = CoalescedCall(self, self._fit_height, 0)
+        self._height_call = CoalescedCall(self, self._fit_height, 80)
         self.currentChanged.connect(self._height_call.schedule)
 
     def sizeHint(self):
@@ -123,6 +123,8 @@ class _AspectPreview(QFrame):
         self.setObjectName('replicaPreview')
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self._height_call = CoalescedCall(self, self._fit_height, 80)
+        self._height_call.schedule()
         self.placeholder_text = placeholder
         self.path = ''
         self._duration = 0
@@ -166,6 +168,16 @@ class _AspectPreview(QFrame):
 
     def hasHeightForWidth(self):
         return True
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._height_call.schedule()
+
+    def _fit_height(self):
+        height = self.heightForWidth(self.width())
+        if self.minimumHeight() != height or self.maximumHeight() != height:
+            self.setFixedHeight(height)
 
     def heightForWidth(self, width):
         return max(px(190), min(px(360), int(max(1, width - px(24)) * 9 / 16) + px(95)))
@@ -348,7 +360,8 @@ class ReplicaPage(QWidget):
         self.reference_video_path = ''
         self._card_widgets = []
         self._image_widgets = []
-        self._layout_call = CoalescedCall(self, self._reflow, 0)
+        self._layout_mode = None
+        self._layout_call = CoalescedCall(self, self._reflow, 80)
         self._save_timer = QTimer(self)
         self._save_timer.setSingleShot(True)
         self._save_timer.setInterval(350)
@@ -1000,14 +1013,26 @@ class ReplicaPage(QWidget):
     def _reflow(self):
         if not hasattr(self, 'editor_columns'):
             return
+        if QApplication.instance().property('interactiveWindowResize'):
+            return
         width = self.body_scroll.viewport().width()
         stacked = width < px(1280)
+        compact = width < px(900)
+        mode = 'compact' if compact else 'stacked' if stacked else 'wide'
+        if self._layout_mode == mode:
+            return
+        self._layout_mode = mode
+        padding = px(14) if compact else px(24)
+        self.body_content.layout().setContentsMargins(padding, padding, padding, padding)
+        self.body_content.layout().setSpacing(px(12) if compact else px(16))
+        self.editor_columns.setSpacing(px(12) if compact else px(16))
+        for card in (self.materials_card, self.prompt_card, self.result_card, self.parameters_card):
+            inset = px(12) if compact else px(18)
+            card.layout().setContentsMargins(inset, inset, inset, inset)
         self.editor_columns.setDirection(QBoxLayout.TopToBottom if stacked else QBoxLayout.LeftToRight)
         self.editor_page.setProperty('replicaStacked', stacked)
         self.cards_layout.max_columns = 1 if width < px(1280) else 4
         self.cards_layout.invalidate()
-        for preview in (self.reference_preview, self.result_preview):
-            preview.setFixedHeight(preview.heightForWidth(preview.width()))
         self._cards_height.update.schedule()
         self._images_height.update.schedule()
         self.body_content.updateGeometry()
@@ -1077,6 +1102,7 @@ class ReplicaPage(QWidget):
         self.model_combo.setFixedHeight(
             max(px(33), self.model_combo.fontMetrics().height() + px(12)))
         self.refresh_appearance()
+        self._layout_mode = None
         self._reflow()
 
     refresh_colors = refresh_appearance

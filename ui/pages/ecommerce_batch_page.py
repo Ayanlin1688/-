@@ -54,7 +54,7 @@ from ..components.image_lightbox import ImageLightbox
 from ..components.platform_multi_select import PlatformMultiSelect
 from ..components.model_selector import ModelPickComboBox, catalog_snapshot
 from ..components.studio_dialog import safe_delete_dialog
-from ..responsive import WrapLayout
+from ..responsive import CoalescedCall, WrapLayout
 from ..theme import style_controls
 from ..tokens import px
 
@@ -748,6 +748,8 @@ class EcommerceBatchRow(QFrame):
         self._grid.setColumnMinimumWidth(0, px(56))
         self._grid.setColumnMinimumWidth(3, px(140))
         self._grid.setColumnStretch(2, 1)
+        self._row_sections = (controls, self.image_cell, fields, status_layout)
+        self._compact_layout = None
 
         self.checkbox.toggled.connect(
             lambda _checked: self.selection_changed.emit())
@@ -938,7 +940,30 @@ class EcommerceBatchRow(QFrame):
         for button in (self.platform_preview_button, self.detail_button,
                        self.regenerate_button):
             button.setFixedHeight(px(28))
+        self._compact_layout = None
+        self.fit_columns(self.page.body_scroll.viewport().width() - px(80))
         self.refresh_state()
+
+    def fit_columns(self, available):
+        compact = available < px(760)
+        if compact == self._compact_layout:
+            return
+        self._compact_layout = compact
+        items = [self._grid.takeAt(0) for _ in self._row_sections]
+        for column in range(4):
+            self._grid.setColumnMinimumWidth(column, 0)
+            self._grid.setColumnStretch(column, 0)
+        if compact:
+            positions = ((0, 0, 1, 1), (0, 1, 1, 1),
+                         (1, 0, 1, 2), (2, 0, 1, 2))
+        else:
+            positions = ((0, 0, 1, 1), (0, 1, 1, 1),
+                         (0, 2, 1, 1), (0, 3, 1, 1))
+        for item, position in zip(items, positions):
+            self._grid.addItem(item, *position)
+        self._grid.setColumnMinimumWidth(0, px(56))
+        self._grid.setColumnMinimumWidth(3, 0 if compact else px(140))
+        self._grid.setColumnStretch(1 if compact else 2, 1)
 
     def refresh_state(self):
         if self._group_state:
@@ -1049,6 +1074,7 @@ class EcommerceBatchPage(QWidget):
         self._lightbox = None
         self._loading = True
         self._panels = []
+        self._layout_call = CoalescedCall(self, self._fit_model_grid, 80)
         self._platform_selection_order = []
         self._notice_timer = QTimer(self)
         self._notice_timer.setSingleShot(True)
@@ -1118,7 +1144,7 @@ class EcommerceBatchPage(QWidget):
         self.body_scroll.setObjectName('batchBodyScroll')
         self.body_scroll.setWidgetResizable(True)
         self.body_scroll.setFrameShape(QScrollArea.NoFrame)
-        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.body_content = QWidget()
         self.body_content.setObjectName('batchBodyContent')
         self.body_content.setAutoFillBackground(False)
@@ -1360,7 +1386,7 @@ class EcommerceBatchPage(QWidget):
             lambda _text: self._shared_changed())
 
         # —— 风格参考图（可选，整批共用，最多 3 张） ——
-        style_header = QHBoxLayout()
+        style_header = WrapLayout()
         style_header.setContentsMargins(0, 0, 0, 0)
         style_header.setSpacing(px(8))
         self.style_label = StrongBodyLabel(
@@ -1423,8 +1449,7 @@ class EcommerceBatchPage(QWidget):
         self.clear_button.clicked.connect(self.clear_rows)
         for widget in (self.add_one_button, self.add_five_button,
                        self.select_all_button, self.copy_button,
-                       self.delete_button, self.clear_button,
-                       self.stats_label):
+                       self.delete_button, self.clear_button):
             self.toolbar.addWidget(widget)
         self.toolbar.addStretch(1)
         self.toolbar.addWidget(self.stats_label)
@@ -2307,11 +2332,15 @@ class EcommerceBatchPage(QWidget):
                 and watched is self.body_scroll.viewport()
                 and event.type() == QEvent.Resize
                 and hasattr(self, '_model_fields')):
-            self._fit_model_grid()
+            self._layout_call.schedule()
         return super().eventFilter(watched, event)
 
     def _fit_model_grid(self):
+        if QApplication.instance().property('interactiveWindowResize'):
+            return
         available = self.body_scroll.viewport().width() - px(80)
+        for row in self.rows:
+            row.fit_columns(available)
         columns = max(1, min(3, (available + px(16)) // px(236)))
         if columns == self._model_columns:
             return

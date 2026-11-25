@@ -31,7 +31,8 @@ def set_reduced_motion(enabled: bool) -> None:
 
 
 def reduced_motion() -> bool:
-    return _reduced_motion
+    app = QApplication.instance()
+    return _reduced_motion or bool(app is not None and app.property('interactiveWindowResize'))
 
 
 def _qt_alive(widget) -> bool:

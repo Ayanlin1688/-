@@ -2513,7 +2513,10 @@ class EcommercePageTests(unittest.TestCase):
             flush_layout(self.app, self.page)
             QApplication.processEvents()
             self.assertLessEqual(self.page.body_content.width(), self.page.body_scroll.viewport().width())
-            self.assertGreater(self.page.body_scroll.verticalScrollBar().maximum(), 0)
+            active_scroll = (self.page.body_scroll if self.page._single_layout_mode == 'wide'
+                             else self.page.single_columns_scroll)
+            self.assertGreater(active_scroll.verticalScrollBar().maximum(), 0)
+            self.assertEqual(self.page.single_columns_scroll.horizontalScrollBar().maximum(), 0)
             self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
             self.assertLessEqual(self.page.result_scroll.widget().width(),
                                  self.page.result_scroll.viewport().width())

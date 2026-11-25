@@ -68,17 +68,19 @@ class ResponsiveSettingCard:
         heading_layout.setStretchFactor(self.vBoxLayout, 1)
         heading.installEventFilter(self)
         controls = QWidget(self)
+        controls.installEventFilter(self)
         controls_layout = WrapLayout(controls)
         while self.hBoxLayout.count():
             item = self.hBoxLayout.takeAt(0)
             if item.widget() is not None:
-                controls_layout.addWidget(item.widget(), alignment=item.alignment())
+                item.widget().installEventFilter(self)
+                controls_layout.addWidget(item.widget())
             elif item.layout() is not None:
                 controls_layout.addLayout(item.layout())
         self._responsive_controls = controls
         self.hBoxLayout.addWidget(heading, 1)
         self.hBoxLayout.addWidget(controls, 1)
-        self._card_relayout = CoalescedCall(self, self._fit_responsive_card, 0)
+        self._card_relayout = CoalescedCall(self, self._fit_responsive_card, 80)
         self._fit_responsive_card()
 
     def _elide_card_labels(self):
@@ -1552,7 +1554,13 @@ class SettingsPage(QWidget):
         self.pool_tabs.addItem('video', tr('视频模型'))
         self.pool_tabs.addItem('chat', tr('AI分析模型'))
         self.pool_tabs.addItem('image', tr('图片模型'))
+        self.pool_tabs.hBoxLayout.setSizeConstraint(QLayout.SetNoConstraint)
+        self.pool_tabs.setMinimumWidth(0)
+        for item in self.pool_tabs.items.values():
+            item.setMinimumWidth(0)
+            item.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.pool_stack = QStackedWidget()
+        self.pool_stack._content_height = ContentHeight(self.pool_stack)
         self.pool_sections = {}
         self.pool_rows = {'video': self.model_rows, 'chat': [], 'image': []}
         self.pool_models_cards = {}
@@ -1620,6 +1628,7 @@ class SettingsPage(QWidget):
         self.pool_tabs.currentItemChanged.connect(self._pool_tab_changed)
         host_layout.addWidget(self.pool_tabs)
         host_layout.addWidget(self.pool_stack)
+        host._content_height = ContentHeight(host)
         self.pool_category_card = CustomSettingCard('', host, FIF.LIBRARY)
         self.pool_category_card.iconLabel.hide()
         self.pool_category_card.iconLabel.setFixedSize(0, 0)
@@ -1804,6 +1813,9 @@ class SettingsPage(QWidget):
         layout.addWidget(self.license_trial_caption)
         self.root.addWidget(card)
         self.version_caption = CaptionLabel(f'{APP_NAME} v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
+        self.version_caption.setWordWrap(True)
+        self.version_caption.setMinimumWidth(0)
+        self.version_caption.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.root.addWidget(self.version_caption)
         self._refresh_license_badge()
 
@@ -2073,7 +2085,7 @@ class SettingsPage(QWidget):
         check = CheckBox(tr("启用"))
         check.setChecked(enabled)
         combo = ModelComboBox() if kind == 'video' else ModelPickComboBox()
-        combo.setMinimumWidth(160 if kind == 'video' else 140)
+        combo.setMinimumWidth(0)
         combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         if kind == 'video':
             combo.set_models(catalog_snapshot(self.config_manager), name, keep_missing=True)
@@ -2089,6 +2101,7 @@ class SettingsPage(QWidget):
         remove.setToolTip(tr("删除模型"))
         for widget in (check, combo, dot, state, remove):
             layout.addWidget(widget, 1 if widget is combo else 0)
+        row._content_height = ContentHeight(row)
         self.pool_model_layouts[kind].addWidget(row)
         self.pool_rows[kind].append((row, check, combo, state))
         check.stateChanged.connect(lambda *_args, model_kind=kind: self._persist_models(kind=model_kind))

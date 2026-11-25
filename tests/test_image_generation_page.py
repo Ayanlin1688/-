@@ -11,7 +11,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtGui import QColor, QImage
-from PyQt5.QtWidgets import QApplication, QBoxLayout, QDialog, QFrame
+from PyQt5.QtWidgets import QApplication, QBoxLayout, QDialog, QFrame, QLabel
 
 from core.config_manager import ConfigManager
 from core.i18n import set_language
@@ -216,16 +216,16 @@ class ImageGenerationPageTests(unittest.TestCase):
             time.sleep(0.005)
         self.assertFalse(self.page._workers)
 
-    def test_narrow_layout_keeps_columns_and_scrolls_to_right_column(self):
+    def test_narrow_layout_stacks_and_scrolls_to_actions_without_horizontal_overflow(self):
         from tests.qt_scale_support import flush_layout
 
         self.page.resize(1000, 900)
         flush_layout(self.app, self.page)
-        self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight,
+        self.assertEqual(self.page.body_layout.direction(), QBoxLayout.TopToBottom,
                          f'actual page width={self.page.width()}, min={self.page.minimumWidth()}')
-        self.assertLess(self.page.left_column.geometry().right(),
-                        self.page.right_column.geometry().left())
-        self.assertGreater(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+        self.assertLess(self.page.left_column.geometry().bottom(), self.page.right_column.y())
+        self.assertEqual(self.page.left_column.width(), self.page.right_column.width())
+        self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
         self.page.body_scroll.ensureWidgetVisible(self.page.cta_button)
         flush_layout(self.app, self.page)
         rect = self.page.cta_button.rect()
@@ -249,11 +249,11 @@ class ImageGenerationPageTests(unittest.TestCase):
                 self.page.refresh_interface_scale()
                 flush_layout(self.app, self.page)
 
-                self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
+                self.assertEqual(self.page.body_layout.direction(), QBoxLayout.TopToBottom)
                 self.assertEqual(self.page.body_scroll.horizontalScrollBarPolicy(),
-                                 Qt.ScrollBarAsNeeded)
-                self.assertGreater(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
-                self.assertGreater(self.page.body_content.width(),
+                                 Qt.ScrollBarAlwaysOff)
+                self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+                self.assertLessEqual(self.page.body_content.width(),
                                      self.page.body_scroll.viewport().width())
                 self.assertGreaterEqual(self.page.prompt_edit.height(), px(140))
 
@@ -272,6 +272,138 @@ class ImageGenerationPageTests(unittest.TestCase):
                                                  self.page.submit_button.rect().center())))
         finally:
             reset_interface_scaling(self.app)
+
+    def test_window_matrix_reflows_parameters_and_keeps_actions_reachable(self):
+        from tests.qt_scale_support import flush_layout, reset_interface_scaling
+        from tests.test_interface_scaling import FakeScreen
+        from ui.scaling import apply_interface_scale
+        from ui.tokens import px
+
+        try:
+            for scale in ('1.0', '1.25', '1.5', '1.75'):
+                reset_interface_scaling(self.app)
+                apply_interface_scale(self.app, FakeScreen(), scale)
+                self.page.refresh_interface_scale()
+                for size in ((1024, 768), (1366, 768), (1920, 1080)):
+                    with self.subTest(scale=scale, size=size):
+                        self.page.resize(*size)
+                        flush_layout(self.app, self.page)
+                        scroll = self.page.body_scroll
+                        wide = scroll.viewport().width() >= px(1280)
+                        expected = QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom
+                        self.assertEqual(self.page.body_layout.direction(), expected)
+                        self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                        self.assertLessEqual(self.page.body_content.width(), scroll.viewport().width())
+                        if wide:
+                            self.assertEqual(self.page.right_column.width(), px(480))
+                        else:
+                            self.assertEqual(self.page.left_column.width(), self.page.right_column.width())
+                        stacked = scroll.viewport().width() < px(900)
+                        for layout, fields in (
+                                (self.page.model_options_layout, self.page.model_option_fields),
+                                (self.page.output_options_layout, self.page.output_option_fields)):
+                            for index, (label, control) in enumerate(fields):
+                                row, column = (index * 2, 0) if stacked else (0, index)
+                                self.assertIs(layout.itemAtPosition(row, column).widget(), label)
+                                self.assertIs(layout.itemAtPosition(row + 1, column).widget(), control)
+                                self.assertLess(label.geometry().bottom(), control.y())
+                                self.assertTrue(control.parentWidget().rect().contains(control.geometry()))
+                        for button in (self.page.submit_button, self.page.cta_button,
+                                       self.page.custom_prompt_button):
+                            scroll.ensureWidgetVisible(button, 0, 0)
+                            flush_layout(self.app, self.page)
+                            center = button.mapTo(scroll.viewport(), button.rect().center())
+                            self.assertTrue(scroll.viewport().rect().contains(center))
+        finally:
+            reset_interface_scaling(self.app)
+
+    def test_long_quick_prompts_wrap_without_clipping_at_narrow_high_scale(self):
+        from tests.qt_scale_support import flush_layout, reset_interface_scaling
+        from tests.test_interface_scaling import FakeScreen
+        from ui.scaling import apply_interface_scale
+
+        text = '商品细节与镜头节奏 ' * 50 + '<保持完整内容>'
+        self.config.config.setdefault('image_generation', {})['custom_prompts'] = [text]
+        self.page._refresh_quick_prompts()
+        try:
+            apply_interface_scale(self.app, FakeScreen(), '1.75')
+            self.page.refresh_interface_scale()
+            self.page.resize(1024, 768)
+            flush_layout(self.app, self.page)
+            card = self.page.quick_prompt_buttons[-1]
+            label = card.findChild(QLabel, 'quickPromptText')
+            self.assertEqual(label.text(), text)
+            self.assertEqual(label.textFormat(), Qt.PlainText)
+            self.assertTrue(label.wordWrap())
+            self.assertTrue(card.rect().contains(label.geometry()))
+            self.assertGreaterEqual(label.height(), label.heightForWidth(label.width()))
+            self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+            card.click()
+            self.assertEqual(self.page.prompt_edit.toPlainText(), text)
+        finally:
+            reset_interface_scaling(self.app)
+
+    def test_resize_reuses_layout_mode_until_crossing_a_breakpoint(self):
+        from tests.qt_scale_support import flush_layout
+        from ui.tokens import px
+
+        self.page.resize(1440, 900)
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page._layout_call.timer.interval(), 80)
+        self.assertEqual(self.page._layout_mode, 'wide')
+        with patch.object(self.page.body_layout, 'setDirection',
+                          wraps=self.page.body_layout.setDirection) as direction:
+            for width in (1400, 1500, 1600):
+                self.page.resize(width, 900)
+                flush_layout(self.app, self.page)
+            direction.assert_not_called()
+            self.page.resize(1100, 900)
+            flush_layout(self.app, self.page)
+            self.assertEqual(self.page._layout_mode, 'stacked')
+            self.assertEqual(direction.call_count, 1)
+            self.page.resize(1000, 900)
+            flush_layout(self.app, self.page)
+            self.assertEqual(direction.call_count, 1)
+            self.page.resize(800, 900)
+            flush_layout(self.app, self.page)
+            self.assertEqual(self.page._layout_mode, 'compact')
+            self.assertEqual(direction.call_count, 2)
+            margins = self.page.body_content.layout().contentsMargins()
+            self.assertEqual((margins.left(), margins.right()), (px(16), px(16)))
+            self.assertEqual(self.page.form_card.layout().contentsMargins().left(), px(12))
+            self.page.resize(760, 900)
+            flush_layout(self.app, self.page)
+            self.assertEqual(direction.call_count, 2)
+            self.page.resize(1440, 900)
+            flush_layout(self.app, self.page)
+            self.assertEqual(direction.call_count, 3)
+            self.assertEqual(self.page._layout_mode, 'wide')
+
+    def test_interactive_resize_defers_reflow_until_drag_finishes(self):
+        from tests.qt_scale_support import flush_layout
+
+        self.page.resize(1440, 900)
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page._layout_mode, 'wide')
+        self.assertIs(self.page.quick_prompts_widget, self.page.quick_list)
+        try:
+            self.app.setProperty('interactiveWindowResize', True)
+            with patch.object(self.page.body_layout, 'setDirection',
+                              wraps=self.page.body_layout.setDirection) as direction:
+                for width in (1100, 800, 760):
+                    self.page.resize(width, 900)
+                    flush_layout(self.app, self.page)
+                    self.assertEqual(self.page._layout_mode, 'wide')
+                direction.assert_not_called()
+                self.app.setProperty('interactiveWindowResize', False)
+                self.page._layout_call.flush()
+                flush_layout(self.app, self.page)
+                self.assertEqual(self.page._layout_mode, 'compact')
+                self.assertEqual(self.page.body_layout.direction(), QBoxLayout.TopToBottom)
+                self.assertEqual(direction.call_count, 1)
+                self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+        finally:
+            self.app.setProperty('interactiveWindowResize', False)
 
     def test_retranslate_updates_page_labels(self):
         set_language('en')

@@ -48,7 +48,7 @@ from ..components.platform_preview_dialog import PlatformPreviewDialog
 from ..components.studio_dialog import StudioDialog, safe_delete_dialog
 from .ecommerce_batch_page import EcommerceBatchPage
 from ..file_actions import open_local
-from ..responsive import WrapLayout
+from ..responsive import CoalescedCall, WrapLayout
 from ..theme import style_controls, style_page
 from ..tokens import px
 from ..widgets.status_dot import Dot
@@ -289,6 +289,9 @@ class EcommercePage(QWidget):
         self._picker_buttons = []
         self._single_cards = []
         self._single_card_titles = []
+        self._single_layout_mode = None
+        self._model_layout_mode = None
+        self._single_layout_update = CoalescedCall(self, self._fit_single_columns, 80)
         defaults = config_manager.config.get('ecommerce', {})
 
         shell = QVBoxLayout(self)
@@ -447,12 +450,15 @@ class EcommercePage(QWidget):
         self.sync_image_models_button.setToolTip(tr('同步模型'))
         self.image_status_dot = Dot(size=8, color='#92929b')
         self.image_status_dot.setObjectName('imageStatusDot')
+        self._model_row_titles = []
         for row, title, picker, combo, label, dot, button in (
                 (0, tr('AI 分析模型'), self.analysis_model_picker, self.analysis_line_combo,
                  self.analysis_line_label, self.analysis_status_dot, self.sync_analysis_models_button),
                 (2, tr('图片模型'), self.image_model_picker, self.image_line_combo,
                  self.image_line_label, self.image_status_dot, self.sync_image_models_button)):
-            self.model_grid.addWidget(CaptionLabel(title), row, 0, 1, 5)
+            title_label = CaptionLabel(title)
+            self._model_row_titles.append(title_label)
+            self.model_grid.addWidget(title_label, row, 0, 1, 5)
             for column, control in enumerate((picker, combo, label, dot, button)):
                 self.model_grid.addWidget(control, row + 1, column)
             # These status dots own useful hover details, unlike passive dots.
@@ -467,7 +473,8 @@ class EcommercePage(QWidget):
             'deepseek-v4-pro 并下发 reasoning_effort=high；Gemini 下发 thinkingConfig；'
             '其他推理模型（R1 / QwQ / o1 / o3 / o4 / Thinking 等）下发 enable_thinking；'
             'Claude 走 thinking budget；非推理模型不会盲发参数'))
-        self.model_grid.addWidget(CaptionLabel(tr('深度思考')), 4, 0)
+        self.thinking_label = CaptionLabel(tr('深度思考'))
+        self.model_grid.addWidget(self.thinking_label, 4, 0)
         self.model_grid.addWidget(self.thinking_switch, 4, 1, Qt.AlignLeft | Qt.AlignVCenter)
         self.sync_analysis_models_button.clicked.connect(lambda: self._test_selected_model('chat'))
         self.sync_image_models_button.clicked.connect(lambda: self._test_selected_model('image'))
@@ -489,7 +496,7 @@ class EcommercePage(QWidget):
         self.refresh_effective_lines()
         self.refresh_model_pickers()
 
-        actions = QHBoxLayout()
+        actions = WrapLayout()
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(12)
         self.start_button = PrimaryPushButton(tr('开始生成'))
@@ -511,7 +518,7 @@ class EcommercePage(QWidget):
         self.stage_label = self._text_label(tr('等待开始'))
         self.summary_label = self._text_label()
         self.right_state_row = QWidget(self.right_header_host)
-        status_row = QHBoxLayout(self.right_state_row)
+        status_row = WrapLayout(self.right_state_row)
         status_row.setContentsMargins(0, 0, 0, 0)
         status_row.setSpacing(12)
         status_row.addWidget(self.stage_label)
@@ -557,6 +564,8 @@ class EcommercePage(QWidget):
         self._schedule_history_refresh()
         self.body_scroll.viewport().installEventFilter(self)
         self.single_view.installEventFilter(self)
+        self.body_content.installEventFilter(self)
+        self.result_content.installEventFilter(self)
 
     # —— 视图切换（QStackedWidget：任务列表 / 单个制作 / 批量制作） ——
     TASK_VIEW, SINGLE_VIEW, BATCH_VIEW = 0, 1, 2
@@ -728,12 +737,14 @@ class EcommercePage(QWidget):
         self.single_header = QWidget()
         self.single_header.setObjectName('ecommerceSingleHeader')
         self.single_header.setMinimumHeight(76)
-        header = QHBoxLayout(self.single_header)
+        header = QBoxLayout(QBoxLayout.LeftToRight, self.single_header)
         header.setContentsMargins(48, 12, 48, 12)
         header.setSpacing(24)
         heading = QVBoxLayout()
         heading.setSpacing(4)
         self.single_title_label = TitleLabel(tr('电商图制作'))
+        self.single_title_label.setWordWrap(True)
+        self.single_title_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.single_subtitle_label = CaptionLabel(
             tr('上传产品图，AI 自动生成电商轮播图与详情图'))
         self.single_subtitle_label.setWordWrap(True)
@@ -747,23 +758,28 @@ class EcommercePage(QWidget):
         self.batch_creation_button.setObjectName('ecommerceBatchCreationButton')
         self.history_tasks_button.clicked.connect(lambda: self.show_task_list())
         self.batch_creation_button.clicked.connect(lambda: self._show_batch_view())
-        navigation = QHBoxLayout()
+        self.single_navigation = QWidget()
+        navigation = WrapLayout(self.single_navigation)
         navigation.setSpacing(12)
         for button in (self.history_tasks_button, self.batch_creation_button):
             button.setFixedHeight(36)
             navigation.addWidget(button)
-        header.addLayout(navigation)
+        header.addWidget(self.single_navigation)
         shell.addWidget(self.single_header)
 
         self.single_columns_layout = QBoxLayout(QBoxLayout.LeftToRight)
         self.single_columns_layout.setContentsMargins(48, 0, 48, 24)
         self.single_columns_layout.setSpacing(24)
         self.single_columns_host = QWidget()
+        self.single_columns_host.setMinimumWidth(0)
+        self.single_columns_host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.single_columns_host.setLayout(self.single_columns_layout)
+        self.single_columns_layout.setSizeConstraint(QLayout.SetNoConstraint)
         self.single_columns_scroll = QScrollArea()
         self.single_columns_scroll.setObjectName('ecommerceColumnsScroll')
         self.single_columns_scroll.setFrameShape(QFrame.NoFrame)
         self.single_columns_scroll.setWidgetResizable(True)
+        self.single_columns_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.single_columns_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.single_columns_scroll.setWidget(self.single_columns_host)
         shell.addWidget(self.single_columns_scroll, 1)
@@ -845,11 +861,70 @@ class EcommercePage(QWidget):
     def _fit_single_columns(self):
         if not hasattr(self, 'single_columns_layout'):
             return
-        self.single_columns_layout.setDirection(QBoxLayout.LeftToRight)
-        self.single_columns_layout.setSpacing(px(24))
-        # Preserve the shared five-column model rows and the 50/50 structure.
-        # The outer viewport scrolls; each column keeps its own vertical scroll.
-        self.single_columns_host.setMinimumWidth(px(1600))
+        if QApplication.instance().property('interactiveWindowResize'):
+            return
+        width = self.single_view.width()
+        mode = 'wide' if width >= px(1280) else 'stacked' if width >= px(900) else 'compact'
+        wide = mode == 'wide'
+        if mode != self._single_layout_mode:
+            self._single_layout_mode = mode
+            margin = px(48 if wide else 24 if mode == 'stacked' else 12)
+            spacing = px(24 if wide else 16 if mode == 'stacked' else 12)
+            self.single_columns_layout.setDirection(
+                QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+            self.single_columns_layout.setContentsMargins(margin, 0, margin, spacing)
+            self.single_columns_layout.setSpacing(spacing)
+            self.single_header.layout().setDirection(
+                QBoxLayout.TopToBottom if mode == 'compact' else QBoxLayout.LeftToRight)
+            self.single_header.layout().setContentsMargins(margin, px(12), margin, px(12))
+            self.single_header.layout().setSpacing(px(12))
+            navigation_width = sum(button.sizeHint().width() for button in (
+                self.history_tasks_button, self.batch_creation_button)) + px(12)
+            self.single_navigation.setMinimumWidth(0 if mode == 'compact' else navigation_width)
+            self.single_columns_scroll.setVerticalScrollBarPolicy(
+                Qt.ScrollBarAlwaysOff if wide else Qt.ScrollBarAsNeeded)
+            for area in (self.body_scroll, self.result_scroll):
+                area.setMinimumHeight(0)
+                area.setMaximumHeight(16777215)
+                area.setSizePolicy(QSizePolicy.Ignored,
+                                   QSizePolicy.Ignored if wide else QSizePolicy.Fixed)
+                area.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded if wide else Qt.ScrollBarAlwaysOff)
+            if wide:
+                self.single_columns_host.setMinimumHeight(0)
+            for card in self._single_cards:
+                layout = card.layout()
+                if layout is not None and card in self._form_cards + [
+                        self.product_upload_card, self.style_upload_card]:
+                    inset, vertical = (12, 14) if mode == 'compact' else (20, 18)
+                    layout.setContentsMargins(px(inset), px(vertical), px(inset), px(vertical))
+                    layout.setSpacing(px(12 if mode == 'compact' else 16))
+            self.body_content.layout().setSpacing(px(12 if mode == 'compact' else 16))
+            self.result_content.layout().setSpacing(px(12 if mode == 'compact' else 16))
+        self.single_columns_layout.activate()
+        self._fit_model_columns()
+        if wide:
+            policy = (Qt.ScrollBarAlwaysOn if self._right_state == 'finished'
+                      and self.result_panel.cards else Qt.ScrollBarAsNeeded)
+            if self.result_scroll.verticalScrollBarPolicy() != policy:
+                self.result_scroll.setVerticalScrollBarPolicy(policy)
+            return
+        # 展开内层滚动区，由外层统一纵向滚动，完整保留表单与结果控件。
+        heights = []
+        for area in (self.body_scroll, self.result_scroll):
+            content = area.widget()
+            layout = content.layout()
+            layout.activate()
+            content_width = area.viewport().width()
+            height = (layout.totalHeightForWidth(content_width)
+                      if layout.hasHeightForWidth() else layout.sizeHint().height())
+            height = max(height, layout.minimumSize().height())
+            heights.append(height)
+            if area.minimumHeight() != height or area.maximumHeight() != height:
+                area.setFixedHeight(height)
+        margins = self.single_columns_layout.contentsMargins()
+        height = sum(heights) + self.single_columns_layout.spacing() + margins.top() + margins.bottom()
+        if self.single_columns_host.minimumHeight() != height:
+            self.single_columns_host.setMinimumHeight(height)
 
     def _setup_completion_bar(self, root):
         self.completion_bar = QWidget(self.result_content)
@@ -971,7 +1046,8 @@ class EcommercePage(QWidget):
         else:
             state = 'idle'
         self._right_state = state
-        scroll_policy = (Qt.ScrollBarAlwaysOn
+        scroll_policy = (Qt.ScrollBarAlwaysOff if self._single_layout_mode != 'wide'
+                         else Qt.ScrollBarAlwaysOn
                          if state == 'finished' and self.result_panel.cards
                          else Qt.ScrollBarAsNeeded)
         if self.result_scroll.verticalScrollBarPolicy() != scroll_policy:
@@ -1060,6 +1136,7 @@ class EcommercePage(QWidget):
             button.setEnabled(not self.busy)
         if colors_changed:
             self._refresh_right_styles()
+        self._single_layout_update.schedule()
 
     def _refresh_right_styles(self):
         error = self.completion_title_label.property('hasFailures')
@@ -1142,7 +1219,7 @@ class EcommercePage(QWidget):
     def _upload_header(self, title, *, target, required=False, optional=False, hint=''):
         layout = QVBoxLayout()
         layout.setSpacing(4)
-        header = QHBoxLayout()
+        header = WrapLayout()
         header.setSpacing(8)
         label = StrongBodyLabel(title)
         self._single_card_titles.append(label)
@@ -1312,15 +1389,55 @@ class EcommercePage(QWidget):
         self._fit_model_columns()
 
     def _fit_model_columns(self):
-        """两行使用同一列预算；不足的窗口由页面水平滚动。"""
+        """模型与线路按卡片实际宽度重排，两组控件保持相同列预算。"""
         if not self.isVisible():
             return
+        if QApplication.instance().property('interactiveWindowResize'):
+            return
+        width = self.model_card_container.width()
+        mode = 'wide' if width >= px(650) else 'stacked' if width >= px(330) else 'compact'
         for picker in (self.analysis_model_picker, self.image_model_picker):
-            picker.setMinimumWidth(px(260))
-            picker.setMaximumWidth(16777215)
             picker.setToolTip(picker.currentText())
-        for combo in (self.analysis_line_combo, self.image_line_combo):
-            combo.setFixedWidth(px(200))
+        if mode == self._model_layout_mode:
+            return
+        self._model_layout_mode = mode
+        while self.model_grid.count():
+            self.model_grid.takeAt(0)
+        for column in range(5):
+            self.model_grid.setColumnStretch(column, 0)
+        self.model_grid.setColumnStretch(0, 1)
+        rows = ((self.analysis_model_picker, self.analysis_line_combo,
+                 self.analysis_line_label, self.analysis_status_dot, self.sync_analysis_models_button),
+                (self.image_model_picker, self.image_line_combo,
+                 self.image_line_label, self.image_status_dot, self.sync_image_models_button))
+        row = 0
+        for title, controls in zip(self._model_row_titles, rows):
+            picker, combo, label, dot, button = controls
+            picker.setMinimumWidth(px(260) if mode == 'wide' else 0)
+            picker.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            combo.setMinimumWidth(0)
+            combo.setMaximumWidth(px(200))
+            combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            self.model_grid.addWidget(title, row, 0, 1, 5)
+            if mode == 'wide':
+                for column, control in enumerate(controls):
+                    self.model_grid.addWidget(control, row + 1, column)
+                row += 2
+            else:
+                self.model_grid.addWidget(picker, row + 1, 0, 1, 5)
+                if mode == 'stacked':
+                    for column, control in enumerate(controls[1:]):
+                        self.model_grid.addWidget(control, row + 2, column)
+                    row += 3
+                else:
+                    self.model_grid.addWidget(combo, row + 2, 0, 1, 5)
+                    self.model_grid.addWidget(label, row + 3, 0, 1, 3)
+                    self.model_grid.addWidget(dot, row + 3, 3)
+                    self.model_grid.addWidget(button, row + 3, 4)
+                    row += 4
+        self.model_grid.addWidget(self.thinking_label, row, 0)
+        self.model_grid.addWidget(self.thinking_switch, row, 1, Qt.AlignLeft | Qt.AlignVCenter)
+        self._single_layout_update.schedule()
 
     def refresh_interface_scale(self):
         self.language.setMinimumWidth(px(220))
@@ -1343,11 +1460,10 @@ class EcommercePage(QWidget):
             pass
 
     def eventFilter(self, watched, event):
-        if watched is self.single_view and event.type() == QEvent.Resize:
-            self._fit_single_columns()
-        if (watched is self.body_scroll.viewport()
-                and event.type() == QEvent.Resize):
-            self._fit_model_columns()
+        if watched in (self.single_view, self.body_scroll.viewport(),
+                       self.body_content, self.result_content) and event.type() in (
+                           QEvent.Resize, QEvent.LayoutRequest, QEvent.Show):
+            self._single_layout_update.schedule()
         return super().eventFilter(watched, event)
 
     def _refresh_line_routes(self, *_args):

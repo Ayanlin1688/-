@@ -52,7 +52,7 @@ from core.video_prompt_limits import prompt_limit_for
 from .. import materials
 from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import catalog_snapshot
-from ..responsive import scrollable_body
+from ..responsive import CoalescedCall, scrollable_body
 from ..theme import style_controls, style_page
 from ..tokens import px
 
@@ -801,6 +801,9 @@ class VideoCreationPage(QWidget):
         self._records = {}
         self._protocol_support = {}
         self._catalog_refresh_pending = False
+        self._layout_mode = None
+        self._layout_call = CoalescedCall(self, self._fit_columns, 80)
+        self._preview_layout_call = CoalescedCall(self, self._update_preview_geometry, 80)
         self._build_ui(); self._load_config_defaults(); self._refresh_models(getattr(self, '_configured_model', '')); self._update_form_state()
         style_page(self); style_controls(self); register_retranslate(self)
         materials.register_theme_callback(self.refresh_colors)
@@ -985,22 +988,39 @@ class VideoCreationPage(QWidget):
     def _build_history_card(self):
         card = _VideoCard('videoHistoryCard', self.right_column); layout = QVBoxLayout(card); layout.setContentsMargins(px(16), px(16), px(16), px(16)); layout.setSpacing(px(8)); head = QHBoxLayout(); self.history_title = StrongBodyLabel(tr('历史视频 (0)'), card); head.addWidget(self.history_title); head.addStretch(1); self.clear_history_button = PushButton(tr('清空'), card); self.clear_history_button.clicked.connect(self.clear_history); self.history_toggle = QToolButton(card); self.history_toggle.setText('⌃'); self.history_toggle.setCheckable(True); self.history_toggle.setChecked(True); self.history_toggle.clicked.connect(lambda checked: self.history_list.setVisible(checked)); head.addWidget(self.clear_history_button); head.addWidget(self.history_toggle); layout.addLayout(head); self.history_caption = QLabel(tr('保留最近 20 条，记录只存于当前浏览器。'), card); layout.addWidget(self.history_caption); self.history_search = LineEdit(card); self.history_search.setPlaceholderText(tr('搜索 Prompt、任务 ID 或模型')); self.history_search.textChanged.connect(self._history_search_changed); layout.addWidget(self.history_search); toolbar = QHBoxLayout(); toolbar.addStretch(1); self.history_result_count = QLabel(tr('0 条结果'), card); toolbar.addWidget(self.history_result_count); layout.addLayout(toolbar); self.history_list = QWidget(card); self.history_layout = QVBoxLayout(self.history_list); self.history_layout.setContentsMargins(0, 0, 0, 0); self.history_layout.setSpacing(px(6)); layout.addWidget(self.history_list, 1); page_row = QHBoxLayout(); self.history_page_label = QLabel('', card); self.history_page_label.setAlignment(Qt.AlignCenter); self.history_prev_button = QToolButton(card); self.history_prev_button.setText('‹'); self.history_prev_button.setToolTip(tr('上一页')); self.history_prev_button.clicked.connect(lambda: self._change_history_page(-1)); self.history_next_button = QToolButton(card); self.history_next_button.setText('›'); self.history_next_button.setToolTip(tr('下一页')); self.history_next_button.clicked.connect(lambda: self._change_history_page(1)); page_row.addWidget(self.history_prev_button); page_row.addWidget(self.history_page_label, 1); page_row.addWidget(self.history_next_button); layout.addLayout(page_row); return card
 
-    def resizeEvent(self, event): super().resizeEvent(event); self._fit_columns()
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._layout_call.schedule()
+        self._preview_layout_call.schedule()
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Resize and watched in (
                 getattr(self, 'body_content', None), self.body_scroll.viewport()):
-            self._fit_columns()
+            self._layout_call.schedule()
+            self._preview_layout_call.schedule()
         return super().eventFilter(watched, event)
 
     def _fit_columns(self):
         if not hasattr(self, 'body_layout') or getattr(self, '_fitting_columns', False):
             return
+        if QApplication.instance().property('interactiveWindowResize'):
+            return
+        width = self.body_scroll.viewport().width()
+        wide = width >= px(1280)
+        compact = width < px(900)
+        mode = ('wide' if wide else 'compact' if compact else 'stacked', width < px(600))
+        if self._layout_mode == mode:
+            return
+        self._layout_mode = mode
         self._fitting_columns = True
         try:
-            width = self.body_scroll.viewport().width()
-            wide = width >= px(1280)
-            self.body_content.setMinimumWidth(0)
-            self.body_layout.setSpacing(px(24) if wide else px(16))
+            root = self.body_content.layout()
+            margin = px(16) if compact else px(26)
+            root.setContentsMargins(margin, px(12) if compact else px(16), margin, px(16) if compact else px(20))
+            root.setSpacing(px(12) if compact else px(16))
+            for card in self.findChildren(_VideoCard):
+                padding = px(12) if compact else px(16)
+                card.layout().setContentsMargins(padding, padding, padding, padding)
+            self.body_layout.setSpacing(px(24) if wide else px(12) if compact else px(16))
             self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
             self.header_layout.setDirection(QBoxLayout.TopToBottom if width < px(600) else QBoxLayout.LeftToRight)
             self.left_column.setMinimumWidth(px(372) if wide else 0)
@@ -1012,12 +1032,14 @@ class VideoCreationPage(QWidget):
             self.body_layout.setStretch(1, 1 if wide else 0)
             self.body_layout.invalidate()
             self.updateGeometry()
-            QTimer.singleShot(0, self._update_preview_geometry)
+            self._preview_layout_call.schedule()
         finally:
             self._fitting_columns = False
 
     def _update_preview_geometry(self):
         if not hasattr(self, 'preview_area') or not self.preview_area.parentWidget():
+            return
+        if QApplication.instance().property('interactiveWindowResize'):
             return
         ratio_text = self.ratio_combo.currentText() or '9:16'
         record = getattr(self, '_current_record', {}) or {}
@@ -1035,15 +1057,18 @@ class VideoCreationPage(QWidget):
         column_width = self.body_scroll.viewport().width() - margins.left() - margins.right()
         if self.body_layout.direction() == QBoxLayout.LeftToRight:
             column_width -= self.left_column.width() + self.body_layout.spacing()
-        available_width = max(1, min(card.contentsRect().width(), column_width) - px(32))
+        card_margins = card.layout().contentsMargins()
+        available_width = max(1, min(card.contentsRect().width(), column_width)
+                              - card_margins.left() - card_margins.right())
         # Base the budget on the viewport, not the card's previous height:
         # the card includes this fixed-size preview and would feed back into
         # its own next measurement. Extra form content remains scrollable.
         available_height = min(px(720), max(px(440), self.body_scroll.viewport().height() - px(240)))
         height = min(available_height, int(available_width / ratio))
         self._preview_available_height = height
-        self.preview_area.setFixedSize(max(1, round(height * ratio)), height)
-        self.preview_area.layout().setContentsMargins(0, 0, 0, 0)
+        size = QSize(max(1, round(height * ratio)), max(1, height))
+        if self.preview_area.size() != size:
+            self.preview_area.setFixedSize(size)
 
     def _api_status_text(self):
         try: configured = bool(resolve_line(getattr(self.config_manager, 'config', {}), 'video').get('api_key'))
@@ -1971,7 +1996,9 @@ class VideoCreationPage(QWidget):
         for rows in self._media_rows.values():
             for row in rows:
                 row.refresh_interface_scale()
-        self._fit_columns(); self.body_layout.invalidate(); self.body_layout.activate(); self.body_content.updateGeometry(); self._update_preview_geometry()
+        self._layout_mode = None
+        self._fit_columns()
+        self._preview_layout_call.schedule()
     def refresh_colors(self):
         self._style_duration_buttons()
         self._refresh_prompt_feedback(self.prompt_edit, self.prompt_count_label, self.prompt_limit_hint)

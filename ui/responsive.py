@@ -14,8 +14,10 @@ def scrollable_body(page):
     area = QScrollArea(page)
     area.setFrameShape(QScrollArea.NoFrame)
     area.setWidgetResizable(True)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     area.setStyleSheet('QScrollArea{background:transparent;border:0;}')
     content = QWidget()
+    content.setMinimumWidth(0)
     content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
     area.setWidget(content)
     shell.addWidget(area)
@@ -25,7 +27,7 @@ def scrollable_body(page):
 
 
 class CoalescedCall(QObject):
-    def __init__(self, parent, callback, interval=32):
+    def __init__(self, parent, callback, interval=80):
         super().__init__(parent)
         if isinstance(callback, MethodType):
             reference = weakref.WeakMethod(callback)
@@ -42,20 +44,37 @@ class CoalescedCall(QObject):
         self.timer.setSingleShot(True)
         self.timer.setInterval(interval)
         self.timer.timeout.connect(self.flush)
+        self.pending = False
+        self.suspended = False
 
     def schedule(self):
-        if not self.timer.isActive():
+        self.pending = True
+        if not self.suspended:
             self.timer.start()
 
     def flush(self):
         self.timer.stop()
+        if self.suspended:
+            self.pending = True
+            return
+        self.pending = False
         self.callback()
+
+    def suspend(self):
+        self.pending = self.pending or self.timer.isActive()
+        self.suspended = True
+        self.timer.stop()
+
+    def resume(self):
+        self.suspended = False
+        if self.pending:
+            self.flush()
 
 
 class ContentHeight(QObject):
     def __init__(self, widget):
         super().__init__(widget)
-        self.update = CoalescedCall(self, self.fit, 0)
+        self.update = CoalescedCall(self, self.fit, 80)
         widget.installEventFilter(self)
         self.update.schedule()
 

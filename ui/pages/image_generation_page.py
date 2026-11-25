@@ -13,7 +13,7 @@ from pathlib import Path
 from PyQt5.QtCore import QCoreApplication, QEvent, Qt, QSignalBlocker, QThread, pyqtSignal, QRectF, QSize
 from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPixmap
 from PyQt5.QtWidgets import (
-    QBoxLayout, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
+    QApplication, QBoxLayout, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QPlainTextEdit, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout,
     QToolButton, QWidget,
 )
@@ -29,7 +29,7 @@ from ..components.image_lightbox import ImageLightbox
 from ..components.image_pickers import GalleryPickerDialog, UsedImagePickerDialog
 from ..components.image_upload_grid import ImageUploadGrid
 from ..components.model_selector import catalog_snapshot
-from ..responsive import scrollable_body
+from ..responsive import CoalescedCall, WrapLayout, scrollable_body
 from ..theme import style_controls, style_page
 from ..tokens import px
 
@@ -74,6 +74,9 @@ class _QuickPromptCard(QFrame):
         badge.setObjectName('quickPromptIndex')
         label = QLabel(text, self)
         label.setWordWrap(True)
+        label.setTextFormat(Qt.PlainText)
+        label.setMinimumWidth(0)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         label.setObjectName('quickPromptText')
         layout.addWidget(badge, 0, Qt.AlignTop)
         layout.addWidget(label, 1)
@@ -461,6 +464,8 @@ class ImageGenerationPage(QWidget):
         self._records = _records_for_image(config_manager)
         self._manager = None
         self.manager_factory = None
+        self._layout_mode = None
+        self._layout_call = CoalescedCall(self, self._fit_columns, interval=80)
         self._build_ui()
         self._load_config_defaults()
         self._refresh_models()
@@ -478,14 +483,13 @@ class ImageGenerationPage(QWidget):
 
     # —— build ——
     def _build_ui(self):
-        # Keep the same two-column structure at every window width.
         self.setMinimumWidth(0)
         root = scrollable_body(self)
-        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.body_content.setMinimumWidth(0)
         self.body_content.setMaximumWidth(px(1464))
         self.body_scroll.setAlignment(Qt.AlignHCenter)
-        self.body_content.installEventFilter(self)
+        self.body_scroll.viewport().installEventFilter(self)
         root.setContentsMargins(px(32), px(16), px(32), px(20))
         root.setSpacing(px(16))
         header = QHBoxLayout()
@@ -494,8 +498,10 @@ class ImageGenerationPage(QWidget):
         self.title_label.setProperty('studioTitleSize', 20)
         self.caption_label = QLabel(tr('使用 AI 生成高质量图片内容'), self)
         self.caption_label.setObjectName('imageGenerationCaption')
+        self.caption_label.setWordWrap(True)
+        self.caption_label.setMinimumWidth(0)
         title_box.addWidget(self.title_label); title_box.addWidget(self.caption_label)
-        header.addLayout(title_box); header.addStretch(1)
+        header.addLayout(title_box, 1)
         root.addLayout(header)
 
         body = QBoxLayout(QBoxLayout.LeftToRight); body.setSpacing(px(24))
@@ -532,35 +538,90 @@ class ImageGenerationPage(QWidget):
         self.cta_button.setObjectName('imageGenerationCtaButton'); self.cta_button.setFixedHeight(px(44))
         self.cta_button.clicked.connect(self.submit_generation)
         self.cta_hint = QLabel(tr('填写提示词并选择模型后即可生成'), self.cta_card)
+        self.cta_hint.setWordWrap(True)
+        self.cta_hint.setMinimumWidth(0)
+        self.cta_hint.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.cta_hint.setAlignment(Qt.AlignCenter); self.cta_hint.setStyleSheet('background:transparent;')
         cta.addWidget(self.cta_button); cta.addWidget(self.cta_hint)
         right.addWidget(self.cta_card)
-        right.addWidget(self._build_quick_prompt_card(), 1)
+        self.quick_card = self._build_quick_prompt_card()
+        right.addWidget(self.quick_card, 1)
         body.addWidget(self.right_column)
         root.addLayout(body, 1)
         self._fit_columns()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        self._fit_columns()
+        self._layout_call.schedule()
 
     def eventFilter(self, watched, event):
-        if watched is getattr(self, 'body_content', None) and event.type() == QEvent.Resize:
-            self._fit_columns()
+        if (hasattr(self, 'body_scroll') and watched is self.body_scroll.viewport()
+                and event.type() == QEvent.Resize):
+            self._layout_call.schedule()
         return super().eventFilter(watched, event)
 
     def _fit_columns(self):
-        self.body_layout.setDirection(QBoxLayout.LeftToRight)
-        self.body_layout.setSpacing(px(24))
-        self.body_content.setMinimumWidth(px(640 + 480 + 24 + 64))
-        self.left_column.setMinimumWidth(px(640))
-        self.right_column.setFixedWidth(px(480))
-        self.right_column.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Expanding)
+        if not hasattr(self, 'body_layout'):
+            return
+        app = QApplication.instance()
+        if app is not None and app.property('interactiveWindowResize'):
+            return
+        width = self.body_scroll.viewport().width()
+        mode = 'wide' if width >= px(1280) else 'compact' if width < px(900) else 'stacked'
+        if mode == self._layout_mode:
+            return
+        self._layout_mode = mode
+        wide = mode == 'wide'
+        compact = mode == 'compact'
+        self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+        self.body_layout.setSpacing(px(24) if wide else px(12) if compact else px(16))
+        self.body_content.setMinimumWidth(0)
+        root = self.body_content.layout()
+        root.setContentsMargins(px(16) if compact else px(32), px(12) if compact else px(16),
+                                px(16) if compact else px(32), px(16) if compact else px(20))
+        root.setSpacing(px(12) if compact else px(16))
+        for column in (self.left_column, self.right_column):
+            column.layout().setSpacing(px(12) if compact else px(16))
+        for card in (self.form_card, self.quick_card):
+            inset = px(12) if compact else px(20)
+            card.layout().setContentsMargins(inset, inset, inset, inset)
+        self.form_card.layout().setSpacing(px(12) if compact else px(20))
+        self.cta_card.layout().setContentsMargins(
+            px(16) if compact else px(24), px(12) if compact else px(20),
+            px(16) if compact else px(24), px(12) if compact else px(18))
+        self.model_section_title.parentWidget().layout().setContentsMargins(
+            px(10) if compact else px(16), px(10) if compact else px(14),
+            px(10) if compact else px(16), px(10) if compact else px(16))
+        self.left_column.setMinimumWidth(0)
+        self.left_column.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.right_column.setMinimumWidth(px(480) if wide else 0)
+        self.right_column.setMaximumWidth(px(480) if wide else 16777215)
+        self.right_column.setSizePolicy(QSizePolicy.Fixed if wide else QSizePolicy.Ignored,
+                                       QSizePolicy.Preferred)
+        self.body_layout.setStretch(0, 1 if wide else 0)
+        self.body_layout.setStretch(1, 0)
+        self._fit_parameter_rows(compact)
         self.body_layout.invalidate()
         self.updateGeometry()
 
+    def _fit_parameter_rows(self, stacked):
+        if getattr(self, '_parameters_stacked', None) == stacked:
+            return
+        self._parameters_stacked = stacked
+        for layout, fields in ((self.model_options_layout, self.model_option_fields),
+                               (self.output_options_layout, self.output_option_fields)):
+            while layout.count():
+                layout.takeAt(0)
+            for column in range(len(fields)):
+                layout.setColumnStretch(column, 0 if stacked else 1)
+            for index, (label, control) in enumerate(fields):
+                row, column = (index * 2, 0) if stacked else (0, index)
+                layout.addWidget(label, row, column)
+                layout.addWidget(control, row + 1, column)
+            layout.invalidate()
+
     def _label_row(self, title, count_label=None, clear=None):
-        row = QHBoxLayout(); row.setSpacing(px(8))
+        row = WrapLayout(spacing=px(8))
         label = StrongBodyLabel(title, self)
         row.addWidget(label); row.addStretch(1)
         if count_label is not None: row.addWidget(count_label)
@@ -588,7 +649,7 @@ class ImageGenerationPage(QWidget):
         note.setWordWrap(True)
         self.reference_note = note
         note.setStyleSheet('color:%s;' % materials.ecommerce_color('image_generation_hint'))
-        heading = QHBoxLayout(); heading.addWidget(title); heading.addStretch(1)
+        heading = WrapLayout(spacing=px(8)); heading.addWidget(title); heading.addStretch(1)
         self.used_images_button = PushButton(tr('已用图片'), box)
         self.gallery_button = PushButton(tr('画廊选图'), box)
         self.clear_images_button = PushButton(tr('清空'), box); self.clear_images_button.setVisible(False)
@@ -632,22 +693,34 @@ class ImageGenerationPage(QWidget):
         self.model_combo = ComboBox(box); self.model_combo.setObjectName('imageModelCombo')
         self.model_selector = self.model_combo
         self.version_combo = ComboBox(box); self.version_combo.setObjectName('imageModelVersionCombo')
+        self.model_options_layout = row1
+        self.model_option_fields = ((self.model_label, self.model_combo),
+                                    (self.version_label, self.version_combo))
         self.model_combo.currentIndexChanged.connect(self._model_changed)
         row1.addWidget(self.model_label, 0, 0); row1.addWidget(self.version_label, 0, 1)
         row1.addWidget(self.model_combo, 1, 0); row1.addWidget(self.version_combo, 1, 1)
         row1.setColumnStretch(0, 1); row1.setColumnStretch(1, 1); layout.addLayout(row1)
-        row2 = QGridLayout(); row2.setHorizontalSpacing(px(12));
+        row2 = QGridLayout(); row2.setHorizontalSpacing(px(12)); row2.setVerticalSpacing(px(8))
         self.ratio_label = QLabel(tr('宽高比'), box); self.tier_label = QLabel(tr('分辨率'), box); self.count_label = QLabel(tr('生成次数'), box)
         self.ratio_combo = ComboBox(box); self.ratio_combo.addItems(list(RATIOS)); self.ratio_combo.setCurrentText('9:16')
         self.aspect_ratio_combo = self.ratio_combo
         self.tier_combo = ComboBox(box); self.tier_combo.addItems(list(TIERS)); self.tier_combo.setCurrentText('1K')
         self.resolution_combo = self.tier_combo
         self.count_spin = _CountStepper(box)
+        self.output_options_layout = row2
+        self.output_option_fields = ((self.ratio_label, self.ratio_combo),
+                                     (self.tier_label, self.tier_combo),
+                                     (self.count_label, self.count_spin))
+        for control in (self.model_combo, self.version_combo, self.ratio_combo, self.tier_combo):
+            control.setMinimumWidth(0)
+            control.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.count_spin.valueChanged.connect(self._update_count_hint)
         row2.addWidget(self.ratio_label, 0, 0); row2.addWidget(self.tier_label, 0, 1); row2.addWidget(self.count_label, 0, 2)
         row2.addWidget(self.ratio_combo, 1, 0); row2.addWidget(self.tier_combo, 1, 1); row2.addWidget(self.count_spin, 1, 2)
         row2.setColumnStretch(0, 1); row2.setColumnStretch(1, 1); row2.setColumnStretch(2, 1); layout.addLayout(row2)
         self.count_hint = QLabel('', box); self.count_hint.setStyleSheet('color:%s;' % materials.ecommerce_color('image_generation_primary'))
+        self.count_hint.setWordWrap(True)
+        self.count_hint.setMinimumWidth(0)
         layout.addWidget(self.count_hint)
         return box
 
@@ -666,12 +739,13 @@ class ImageGenerationPage(QWidget):
     def _build_quick_prompt_card(self):
         card = _Card(self.right_column)
         layout = QVBoxLayout(card); layout.setContentsMargins(px(20), px(20), px(20), px(20)); layout.setSpacing(px(10))
-        heading = QHBoxLayout()
+        heading = WrapLayout(spacing=px(8))
         self.quick_title = StrongBodyLabel(tr('💡 快速提示词'), card)
         self.custom_prompt_button = PushButton(tr('+ 自定义提示词'), card); self.custom_prompt_button.clicked.connect(self.open_custom_prompts)
         heading.addWidget(self.quick_title); heading.addStretch(1); heading.addWidget(self.custom_prompt_button); layout.addLayout(heading)
         self.quick_caption = QLabel(tr('点击快速应用提示词'), card); self.quick_caption.setStyleSheet('color:%s;' % materials.ecommerce_color('image_generation_hint')); layout.addWidget(self.quick_caption)
         self.quick_list = QWidget(card); self.quick_layout = QVBoxLayout(self.quick_list); self.quick_layout.setContentsMargins(0, 0, 0, 0); self.quick_layout.setSpacing(px(10)); layout.addWidget(self.quick_list, 1)
+        self.quick_prompts_widget = self.quick_list
         self.quick_prompt_buttons = []
         self._quick_prompts_dirty = True
         return card
@@ -995,6 +1069,7 @@ class ImageGenerationPage(QWidget):
 
     def refresh_interface_scale(self):
         self.reference_drop_strip.refresh_interface_scale(); self.reference_grid.refresh_interface_scale(); self.count_spin.refresh_interface_scale(); self._refresh_model_subcard_style(); self._sync_reference_add_label()
+        self._layout_mode = None
         self._fit_columns()
         self._refresh_submit_style()
         self.body_layout.invalidate()

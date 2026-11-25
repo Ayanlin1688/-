@@ -119,7 +119,7 @@ class MainWindow(FluentWindow):
         if getattr(self.config_manager, 'load_error', ''):
             self.workspace_page.append_log(self.config_manager.load_error, 'warning')
         self._closing = False
-        self._responsive_resize = CoalescedCall(self, self._apply_responsive_window, 40)
+        self._responsive_resize = CoalescedCall(self, self._apply_responsive_window, 80)
         self._material_repaint = CoalescedCall(self, self._repaint_material, 32)
         self._geometry_save = CoalescedCall(self, self._save_window_geometry, 500)
         self._move_resize_dispatcher = QAbstractEventDispatcher.instance(self.thread())
@@ -521,8 +521,22 @@ class MainWindow(FluentWindow):
         backdrop = getattr(self, '_backdrop', None)
         if backdrop is None or getattr(self, '_closing', False):
             return
+        app = QApplication.instance()
+        was_dragging = backdrop.dragging
+        if entering and not was_dragging:
+            app.setProperty('interactiveWindowResize', True)
+            for call in self.findChildren(CoalescedCall):
+                call.suspend()
+            self._responsive_resize.schedule()
+            from .motion import WidgetMotion
+            for motion in self.findChildren(WidgetMotion):
+                motion.reset()
         previous = backdrop._applied
         changed = backdrop.begin_drag(self._prepare_drag_background) if entering else backdrop.end_drag()
+        if not entering and was_dragging:
+            app.setProperty('interactiveWindowResize', False)
+            for call in self.findChildren(CoalescedCall):
+                call.resume()
         if changed:
             self._glass_material = backdrop.backend
             if not entering:
@@ -1107,7 +1121,7 @@ class MainWindow(FluentWindow):
 
     def _apply_responsive_window(self):
         """Keep the full navigation reachable without stealing narrow content width."""
-        if getattr(self, '_closing', False):
+        if getattr(self, '_closing', False) or self._backdrop.dragging:
             return
         try:
             narrow = self.width() < px(1160)
@@ -1629,6 +1643,8 @@ class MainWindow(FluentWindow):
                 pass
             self._move_resize_dispatcher = None
         self._material_repaint.timer.stop()
+        if self._backdrop.dragging:
+            QApplication.instance().setProperty('interactiveWindowResize', False)
         self._backdrop.close()
         if self._closing:
             if self.replica_page.has_active_tasks():

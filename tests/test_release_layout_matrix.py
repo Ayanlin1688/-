@@ -70,13 +70,12 @@ class ReleaseLayoutMatrixTests(unittest.TestCase):
                                 left, right = page.left_column, page.right_column
                                 scroll = page.body_scroll
                                 target = page.cta_button if kind == 'image' else page.preview_area
-                                if kind == 'image':
+                                if kind == 'image' and scroll.viewport().width() >= px(1280):
                                     self.assertEqual(right.width(), px(480))
-                                    self.assertGreaterEqual(left.width(), px(640))
-                                elif scroll.viewport().width() >= px(1280):
+                                elif kind == 'video' and scroll.viewport().width() >= px(1280):
                                     self.assertEqual(left.width(), px(372))
                                     self.assertGreaterEqual(right.width(), px(640))
-                            stacked = kind == 'video' and scroll.viewport().width() < px(1280)
+                            stacked = scroll.viewport().width() < px(1280)
                             if stacked:
                                 self.assertEqual(layout.direction(), QBoxLayout.TopToBottom)
                                 self.assertLess(left.geometry().bottom(), right.y())
@@ -88,14 +87,14 @@ class ReleaseLayoutMatrixTests(unittest.TestCase):
                                 self.assertAlmostEqual(left.y(), right.y(), delta=1)
                             self.assertTrue(left.isVisible())
                             self.assertTrue(right.isVisible())
+                            self.assertLessEqual(scroll.widget().width(), scroll.viewport().width())
+                            self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
                             scroll.ensureWidgetVisible(target, 0, 0)
                             flush_layout(self.app, page)
                             center = target.mapTo(scroll.viewport(), target.rect().center())
                             self.assertGreaterEqual(center.x(), 0)
                             self.assertLess(center.x(), scroll.viewport().width())
                             if kind == 'video':
-                                self.assertLessEqual(scroll.widget().width(), scroll.viewport().width())
-                                self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
                                 self.assertTrue(page.body_content.rect().contains(left.geometry()))
                                 self.assertTrue(page.body_content.rect().contains(right.geometry()))
                                 scroll.ensureWidgetVisible(page.history_next_button, 0, 0)
@@ -103,9 +102,15 @@ class ReleaseLayoutMatrixTests(unittest.TestCase):
                                 history_center = page.history_next_button.mapTo(
                                     scroll.viewport(), page.history_next_button.rect().center())
                                 self.assertTrue(scroll.viewport().rect().contains(history_center))
-                            else:
-                                overflow = scroll.widget().width() - scroll.viewport().width()
-                                self.assertEqual(scroll.horizontalScrollBar().maximum(), max(0, overflow))
+                            elif kind == 'image':
+                                for control in (page.model_combo, page.submit_button, page.cta_button,
+                                                page.quick_prompts_widget):
+                                    scroll.ensureWidgetVisible(control, 0, 0)
+                                    flush_layout(self.app, page)
+                                    rect = control.rect()
+                                    top_left = control.mapTo(scroll.viewport(), rect.topLeft())
+                                    self.assertGreaterEqual(top_left.x(), 0)
+                                    self.assertLessEqual(top_left.x() + rect.width(), scroll.viewport().width())
         finally:
             fixture.tearDown()
             reset_interface_scaling(self.app)
