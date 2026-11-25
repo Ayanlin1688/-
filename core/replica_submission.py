@@ -13,8 +13,7 @@ from .http_client import Cancelled, RequestError, extract, objects
 from .image_uploader import ImageUploader, upload_credentials
 from .line_routing import resolve_line
 from .media_transcode import MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_transcoded_video, compress_reference_video
-from .model_catalog import family_for
-from .replica_capabilities import build_payload, validate_project
+from .replica_capabilities import build_payload, capabilities_for, validate_project
 from .replica_prompt import compose_prompt
 from .video_downloader import VideoDownloader
 
@@ -91,8 +90,7 @@ class ReplicaApiClient(ApiClient):
             raise SubmissionUncertain('创建结果待确认，请保留项目并核对任务', response.status_code)
 
     def query_replica(self, task_id, model, catalog=None):
-        family = family_for(model, catalog)
-        endpoint = '/videos/' if family == 'MiniMax-H3' else '/video/generations/'
+        endpoint = capabilities_for(model, catalog)['endpoint'] + '/'
         with self.request('GET', self.base_url + endpoint + quote(str(task_id), safe=''),
                           headers={'Cache-Control': 'no-cache', 'Pragma': 'no-cache'}) as response:
             raw = self.json(response)

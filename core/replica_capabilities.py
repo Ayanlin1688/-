@@ -34,7 +34,7 @@ _MODEL_RULES = {
     'video-v3-720p(按条计费)': 'v3',
     'video-v3-flash-480p': 'flash',
     'video-v3-flash-720p': 'flash',
-    'wan-3-480': 'wan480',
+    'wan-3-480': 'v3-wan480',
     'wan-3.0': 'conditional',
     'seedance-2.5': 'conditional',
     'seedance2.5': 'conditional',
@@ -86,8 +86,8 @@ def capabilities_for(model, catalog=None):
     snapshot = _snapshot(catalog)
     record = snapshot.get(model, {})
     record = record if isinstance(record, dict) else {}
-    family = family_for(model, snapshot)
     rule = _model_rule(model)
+    family = 'video-v3' if rule == 'v3-wan480' else family_for(model, snapshot)
     if rule and family in _FAMILIES:
         result = capabilities(model, snapshot)
     else:
@@ -103,11 +103,13 @@ def capabilities_for(model, catalog=None):
                    for flag in ('supports_video_reference', 'supports_reference_video', 'video_reference'))
     if any(item.get('max_videos') == 0 for item in (record, detail)):
         no_video = True
-    if rule in ('flash', 'wan480'):
+    if rule in ('flash', 'v3-wan480'):
         result.update(max_images=10, max_videos=5, max_audios=5)
-    if rule == 'wan480':
+    if rule == 'v3-wan480':
         result.update(durations=tuple(range(5, 31)), default_duration=30,
-                      quick_presets=(5, 10, 15, 30), resolutions=('480p',))
+                      quick_presets=(5, 10, 15, 30), resolutions=('480p',),
+                      ratios=('16:9', '9:16', '1:1'),
+                      supports_audio=False, supports_seed=False)
     metadata = _confirmed_metadata(record) if rule == 'conditional' else None
     if metadata:
         for key in _CONFIRMED_FIELDS:
@@ -213,19 +215,28 @@ def build_payload(model, prompt, image_urls, video_urls, params, catalog=None, a
     if not caps['enabled']:
         raise ValueError(caps['reason'])
     prompt = validate_prompt(prompt, model)
-    images = _valid_urls(image_urls, '图片', caps['max_product_images'])
+    rule = _model_rule(model)
+    image_limit = caps['max_images'] if rule == 'v3-wan480' else caps['max_product_images']
+    images = _valid_urls(image_urls, '图片', image_limit)
     videos = _valid_urls(video_urls, '视频', caps['max_videos'])
     audios = _valid_urls(audio_urls or [], '音频', caps['max_audios'])
     if not images:
         raise ValueError('请至少添加 1 张商品图')
-    if len(videos) != 1:
+    if rule == 'v3-wan480' and not videos:
+        raise ValueError('请添加 1–5 个参考视频')
+    if rule != 'v3-wan480' and len(videos) != 1:
         raise ValueError('请添加 1 个参考视频')
     values = dict(params)
     values['aspect_ratio'] = values.get('aspect_ratio', values.get('ratio'))
     values.update(videos=videos, audios=audios)
     values.setdefault('generate_audio', False)
     _validate_parameters(model, values, caps)
-    if _model_rule(model) == 'conditional':
+    if rule == 'v3-wan480':
+        return '/video/generations', dict(
+            model=model, prompt=prompt, images=images, videos=videos, audios=audios,
+            ratio=values['aspect_ratio'], duration=values['duration'],
+            resolution=values['resolution'])
+    if rule == 'conditional':
         fields = dict(duration=values['duration'], ratio=values['aspect_ratio'],
                       resolution=values['resolution'], bypass_face_check=False,
                       videos=videos, audios=audios)

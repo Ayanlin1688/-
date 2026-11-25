@@ -131,6 +131,45 @@ class ReplicaPageTests(unittest.TestCase):
         self.page.model_combo.setCurrentText('video-v3')
         self.assertIn('20000', self.page.prompt_count_label.text())
 
+    def test_wan480_catalog_entry_is_selectable_with_exact_v3_parameter_choices(self):
+        identity = self._new()
+        wan_index = self.page.model_combo.findData('wan-3-480')
+        self.assertGreaterEqual(wan_index, 0)
+        self.assertTrue(self.page.model_combo.items[wan_index].isEnabled)
+        self.page.model_combo.setCurrentIndex(wan_index)
+        flush_layout(self.app, self.page)
+
+        self.assertEqual(self.page.model_combo.currentText(), 'wan-3-480')
+        self.assertNotIn('协议待确认', self.page.model_combo.itemText(wan_index))
+        self.assertNotIn('协议待确认', self.page.model_hint.text())
+        self.assertTrue(self.page.generate_button.isEnabled())
+        self.assertEqual(
+            [self.page.duration_combo.itemData(i) for i in range(self.page.duration_combo.count())],
+            list(range(5, 31)),
+        )
+        self.assertEqual(
+            [self.page.resolution_combo.itemData(i) for i in range(self.page.resolution_combo.count())],
+            ['480p'],
+        )
+        self.assertEqual(
+            [self.page.ratio_combo.itemData(i) for i in range(self.page.ratio_combo.count())],
+            ['16:9', '9:16', '1:1'],
+        )
+        for duration in (5, 30):
+            with self.subTest(duration=duration):
+                self.page.duration_combo.setCurrentIndex(self.page.duration_combo.findData(duration))
+                self.page.save_project()
+                self.page.open_project(identity)
+                self.assertEqual(self.page.duration_combo.currentData(), duration)
+                self.assertEqual(self.page.resolution_combo.currentData(), '480p')
+                self.assertEqual(self.repository.get(identity)['model'], 'wan-3-480')
+                self.assertEqual(self.repository.get(identity)['duration'], duration)
+
+        pending_index = self.page.model_combo.findData('wan-3.0')
+        self.assertGreaterEqual(pending_index, 0)
+        self.assertFalse(self.page.model_combo.items[pending_index].isEnabled)
+        self.service.submit.assert_not_called()
+
     def test_prompt_unicode_count_overflow_preserves_text_and_prevents_submission(self):
         self._new()
         self._materials()

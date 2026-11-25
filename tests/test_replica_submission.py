@@ -146,7 +146,8 @@ class ReplicaSubmissionTests(unittest.TestCase):
                     self.assertEqual(payload['seconds'], 5)
                     self.assertEqual(payload['size'], '1376x768')
                     self.assertEqual(payload['reference_videos'], ['https://reference.invalid/video'])
-                    self.assertNotIn('duration', payload)
+                    self.assertEqual(set(payload), {'model', 'prompt', 'images', 'seconds', 'size',
+                                                    'workflow_id', 'reference_videos'})
                 else:
                     self.assertEqual(payload['ratio'], '16:9')
                     self.assertEqual(payload['duration'], 5)
@@ -192,25 +193,59 @@ class ReplicaSubmissionTests(unittest.TestCase):
                 self.assertEqual(payload['videos'], ['https://reference.invalid/video'])
                 self.assertEqual(payload['audios'], [])
                 self.assertEqual(len(payload['images']), 2)
+                for index, image in enumerate(record['product_images']):
+                    self.assertTrue(payload['images'][index].endswith(Path(image).stem))
+                    self.assertIn(f'@图片{index + 1}', payload['prompt'])
+                self.assertIn('@视频1', payload['prompt'])
                 self.assertNotIn('workflow_id', payload)
                 self.assertNotIn('reference_videos', payload)
                 self.assertNotIn('seconds', payload)
                 self.assertNotIn('size', payload)
                 self.assertNotIn('aspect_ratio', payload)
+                if model == 'wan-3-480':
+                    self.assertEqual(set(payload), {'model', 'prompt', 'images', 'videos', 'audios',
+                                                    'ratio', 'duration', 'resolution'})
                 self.assertEqual(self.service.poll(project['id'])['status'], 'succeeded')
                 self.assertIn(('GET', '/v1/video/generations/fixture-task', {}), _Handler.requests_seen)
                 self.service.submit(project['id'])
                 self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
 
-    def test_wan_480_invalid_duration_is_rejected_before_upload(self):
+    def test_wan_480_invalid_parameters_are_rejected_before_upload(self):
         self.service.catalog = {'wan-3-480': _record_from_upstream({'id': 'wan-3-480'})}
-        for duration in (4, 31):
-            with self.subTest(duration=duration):
-                project = self.project('wan-3-480', duration=duration, resolution='480p')
-                with self.assertRaises(ReplicaError):
+        for changes, message in (
+            ({'duration': 4}, '时长'), ({'duration': 31}, '时长'),
+            ({'resolution': '720p'}, '分辨率'), ({'ratio': 'auto'}, '比例'),
+            ({'ratio': '21:9'}, '比例'),
+        ):
+            with self.subTest(changes=changes):
+                parameters = dict(duration=15, resolution='480p', ratio='9:16')
+                parameters.update(changes)
+                project = self.project('wan-3-480', **parameters)
+                with self.assertRaisesRegex(ReplicaError, message):
                     self.service.submit(project['id'])
         self.assertEqual(_Uploader.seen, [])
         self.assertEqual(_Handler.requests_seen, [])
+
+    def test_wan_480_uses_v3_create_and_query_when_cached_family_is_h3(self):
+        model = 'wan-3-480'
+        record = _record_from_upstream({'id': model})
+        record['family'] = 'MiniMax-H3'
+        self.service.catalog = {model: record}
+        project = self.project(model, duration=15, resolution='480p', ratio='9:16')
+        self.assertEqual(self.service.submit(project['id'])['status'], 'queued')
+        method, endpoint, payload = _Handler.requests_seen[0]
+        self.assertEqual((method, endpoint), ('POST', '/v1/video/generations'))
+        self.assertEqual(payload['model'], model)
+        self.assertEqual(payload['duration'], 15)
+        self.assertEqual(payload['resolution'], '480p')
+        self.assertEqual(payload['ratio'], '9:16')
+        self.assertEqual(set(payload), {'model', 'prompt', 'images', 'videos', 'audios',
+                                        'ratio', 'duration', 'resolution'})
+        completed = self.service.poll(project['id'])
+        self.assertEqual(completed['status'], 'succeeded')
+        self.assertEqual(Path(completed['result_path']).read_bytes(), _VIDEO)
+        self.assertIn(('GET', '/v1/video/generations/fixture-task', {}), _Handler.requests_seen)
+        self.assertFalse(any('/v1/videos' in request[1] for request in _Handler.requests_seen))
 
     def test_wan_unconfirmed_and_muse_never_upload_or_create(self):
         for model in ('wan-3.0', 'muse', 'muse（按秒计费）'):
@@ -270,9 +305,14 @@ class ReplicaSubmissionTests(unittest.TestCase):
         self.assertEqual(_Handler.requests_seen, [])
 
     def test_timeout_and_unknown_creation_are_never_repeated(self):
-        for mode in ('timeout', 'unknown_response'):
-            with self.subTest(mode=mode):
-                project = self.project()
+        for model, mode in (
+            ('video-v3', 'timeout'), ('video-v3', 'unknown_response'),
+            ('wan-3-480', 'timeout'), ('wan-3-480', 'unknown_response'),
+        ):
+            with self.subTest(model=model, mode=mode):
+                self.service.catalog = {model: _record_from_upstream({'id': model})}
+                resolution = '480p' if model == 'wan-3-480' else '720p'
+                project = self.project(model, resolution=resolution)
                 if mode == 'timeout':
                     replacement = mock.patch.object(ReplicaApiClient, 'create_replica', side_effect=SubmissionUncertain('fixture'))
                 else:
@@ -288,16 +328,22 @@ class ReplicaSubmissionTests(unittest.TestCase):
                     self.assertIn('待确认', record['error'])
 
     def test_unknown_query_status_retains_task_for_query_only_recovery(self):
-        project = self.project()
-        self.service.submit(project['id'])
-        _Handler.task_status = 'provider-new-state'
-        record = self.service.poll(project['id'])
-        self.assertEqual(record['task_id'], 'fixture-task')
-        self.assertEqual(record['status'], 'queued')
-        self.assertIn('任务状态暂未确认', record['error'])
-        self.service.recover()
-        self.service.submit(project['id'])
-        self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
+        for model in ('video-v3', 'wan-3-480'):
+            with self.subTest(model=model):
+                _Handler.requests_seen = []
+                self.service.catalog = {model: _record_from_upstream({'id': model})}
+                resolution = '480p' if model == 'wan-3-480' else '720p'
+                project = self.project(model, resolution=resolution)
+                self.service.submit(project['id'])
+                _Handler.task_status = 'provider-new-state'
+                record = self.service.poll(project['id'])
+                self.assertEqual(record['task_id'], 'fixture-task')
+                self.assertEqual(record['status'], 'queued')
+                self.assertIn('任务状态暂未确认', record['error'])
+                self.service.recover()
+                self.service.submit(project['id'])
+                self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
+                self.assertIn(('GET', '/v1/video/generations/fixture-task', {}), _Handler.requests_seen)
 
     def test_error_envelope_ids_are_not_mistaken_for_remote_tasks(self):
         for status in (200, 400, 401, 500):

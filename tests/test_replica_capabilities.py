@@ -85,6 +85,83 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         partial['max_videos'] = 0
         self.assertEqual(replica_model_records({'wan-3.0': partial}), {})
 
+    def test_wan_480_v3_contract_has_fixed_parameters_and_reference_limits(self):
+        snapshot = directory('wan-3-480')
+        result = capabilities_for('wan-3-480', snapshot)
+        self.assertTrue(result['enabled'])
+        self.assertEqual(result['reason'], '')
+        self.assertEqual(result['family'], 'video-v3')
+        self.assertEqual(result['endpoint'], '/video/generations')
+        self.assertEqual(result['durations'], tuple(range(5, 31)))
+        self.assertEqual(result['default_duration'], 30)
+        self.assertEqual(result['quick_presets'], (5, 10, 15, 30))
+        self.assertEqual(result['resolutions'], ('480p',))
+        self.assertEqual(result['ratios'], ('16:9', '9:16', '1:1'))
+        self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']), (10, 5, 5))
+        self.assertEqual(result['max_product_images'], 6)
+
+    def test_wan_480_payload_has_exactly_eight_v3_fields(self):
+        images = ['https://reference.invalid/second.png', 'https://reference.invalid/first.png']
+        videos = ['https://reference.invalid/reference.mp4']
+        prompt = '@图片1 是第二件商品，@图片2 是第一件商品，@视频1 是镜头参考'
+        for duration in (5, 30):
+            for ratio in ('16:9', '9:16', '1:1'):
+                with self.subTest(duration=duration, ratio=ratio):
+                    params = dict(duration=duration, ratio=ratio, resolution='480p',
+                                  generate_audio=True, seed=42, bypass_face_check=True,
+                                  workflow_id='multi-reference', seconds=99, size='2K')
+                    endpoint, payload = build_payload('wan-3-480', prompt, images, videos, params,
+                                                       directory('wan-3-480'))
+                    self.assertEqual(endpoint, '/video/generations')
+                    self.assertEqual(payload, dict(model='wan-3-480', prompt=prompt, images=images,
+                        videos=videos, audios=[], ratio=ratio, duration=duration, resolution='480p'))
+
+    def test_wan_480_parameter_boundaries_reject_invalid_values(self):
+        params = dict(duration=15, ratio='9:16', resolution='480p')
+        for changes, message in (
+            ({'duration': 4}, '时长'), ({'duration': 31}, '时长'),
+            ({'resolution': '720p'}, '分辨率'), ({'ratio': 'auto'}, '比例'),
+            ({'ratio': '21:9'}, '比例'),
+        ):
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError, message):
+                    build_payload('wan-3-480', '商品复刻', ['https://reference.invalid/image'],
+                                  ['https://reference.invalid/video'], dict(params, **changes))
+
+    def test_wan_480_protocol_accepts_maximum_ordered_reference_arrays(self):
+        images = [f'https://reference.invalid/product-{index}.png' for index in range(10, 0, -1)]
+        videos = [f'https://reference.invalid/video-{index}.mp4' for index in range(5)]
+        audios = [f'https://reference.invalid/audio-{index}.wav' for index in range(5)]
+        endpoint, payload = build_payload('wan-3-480', '保持商品与素材顺序', images, videos,
+            dict(duration=15, ratio='9:16', resolution='480p'), audio_urls=audios)
+        self.assertEqual(endpoint, '/video/generations')
+        self.assertEqual(payload['images'], images)
+        self.assertEqual(payload['videos'], videos)
+        self.assertEqual(payload['audios'], audios)
+        self.assertEqual(set(payload), {'model', 'prompt', 'images', 'videos', 'audios',
+                                        'ratio', 'duration', 'resolution'})
+
+    def test_wan_480_reference_overflows_are_rejected(self):
+        image = ['https://reference.invalid/product.png']
+        video = ['https://reference.invalid/video.mp4']
+        audio = ['https://reference.invalid/audio.wav']
+        for images, videos, audios, message in (
+            (image * 11, video, [], '参考图片数量超过模型上限（10）'),
+            (image, video * 6, [], '参考视频数量超过模型上限（5）'),
+            (image, video, audio * 6, '参考音频数量超过模型上限（5）'),
+        ):
+            with self.subTest(message=message):
+                with self.assertRaisesRegex(ValueError, message):
+                    build_payload('wan-3-480', '商品复刻', images, videos,
+                        dict(duration=15, ratio='9:16', resolution='480p'), audio_urls=audios)
+
+    def test_wan_480_project_form_keeps_six_product_image_limit(self):
+        project = dict(model='wan-3-480', prompt='商品复刻', ratio='9:16', duration=15,
+                       resolution='480p', product_images=['local-product.png'] * 7,
+                       reference_video_path='local-reference.mp4')
+        with self.assertRaisesRegex(ValueError, '1–6 张商品图'):
+            validate_project(project, directory('wan-3-480'), check_files=False)
+
     def test_confirmed_conditional_models_use_actual_directory_values(self):
         detail = dict(durations=[5, 10, 20], resolutions=['1080p'], ratios=['9:16'],
                       max_images=9, max_videos=3, max_audios=3, audio=False, seed=False)
