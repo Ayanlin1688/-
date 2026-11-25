@@ -39,7 +39,8 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(hasattr(window, "workspace_page"))
         self.assertTrue(hasattr(window, "ecommerce_page"))
         self.assertEqual(window.ecommerce_page.objectName(), 'ecommercePage')
-        self.assertEqual([item.text() for item in window._nav_items], ['工作台', '图片生成', '视频制作', '电商图制作', '任务历史', '设置'])
+        self.assertEqual(window.replica_page.objectName(), 'replicaPage')
+        self.assertEqual([item.text() for item in window._nav_items], ['工作台', '图片生成', '视频制作', '爆款复刻', '电商图制作', '任务历史', '设置'])
         self.assertTrue(hasattr(window, "history_page"))
         self.assertTrue(hasattr(window, "settings_page"))
         self.assertEqual(window.workspace_page.queue_panel.list.count(), 0)
@@ -69,6 +70,28 @@ class UiSmokeTests(unittest.TestCase):
             self.window.settings_page.api_credentials_changed.emit()
             self.assertGreaterEqual(refresh_image.call_count, 2)
             self.assertGreaterEqual(refresh_video.call_count, 2)
+
+    def test_catalog_and_credentials_signals_refresh_replica_directory(self):
+        page = self.window.replica_page
+        with patch.object(page, 'set_catalog') as refresh:
+            self.window.model_catalog.changed.emit(self.window.model_catalog.snapshot())
+            self.assertEqual(refresh.call_count, 1)
+            self.window.settings_page.api_credentials_changed.emit()
+            self.assertEqual(refresh.call_count, 2)
+
+    def test_close_waits_for_replica_request_after_general_deadline(self):
+        from PyQt5.QtGui import QCloseEvent
+        window = self.window
+        window._closing = True
+        window._close_deadline = 0
+        with patch.object(window.replica_page, 'has_active_tasks', return_value=True), \
+                patch.object(QApplication, 'quit') as quit_app:
+            window._finish_close()
+            quit_app.assert_not_called()
+            event = QCloseEvent()
+            window.closeEvent(event)
+            self.assertFalse(event.isAccepted())
+        window._closing = False
 
     def test_navigation_brand_and_titlebar_show_english_title_only_once(self):
         self.window.show()

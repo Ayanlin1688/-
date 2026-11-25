@@ -1,0 +1,399 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from core.api_client import SubmissionUncertain
+from core.http_client import Cancelled, RequestError
+from core.image_uploader import connection_probe_png
+from core.model_catalog import _record_from_upstream
+from core.replica_repository import ReplicaRepository
+from core.replica_submission import ReplicaApiClient, ReplicaError, ReplicaService
+
+
+_VIDEO = b'\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00fixture-video'
+
+
+class _Handler(BaseHTTPRequestHandler):
+    requests_seen = []
+    response_status = 200
+    response_payload = {'id': 'fixture-task'}
+    task_status = 'completed'
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        self.requests_seen.append((self.command, self.path, body))
+        self._json(self.response_status, self.response_payload)
+
+    def do_GET(self):
+        self.requests_seen.append((self.command, self.path, {}))
+        if self.path == '/result.mp4':
+            self.send_response(200)
+            self.send_header('Content-Type', 'video/mp4')
+            self.send_header('Content-Length', str(len(_VIDEO)))
+            self.end_headers()
+            self.wfile.write(_VIDEO)
+        else:
+            self._json(200, {'status': self.task_status, 'progress': '67%', 'result_url':
+                            f'http://127.0.0.1:{self.server.server_port}/result.mp4'})
+
+    def _json(self, status, payload):
+        encoded = json.dumps(payload).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def log_message(self, *_args):
+        pass
+
+
+class _Uploader:
+    seen = []
+    credentials = []
+    fail = False
+
+    def __init__(self, **kwargs):
+        self.credentials.append(kwargs['api_key'])
+
+    def upload_file(self, path, kind=None):
+        self.seen.append((kind, Path(path).name))
+        if self.fail:
+            raise RequestError('fixture failure', status_code=401)
+        return 'https://reference.invalid/video'
+
+    def upload_image(self, path):
+        self.seen.append(('image', Path(path).name))
+        return 'https://reference.invalid/' + Path(path).stem
+
+    def close(self):
+        pass
+
+
+class ReplicaSubmissionTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), _Handler)
+        cls.server_thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.server_thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.server_thread.join(timeout=3)
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.repository = ReplicaRepository(self.root / 'replica.sqlite3')
+        self.config = SimpleNamespace(path=self.root / 'config.json', config={
+            'api': {'api_key': 'fixture-generation', 'upload_api_key': 'fixture-upload'},
+        })
+        self.video = self.root / 'reference.mp4'
+        self.video.write_bytes(_VIDEO)
+        self.images = [self.root / 'first.png', self.root / 'second.png']
+        for path in self.images:
+            path.write_bytes(connection_probe_png())
+        _Handler.requests_seen = []
+        _Handler.response_status = 200
+        _Handler.response_payload = {'id': 'fixture-task'}
+        _Handler.task_status = 'completed'
+        _Uploader.seen, _Uploader.credentials, _Uploader.fail = [], [], False
+        self.base_url = f'http://127.0.0.1:{self.server.server_port}/v1'
+        self.service = ReplicaService(self.config, self.repository,
+                                      api_client_factory=self.api_client, uploader_factory=_Uploader)
+
+    def api_client(self, **kwargs):
+        kwargs['base_url'] = self.base_url
+        return ReplicaApiClient(**kwargs)
+
+    def tearDown(self):
+        self.service.close()
+        self.repository.close()
+        self.temporary.cleanup()
+
+    def project(self, model='video-v3', **fields):
+        values = dict(title='测试复刻', model=model, prompt='保留镜头节奏并替换商品', ratio='16:9',
+                      duration=5, resolution='768p' if model == 'MiniMax-H3' else '720p',
+                      reference_video_path=str(self.video), product_images=[str(path) for path in self.images])
+        values.update(fields)
+        return self.repository.create(**values)
+
+    def test_h3_v2_v3_final_http_payloads_and_auto_save(self):
+        for model in ('MiniMax-H3', 'video-v2', 'video-v3'):
+            with self.subTest(model=model):
+                _Handler.requests_seen = []
+                project = self.project(model)
+                record = self.service.submit(project['id'])
+                self.assertEqual(record['status'], 'queued')
+                method, endpoint, payload = _Handler.requests_seen[0]
+                expected = '/v1/videos' if model == 'MiniMax-H3' else '/v1/video/generations'
+                self.assertEqual((method, endpoint), ('POST', expected))
+                self.assertEqual(payload['model'], model)
+                self.assertIn('@图片1', payload['prompt'])
+                self.assertIn('@视频1', payload['prompt'])
+                self.assertEqual(len(payload['images']), 2)
+                self.assertTrue(payload['images'][0].endswith(Path(record['product_images'][0]).stem))
+                self.assertTrue(payload['images'][1].endswith(Path(record['product_images'][1]).stem))
+                if model == 'MiniMax-H3':
+                    self.assertEqual(payload['workflow_id'], 'multi-reference')
+                    self.assertEqual(payload['seconds'], 5)
+                    self.assertEqual(payload['size'], '1376x768')
+                    self.assertEqual(payload['reference_videos'], ['https://reference.invalid/video'])
+                    self.assertNotIn('duration', payload)
+                else:
+                    self.assertEqual(payload['ratio'], '16:9')
+                    self.assertEqual(payload['duration'], 5)
+                    self.assertEqual(payload['resolution'], '720p')
+                    self.assertEqual(payload['videos'], ['https://reference.invalid/video'])
+                    self.assertNotIn('workflow_id', payload)
+                    self.assertNotIn('aspect_ratio', payload)
+                completed = self.service.poll(project['id'])
+                self.assertEqual(completed['status'], 'succeeded')
+                self.assertEqual(Path(completed['result_path']).read_bytes(), _VIDEO)
+                self.assertTrue(any(row[:2] == ('GET', expected + '/fixture-task') for row in _Handler.requests_seen))
+                self.service.submit(project['id'])
+                self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
+
+    def test_h3_high_resolution_uses_cf_multi_reference(self):
+        project = self.project('MiniMax-H3', resolution='2K')
+        self.service.submit(project['id'])
+        payload = _Handler.requests_seen[0][2]
+        self.assertEqual(payload['workflow_id'], 'cf-multi-reference')
+        self.assertEqual(payload['size'], '2K')
+        self.assertEqual(payload['aspect_ratio'], '16:9')
+
+    def test_wan_480_and_v3_flash_final_http_payloads_and_auto_save(self):
+        cases = (
+            ('wan-3-480', 5, '480p'),
+            ('wan-3-480', 30, '480p'),
+            ('video-v3-flash-480p', 4, '480p'),
+            ('video-v3-flash-720p', 30, '720p'),
+        )
+        for model, duration, resolution in cases:
+            with self.subTest(model=model, duration=duration):
+                _Handler.requests_seen = []
+                self.service.catalog = {model: _record_from_upstream({'id': model})}
+                project = self.project(model, duration=duration, resolution=resolution)
+                record = self.service.submit(project['id'])
+                self.assertEqual(record['status'], 'queued')
+                method, endpoint, payload = _Handler.requests_seen[0]
+                self.assertEqual((method, endpoint), ('POST', '/v1/video/generations'))
+                self.assertEqual(payload['model'], model)
+                self.assertEqual(payload['duration'], duration)
+                self.assertEqual(payload['resolution'], resolution)
+                self.assertEqual(payload['ratio'], '16:9')
+                self.assertEqual(payload['videos'], ['https://reference.invalid/video'])
+                self.assertEqual(payload['audios'], [])
+                self.assertEqual(len(payload['images']), 2)
+                self.assertNotIn('workflow_id', payload)
+                self.assertNotIn('reference_videos', payload)
+                self.assertNotIn('seconds', payload)
+                self.assertNotIn('size', payload)
+                self.assertNotIn('aspect_ratio', payload)
+                self.assertEqual(self.service.poll(project['id'])['status'], 'succeeded')
+                self.assertIn(('GET', '/v1/video/generations/fixture-task', {}), _Handler.requests_seen)
+                self.service.submit(project['id'])
+                self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
+
+    def test_wan_480_invalid_duration_is_rejected_before_upload(self):
+        self.service.catalog = {'wan-3-480': _record_from_upstream({'id': 'wan-3-480'})}
+        for duration in (4, 31):
+            with self.subTest(duration=duration):
+                project = self.project('wan-3-480', duration=duration, resolution='480p')
+                with self.assertRaises(ReplicaError):
+                    self.service.submit(project['id'])
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_wan_unconfirmed_and_muse_never_upload_or_create(self):
+        for model in ('wan-3.0', 'muse', 'muse（按秒计费）'):
+            with self.subTest(model=model):
+                self.service.catalog = {model: _record_from_upstream({'id': model})}
+                project = self.project(model, duration=10)
+                with self.assertRaises(ReplicaError):
+                    self.service.submit(project['id'])
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Uploader.credentials, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_wan_confirmed_capabilities_reach_final_http_request(self):
+        model = 'wan-3.0'
+        row = dict(id=model, capabilities=dict(
+            durations=[5, 10], resolutions=['720p'], ratios=['16:9', '9:16'],
+            max_images=9, max_videos=3, max_audios=3,
+        ))
+        self.service.catalog = {model: _record_from_upstream(row)}
+        project = self.project(model, duration=10, resolution='720p')
+        self.assertEqual(self.service.submit(project['id'])['status'], 'queued')
+        method, endpoint, payload = _Handler.requests_seen[0]
+        self.assertEqual((method, endpoint), ('POST', '/v1/video/generations'))
+        self.assertEqual(payload['model'], model)
+        self.assertEqual(payload['duration'], 10)
+        self.assertEqual(payload['resolution'], '720p')
+        self.assertEqual(payload['ratio'], '16:9')
+        self.assertEqual(payload['videos'], ['https://reference.invalid/video'])
+        self.assertNotIn('workflow_id', payload)
+        self.assertNotIn('generate_audio', payload)
+        self.assertNotIn('seed', payload)
+
+    def test_missing_inputs_and_unsupported_models_never_upload_or_create(self):
+        for changes in ({'product_images': []}, {'reference_video_path': ''}, {'prompt': ''},
+                        {'model': 'video-v3-特价版'}, {'model': 'unknown-video'}):
+            with self.subTest(changes=changes):
+                project = self.project(**changes)
+                with self.assertRaises(ReplicaError):
+                    self.service.submit(project['id'])
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_upload_failure_does_not_create_and_uses_hidden_credential(self):
+        _Uploader.fail = True
+        project = self.project()
+        failed = self.service.submit(project['id'])
+        self.assertEqual(failed['status'], 'failed')
+        self.assertIn('上传鉴权失败', failed['error'])
+        self.assertEqual(_Uploader.credentials, ['fixture-upload'])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_missing_upload_credential_never_uses_generation_key(self):
+        self.config.config['api']['upload_api_key'] = ''
+        with self.assertRaisesRegex(ReplicaError, '内置上传凭据缺失'):
+            self.service.submit(self.project()['id'])
+        self.assertEqual(_Uploader.credentials, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_timeout_and_unknown_creation_are_never_repeated(self):
+        for mode in ('timeout', 'unknown_response'):
+            with self.subTest(mode=mode):
+                project = self.project()
+                if mode == 'timeout':
+                    replacement = mock.patch.object(ReplicaApiClient, 'create_replica', side_effect=SubmissionUncertain('fixture'))
+                else:
+                    _Handler.response_payload = {'message': 'accepted without identifier'}
+                    replacement = mock.patch.object(ReplicaApiClient, 'create_replica', wraps=self.api_client().create_replica)
+                with replacement as create:
+                    record = self.service.submit(project['id'])
+                    self.assertEqual(record['status'], 'uncertain')
+                    self.service.recover()
+                    self.service.submit(project['id'])
+                    self.service.poll(project['id'])
+                    self.assertEqual(create.call_count, 1)
+                    self.assertIn('待确认', record['error'])
+
+    def test_unknown_query_status_retains_task_for_query_only_recovery(self):
+        project = self.project()
+        self.service.submit(project['id'])
+        _Handler.task_status = 'provider-new-state'
+        record = self.service.poll(project['id'])
+        self.assertEqual(record['task_id'], 'fixture-task')
+        self.assertEqual(record['status'], 'queued')
+        self.assertIn('任务状态暂未确认', record['error'])
+        self.service.recover()
+        self.service.submit(project['id'])
+        self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
+
+    def test_error_envelope_ids_are_not_mistaken_for_remote_tasks(self):
+        for status in (200, 400, 401, 500):
+            with self.subTest(status=status):
+                _Handler.response_status = status
+                _Handler.response_payload = {'id': 'error-tracking-id', 'error': {'message': 'fixture provider error'}}
+                project = self.project()
+                record = self.service.submit(project['id'])
+                self.assertEqual(record['status'], 'uncertain')
+                self.assertEqual(record['task_id'], '')
+                self.service.submit(project['id'])
+        self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 4)
+
+    def test_explicit_task_id_on_non_success_response_is_preserved_for_query(self):
+        _Handler.response_status = 503
+        _Handler.response_payload = {'task_id': 'accepted-before-upstream-error', 'error': {'message': 'fixture'}}
+        record = self.service.submit(self.project()['id'])
+        self.assertEqual(record['status'], 'queued')
+        self.assertEqual(record['task_id'], 'accepted-before-upstream-error')
+
+    def test_post_claim_validation_uses_latest_project_snapshot(self):
+        project = self.project()
+        claim = self.repository.claim_submission
+
+        def save_then_claim(project_id):
+            self.repository.update(project_id, prompt='使用刚保存的复刻指令', model='MiniMax-H3', resolution='768p')
+            return claim(project_id)
+
+        with mock.patch.object(self.repository, 'claim_submission', side_effect=save_then_claim):
+            self.service.submit(project['id'])
+        payload = _Handler.requests_seen[0][2]
+        self.assertEqual(payload['model'], 'MiniMax-H3')
+        self.assertTrue(payload['prompt'].startswith('使用刚保存的复刻指令'))
+
+    def test_post_claim_invalid_edit_releases_claim_without_upload(self):
+        project = self.project()
+        claim = self.repository.claim_submission
+
+        def save_then_claim(project_id):
+            self.repository.update(project_id, prompt='')
+            return claim(project_id)
+
+        with mock.patch.object(self.repository, 'claim_submission', side_effect=save_then_claim):
+            record = self.service.submit(project['id'])
+        self.assertEqual(record['status'], 'failed')
+        self.assertEqual(record['task_id'], '')
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_definitive_rejection_is_chinese_and_safe_to_explicitly_retry(self):
+        _Handler.response_status = 401
+        _Handler.response_payload = {'error': {'message': 'invalid_api_key fixture-generation https://invalid.example'}}
+        project = self.project()
+        failed = self.service.submit(project['id'])
+        self.assertEqual(failed['status'], 'failed')
+        self.assertIn('密钥无效', failed['error'])
+        self.assertNotIn('fixture-generation', failed['error'])
+        self.assertNotIn('https://', failed['error'])
+        _Handler.response_status = 200
+        _Handler.response_payload = {'id': 'fixture-retried'}
+        self.assertEqual(self.service.submit(project['id'])['task_id'], 'fixture-retried')
+
+    def test_large_reference_uses_existing_transcode_and_cleans_temporary_output(self):
+        with self.video.open('r+b') as stream:
+            stream.truncate(49 * 1024 * 1024)
+        compressed = self.root / 'compressed.mp4'
+        compressed.write_bytes(_VIDEO)
+        with mock.patch('core.replica_submission.compress_reference_video', return_value=(str(compressed), 49 * 1024 * 1024, len(_VIDEO))) as transcode:
+            with mock.patch('core.replica_submission.cleanup_transcoded_video') as cleanup:
+                record = self.service.submit(self.project()['id'])
+        self.assertEqual(record['status'], 'queued')
+        transcode.assert_called_once()
+        cleanup.assert_called_once_with(str(compressed))
+        self.assertEqual(_Uploader.seen[0], ('videos', 'compressed.mp4'))
+
+    def test_save_failure_retries_without_recreating(self):
+        project = self.project()
+        self.service.submit(project['id'])
+        with mock.patch('core.video_downloader.VideoDownloader.download_video', side_effect=OSError('fixture')):
+            record = self.service.poll(project['id'])
+        self.assertEqual(record['status'], 'saving')
+        self.assertIn('自动保存失败', record['error'])
+        recovered = ReplicaService(self.config, ReplicaRepository(self.repository.path), api_client_factory=self.api_client,
+                                   uploader_factory=_Uploader)
+        recovered.recover()
+        self.assertEqual(recovered.poll(project['id'])['status'], 'succeeded')
+        self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
+
+    def test_cancel_before_upload_is_retryable_and_never_posts(self):
+        project = self.project()
+        def cancel():
+            raise Cancelled()
+        record = self.service.submit(project['id'], check_cancel=cancel)
+        self.assertEqual(record['status'], 'draft')
+        self.assertEqual(_Handler.requests_seen, [])
+
+
+if __name__ == '__main__':
+    unittest.main()

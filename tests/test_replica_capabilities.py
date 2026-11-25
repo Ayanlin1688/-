@@ -1,0 +1,269 @@
+from copy import deepcopy
+from pathlib import Path
+import tempfile
+import unittest
+
+from core.image_uploader import connection_probe_png
+from core.model_catalog import _record_from_upstream
+from core.replica_capabilities import (
+    build_payload, capabilities_for, replica_model_records, replica_models, validate_project,
+)
+
+
+def directory(*models):
+    return {model: _record_from_upstream({'id': model}) for model in models}
+
+
+class ReplicaCapabilitiesTests(unittest.TestCase):
+    def test_only_available_reference_video_protocols_enter_list(self):
+        snapshot = directory('MiniMax-H3', 'video-v2', 'video-v3', 'muse', 'muse（按秒计费）', 'wan-3-480',
+                             'video-v3-特价版', 'video-v1', 'grok-imagine-1.5-video',
+                             'future-video', 'video-v3-disabled', 'video-v3-image-only',
+                             'video-v3-1080P（按条计费）', 'video-v3（限时低价渠道）')
+        snapshot['video-v3-disabled']['available'] = False
+        snapshot['video-v3-image-only']['max_videos'] = 0
+        self.assertEqual(replica_models(snapshot),
+                         ['MiniMax-H3', 'video-v2', 'video-v3', 'wan-3-480'])
+        self.assertEqual(list(replica_model_records(snapshot)), replica_models(snapshot))
+        self.assertEqual(replica_models({}), [])
+        self.assertEqual(replica_models(None), [])
+        self.assertNotIn('wan-3.0', replica_models(snapshot))
+
+    def test_unconfirmed_and_explicit_video_restrictions_are_respected(self):
+        for restriction in (
+            {'protocol_known': False}, {'max_videos': 0},
+            {'supports_video_reference': False}, {'supports_reference_video': False},
+            {'capabilities': {'max_videos': 0}},
+            {'capabilities': {'video_reference': False}}, {'max_images': 0},
+        ):
+            with self.subTest(restriction=restriction):
+                snapshot = directory('video-v3')
+                snapshot['video-v3'].update(restriction)
+                self.assertFalse(capabilities_for('video-v3', snapshot)['enabled'])
+                self.assertTrue(capabilities_for('video-v3', snapshot)['reason'])
+        self.assertFalse(capabilities_for('MiniMax-H3', {})['enabled'])
+        self.assertIn('协议待确认', capabilities_for('future-model')['reason'])
+
+    def test_fixed_replica_whitelist_parameters(self):
+        cases = (
+            ('MiniMax-H3', tuple(range(4, 16)), ('768p', '1080p', '2K', '4K'), (9, 3, 3)),
+            ('video-v2', (5, 10, 15), ('480p', '720p', '1080p'), (9, 3, 3)),
+            ('video-v2-480P（按秒计费）', (5, 10, 15), ('480p',), (9, 3, 3)),
+            ('video-v2-480P（按条计费）', (5, 10, 15), ('480p',), (9, 3, 3)),
+            ('video-v2-720P', (5, 10, 15), ('720p',), (9, 3, 3)),
+            ('video-v2-特价版', (5, 10, 15), ('720p',), (9, 3, 3)),
+            ('video-v2-fast', (5, 10, 15), ('720p',), (9, 3, 3)),
+            ('video-v3', tuple(range(4, 31)), ('720p',), (30, 10, 10)),
+            ('video-v3-480p', tuple(range(4, 31)), ('480p',), (30, 10, 10)),
+            ('video-v3-720P（按条计费）', tuple(range(4, 31)), ('720p',), (30, 10, 10)),
+            ('video-v3-flash-480p', tuple(range(4, 31)), ('480p',), (10, 5, 5)),
+            ('video-v3-flash-720p', tuple(range(4, 31)), ('720p',), (10, 5, 5)),
+            ('wan-3-480', tuple(range(5, 31)), ('480p',), (10, 5, 5)),
+        )
+        for model, durations, resolutions, limits in cases:
+            with self.subTest(model=model):
+                result = capabilities_for(model, directory(model))
+                self.assertTrue(result['enabled'])
+                self.assertEqual(result['durations'], durations)
+                self.assertEqual(result['resolutions'], resolutions)
+                self.assertEqual(tuple(result['max_' + item] for item in ('images', 'videos', 'audios')), limits)
+                self.assertEqual(result['max_product_images'], 6)
+
+    def test_conditional_models_remain_visible_until_real_capabilities_are_confirmed(self):
+        models = ('wan-3.0', 'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5')
+        snapshot = directory(*models)
+        self.assertEqual(replica_models(snapshot), [])
+        records = replica_model_records(snapshot)
+        self.assertEqual(tuple(records), models)
+        for model in models:
+            self.assertFalse(records[model]['protocol_known'])
+            self.assertIn('协议待确认', records[model]['description'])
+            self.assertFalse(capabilities_for(model, snapshot)['enabled'])
+        partial = _record_from_upstream({'id': 'wan-3.0', 'capabilities': {'audio': True}})
+        self.assertEqual(partial['capability_source'], 'upstream')
+        self.assertFalse(capabilities_for('wan-3.0', {'wan-3.0': partial})['enabled'])
+        partial['max_videos'] = 0
+        self.assertEqual(replica_model_records({'wan-3.0': partial}), {})
+
+    def test_confirmed_conditional_models_use_actual_directory_values(self):
+        detail = dict(durations=[5, 10, 20], resolutions=['1080p'], ratios=['9:16'],
+                      max_images=9, max_videos=3, max_audios=3, audio=False, seed=False)
+        for model in ('wan-3.0', 'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5'):
+            with self.subTest(model=model):
+                snapshot = {model: _record_from_upstream({'id': model, 'capabilities': detail})}
+                caps = capabilities_for(model, snapshot)
+                self.assertTrue(caps['enabled'])
+                self.assertEqual(caps['durations'], (5, 10, 20))
+                self.assertEqual(caps['resolutions'], ('1080p',))
+                self.assertEqual(caps['ratios'], ('9:16',))
+                self.assertEqual(caps['max_videos'], 3)
+                endpoint, payload = build_payload(model, '复刻商品镜头',
+                    ['https://reference.invalid/image'], ['https://reference.invalid/video'],
+                    dict(duration=20, ratio='9:16', resolution='1080p'), snapshot)
+                self.assertEqual(endpoint, '/video/generations')
+                self.assertEqual(payload, dict(model=model, prompt='复刻商品镜头',
+                    images=['https://reference.invalid/image'], videos=['https://reference.invalid/video'],
+                    audios=[], duration=20, ratio='9:16', resolution='1080p', bypass_face_check=False))
+                for changes in ({'duration': 4}, {'resolution': '480p'}, {'ratio': '16:9'}):
+                    with self.assertRaises(ValueError):
+                        build_payload(model, '复刻商品镜头', ['https://reference.invalid/image'],
+                                      ['https://reference.invalid/video'],
+                                      dict(dict(duration=20, ratio='9:16', resolution='1080p'), **changes), snapshot)
+
+    def test_confirmed_optional_audio_and_seed_keep_v3_field_validation(self):
+        detail = dict(durations=[20], resolutions=['1080p'], ratios=['9:16'],
+                      max_images=9, max_videos=3, max_audios=3, audio=True, seed=True)
+        snapshot = {'wan-3.0': _record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})}
+        images = ['https://reference.invalid/image']
+        videos = ['https://reference.invalid/video']
+        params = dict(duration=20, ratio='9:16', resolution='1080p', generate_audio=True, seed='4294967295')
+        _, payload = build_payload('wan-3.0', '复刻商品镜头', images, videos, params, snapshot)
+        self.assertEqual(payload['seed'], 4294967295)
+        self.assertIs(payload['generate_audio'], True)
+        for changes in ({'generate_audio': 'true'}, {'seed': True}, {'seed': -1}, {'seed': 4294967296}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    build_payload('wan-3.0', '复刻商品镜头', images, videos, dict(params, **changes), snapshot)
+        detail.update(audio=False, seed=False)
+        snapshot = {'wan-3.0': _record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})}
+        _, payload = build_payload('wan-3.0', '复刻商品镜头', images, videos, params, snapshot)
+        self.assertNotIn('generate_audio', payload)
+        self.assertNotIn('seed', payload)
+
+    def test_conditional_optional_fields_require_explicit_evidence(self):
+        detail = dict(durations=[20], resolutions=['1080p'], ratios=['9:16'],
+                      max_images=9, max_videos=3, max_audios=3)
+        record = _record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})
+        self.assertIs(record['audio'], True)
+        self.assertIs(record['seed'], True)
+        self.assertNotIn('audio', record['capability_fields'])
+        self.assertNotIn('seed', record['capability_fields'])
+        for entry in (record, dict(id='wan-3.0', kind='video', family='video-v3',
+                                  capabilities=detail, audio=True, seed=True)):
+            with self.subTest(entry=entry):
+                snapshot = {'wan-3.0': entry}
+                caps = capabilities_for('wan-3.0', snapshot)
+                self.assertTrue(caps['enabled'])
+                self.assertFalse(caps['supports_audio'])
+                self.assertFalse(caps['supports_seed'])
+                _, payload = build_payload('wan-3.0', '复刻商品镜头',
+                    ['https://reference.invalid/image'], ['https://reference.invalid/video'],
+                    dict(duration=20, ratio='9:16', resolution='1080p', generate_audio=True, seed=42), snapshot)
+                self.assertNotIn('generate_audio', payload)
+                self.assertNotIn('seed', payload)
+
+    def test_conditional_proof_can_use_nested_metadata_but_never_invent_directory_entries(self):
+        detail = dict(durations=[5], resolutions=['720p'], ratios=['16:9'],
+                      max_images=6, max_videos=1, max_audios=0)
+        record = dict(id='wan-3.0', kind='video', family='video-v3', available=True,
+                      protocol_known=True, capabilities=detail)
+        self.assertTrue(capabilities_for('wan-3.0', {'wan-3.0': record})['enabled'])
+        self.assertFalse(capabilities_for('wan-3.0', {})['enabled'])
+        self.assertFalse(capabilities_for('wan-3.0')['enabled'])
+
+    def test_flash_and_wan_reference_limits_are_enforced_before_schema_generation(self):
+        image = ['https://reference.invalid/image']
+        video = ['https://reference.invalid/video']
+        for model, resolution, minimum in (('video-v3-flash-480p', '480p', 4),
+                                           ('video-v3-flash-720p', '720p', 4),
+                                           ('wan-3-480', '480p', 5)):
+            with self.subTest(model=model):
+                params = dict(duration=minimum, ratio='16:9', resolution=resolution)
+                with self.assertRaisesRegex(ValueError, '5'):
+                    build_payload(model, '复刻镜头', image, video, params,
+                                  audio_urls=['https://reference.invalid/audio'] * 6)
+                with self.assertRaisesRegex(ValueError, '至少'):
+                    build_payload(model, '复刻镜头', [], video, params)
+                with self.assertRaisesRegex(ValueError, '整数'):
+                    build_payload(model, '复刻镜头', image, video, dict(params, duration=minimum - 1))
+
+    def test_final_http_payloads_keep_reference_order_and_endpoint_contract(self):
+        images = ['https://reference.invalid/second.png', 'https://reference.invalid/first.png']
+        videos = ['https://reference.invalid/reference.mp4']
+        audios = ['https://reference.invalid/reference.wav']
+        for model, resolution, endpoint in (
+            ('MiniMax-H3', '768p', '/videos'), ('video-v2', '720p', '/video/generations'),
+            ('video-v3', '720p', '/video/generations'),
+        ):
+            with self.subTest(model=model):
+                params = dict(duration=5, aspect_ratio='16:9', resolution=resolution,
+                              generate_audio=False)
+                route, payload = build_payload(model, '按参考节奏替换商品', images, videos, params,
+                                               directory(model), audio_urls=audios)
+                self.assertEqual(route, endpoint)
+                self.assertEqual(payload['images'], images)
+                self.assertEqual(payload['model'], model)
+                self.assertEqual(payload['prompt'], '按参考节奏替换商品')
+                if model == 'MiniMax-H3':
+                    self.assertEqual(payload, dict(model=model, prompt='按参考节奏替换商品', images=images,
+                        seconds=5, size='1376x768', workflow_id='multi-reference',
+                        reference_videos=videos, reference_audios=audios))
+                else:
+                    self.assertEqual(payload['videos'], videos)
+                    self.assertEqual(payload['audios'], audios)
+                    self.assertEqual(payload['ratio'], '16:9')
+                    self.assertEqual(payload['duration'], 5)
+                    self.assertEqual(payload['resolution'], '720p')
+                    self.assertNotIn('seconds', payload)
+                    self.assertNotIn('size', payload)
+                    self.assertNotIn('aspect_ratio', payload)
+
+    def test_h3_high_resolution_workflow(self):
+        for resolution in ('2K', '4K'):
+            with self.subTest(resolution=resolution):
+                endpoint, payload = build_payload('MiniMax-H3', '商品复刻',
+                    ['https://reference.invalid/product.png'], ['https://reference.invalid/video.mp4'],
+                    dict(duration=15, ratio='9:16', resolution=resolution))
+                self.assertEqual(endpoint, '/videos')
+                self.assertEqual(payload['workflow_id'], 'cf-multi-reference')
+                self.assertEqual(payload['size'], resolution)
+                self.assertEqual(payload['aspect_ratio'], '9:16')
+
+    def test_missing_and_invalid_references_fail_before_submission(self):
+        params = dict(duration=5, ratio='16:9', resolution='720p')
+        image = ['https://reference.invalid/product.png']
+        video = ['https://reference.invalid/reference.mp4']
+        for images, videos, message in (([], video, '至少'), (image, [], '1 个参考视频'),
+                                       (image * 7, video, '数量'), (image, video * 2, '1 个参考视频'),
+                                       (['file:///product.png'], video, '上传结果无效')):
+            with self.subTest(images=images, videos=videos):
+                with self.assertRaisesRegex(ValueError, message):
+                    build_payload('video-v3', '商品复刻', images, videos, params)
+        with self.assertRaisesRegex(ValueError, '仅支持参考图'):
+            build_payload('video-v3-特价版', '商品复刻', image, video, params)
+
+    def test_local_validation_checks_inputs_prompt_parameters_and_image(self):
+        with tempfile.TemporaryDirectory() as directory_path:
+            root = Path(directory_path)
+            image = root / '商品.png'
+            image.write_bytes(connection_probe_png())
+            video = root / '参考.mp4'
+            video.write_bytes(b'fixture-video')
+            project = dict(model='video-v3', prompt='替换商品，保留镜头节奏', ratio='16:9',
+                           duration=30, resolution='720p', product_images=[str(image)],
+                           reference_video_path=str(video))
+            before = deepcopy(project)
+            self.assertTrue(validate_project(project)['enabled'])
+            self.assertEqual(project, before)
+            for changes, message in (
+                ({'reference_video_path': ''}, '参考视频'),
+                ({'product_images': []}, '商品图'),
+                ({'prompt': ' '}, '不能为空'),
+                ({'duration': 31}, '整数'),
+                ({'ratio': 'auto'}, '比例'),
+                ({'prompt': '中' * 20000}, '加入参考素材说明后'),
+            ):
+                with self.subTest(changes=changes):
+                    with self.assertRaisesRegex(ValueError, message):
+                        validate_project(dict(project, **changes))
+            image.write_bytes(b'broken png')
+            with self.assertRaisesRegex(ValueError, '无法读取'):
+                validate_project(project)
+            with image.open('wb') as stream:
+                stream.truncate(20 * 1024 * 1024 + 1)
+            with self.assertRaisesRegex(ValueError, '20MB'):
+                validate_project(project)
+
+
+if __name__ == '__main__':
+    unittest.main()

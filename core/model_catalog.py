@@ -16,7 +16,9 @@ _FIELDS = (
     'pricing_text', 'aliases', 'available', 'protocol_known',
     'capability_source', 'supported_endpoint_types',
 )
-_CACHE_FIELDS = set(_FIELDS)
+_CAPABILITY_FIELDS = {'resolutions', 'ratios', 'durations', 'audio', 'seed',
+                      'max_images', 'max_videos', 'max_audios'}
+_CACHE_FIELDS = set(_FIELDS) | {'capability_fields'}
 _VIDEO_ENDPOINTS = {'openai-video', 'video', 'videos', 'video-generation'}
 _IMAGE_ENDPOINTS = {'openai', 'openai-image', 'gemini', 'image', 'images'}
 _IMAGE_MODEL_RE = re.compile(
@@ -292,6 +294,12 @@ def _record_from_upstream(row):
     resolutions, source = choose('resolutions')
     ratios, source_ratio = choose('ratios')
     durations, source_duration = choose('durations', int)
+    confirmed_fields = {name for name, origin in (
+        ('resolutions', source), ('ratios', source_ratio), ('durations', source_duration))
+        if origin != 'builtin'}
+    confirmed_fields.update(name for name in ('audio', 'seed') if isinstance(detail.get(name), bool))
+    confirmed_fields.update(name for name in ('max_images', 'max_videos', 'max_audios')
+                            if type(detail.get(name)) is int and detail[name] >= 0)
     audio = detail.get('audio') if isinstance(detail.get('audio'), bool) else defaults['audio']
     seed = detail.get('seed') if isinstance(detail.get('seed'), bool) else defaults['seed']
     max_images = detail.get('max_images') if isinstance(detail.get('max_images'), int) and not isinstance(detail.get('max_images'), bool) else defaults['max_images']
@@ -312,7 +320,7 @@ def _record_from_upstream(row):
                 max_videos=max_videos, max_audios=max_audios, pricing_text=pricing,
                 aliases=aliases, available=not model.lower().endswith('-pack'),
                 protocol_known=bool(defaults['protocol_known']), capability_source=source_name,
-                supported_endpoint_types=endpoint_types)
+                supported_endpoint_types=endpoint_types, capability_fields=sorted(confirmed_fields))
 
 
 def options_for(model, catalog=None):
@@ -533,6 +541,10 @@ def _valid_record(record):
         return False
     endpoints = record.get('supported_endpoint_types', ())
     if not isinstance(endpoints, (list, tuple)) or not all(isinstance(item, str) for item in endpoints):
+        return False
+    confirmed = record.get('capability_fields', [])
+    if not isinstance(confirmed, (list, tuple)) or not all(
+            isinstance(item, str) and item in _CAPABILITY_FIELDS for item in confirmed):
         return False
     if not isinstance(record['id'], str) or not record['id'] or record['name'] != record['id']:
         return False

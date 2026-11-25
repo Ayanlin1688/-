@@ -27,6 +27,7 @@ from .pages.history_page import HistoryPage
 from .pages.ecommerce_page import EcommercePage
 from .pages.image_generation_page import ImageGenerationPage
 from .pages.video_creation_page import VideoCreationPage
+from .pages.replica_page import ReplicaPage
 from .pages.settings_page import SettingsPage
 from .pages.workspace_page import WorkspacePage
 from .theme import style_controls, style_page, apply_ui_mode
@@ -128,13 +129,14 @@ class MainWindow(FluentWindow):
         self._close_timer.setInterval(100)
         self._close_timer.timeout.connect(self._finish_close)
         self._setup_schedule(network_time)
-        for page in (self.workspace_page, self.image_generation_page, self.video_creation_page,
+        for page in (self.workspace_page, self.image_generation_page, self.video_creation_page, self.replica_page,
                      self.ecommerce_page, self.history_page, self.settings_page):
             style_page(page)
         self._updateStackedBackground()
         style_controls(self)
         self.model_catalog.changed.connect(self.image_generation_page.refresh_catalog)
         self.model_catalog.changed.connect(self.video_creation_page.refresh_catalog)
+        self.model_catalog.changed.connect(self.replica_page.refresh_catalog)
         self.model_catalog.changed.connect(self.workspace_page.refresh_catalog)
         self.model_catalog.changed.connect(self.settings_page.refresh_catalog)
         self.model_catalog.changed.connect(self.ecommerce_page.refresh_model_pickers)
@@ -146,6 +148,7 @@ class MainWindow(FluentWindow):
         self.settings_page.api_credentials_changed.connect(self.model_catalog.credentials_changed)
         self.settings_page.api_credentials_changed.connect(self.image_generation_page.refresh_catalog)
         self.settings_page.api_credentials_changed.connect(self.video_creation_page.refresh_catalog)
+        self.settings_page.api_credentials_changed.connect(self.replica_page.refresh_catalog)
         self.settings_page.api_credentials_changed.connect(self.ecommerce_page.refresh_effective_lines)
         self.settings_page.api_credentials_changed.connect(self.ecommerce_page.refresh_line_routes)
         self.settings_page.api_credentials_changed.connect(self.ecommerce_page.refresh_model_pickers)
@@ -324,7 +327,7 @@ class MainWindow(FluentWindow):
 
     def _retranslate_chrome(self):
         """语言切换即时生效：导航项 / 关于入口 / 菜单按钮提示。"""
-        for item, text in zip(getattr(self, '_nav_items', []), [tr('工作台'), tr('图片生成'), tr('视频制作'), tr('电商图制作'), tr('任务历史'), tr('设置')]):
+        for item, text in zip(getattr(self, '_nav_items', []), [tr('工作台'), tr('图片生成'), tr('视频制作'), tr('爆款复刻'), tr('电商图制作'), tr('任务历史'), tr('设置')]):
             try:
                 item.setText(text)
             except Exception:
@@ -348,7 +351,7 @@ class MainWindow(FluentWindow):
 
     def _retranslate_pages(self):
         """遍历各页面与关于入口，调用其 retranslate_ui()（有则调，异常兜底）。"""
-        for name in ('workspace_page', 'image_generation_page', 'video_creation_page', 'ecommerce_page', 'history_page', 'settings_page'):
+        for name in ('workspace_page', 'image_generation_page', 'video_creation_page', 'replica_page', 'ecommerce_page', 'history_page', 'settings_page'):
             page = getattr(self, name, None)
             handler = getattr(page, 'retranslate_ui', None)
             if not callable(handler):
@@ -586,7 +589,7 @@ class MainWindow(FluentWindow):
         # here leaves the native item sizing/margins in effect for only those
         # two entries.
         routes = [self.workspace_page.objectName(), self.image_generation_page.objectName(),
-                  self.video_creation_page.objectName(), self.ecommerce_page.objectName(),
+                  self.video_creation_page.objectName(), self.replica_page.objectName(), self.ecommerce_page.objectName(),
                   self.history_page.objectName(), self.settings_page.objectName(), 'about']
         self._nav_rail_items = []
         for route in routes:
@@ -636,14 +639,16 @@ class MainWindow(FluentWindow):
         self._nav_group_line = QWidget(self._nav_group_separator)
         self._nav_group_line.setObjectName('navigationGroupLine')
         line_layout.addWidget(self._nav_group_line)
-        for index, route in enumerate(routes[:6]):
+        self._nav_primary_count = len(routes) - 1
+        for route in routes[:-1]:
             item = self.navigationInterface.widget(route)
             panel.topLayout.removeWidget(item)
-            if index == 5:
+            if route == self.history_page.objectName():
                 self._nav_rows_layout.addWidget(self._nav_group_separator)
             self._nav_rows_layout.addWidget(item)
         panel.topLayout.addWidget(self._nav_rows)
-        self._nav_rows.setFixedHeight(6 * 44 + 4 * 4 + 16 + 1)
+        self._nav_rows.setFixedHeight(
+            self._nav_primary_count * 44 + (self._nav_primary_count - 2) * 4 + 16 + 1)
         # 应用初始折叠样式。
         self._sync_nav_pane(True)
         # 恢复上次的展开状态（记忆化）。
@@ -821,7 +826,9 @@ class MainWindow(FluentWindow):
             pass
         rows = getattr(self, '_nav_rows', None)
         if rows is not None:
-            rows.setFixedHeight(6 * px(44) + 4 * px(4) + px(16) + px(1))
+            rows.setFixedHeight(
+                self._nav_primary_count * px(44)
+                + (self._nav_primary_count - 2) * px(4) + px(16) + px(1))
             self._nav_rows_layout.setContentsMargins(px(8), 0, px(8), 0)
             self._nav_rows_layout.setSpacing(px(4))
             self._nav_group_separator.setFixedHeight(px(16) + px(1) - 2 * px(4))
@@ -1441,6 +1448,7 @@ class MainWindow(FluentWindow):
         self.workspace_page = WorkspacePage(self.config_manager)
         self.image_generation_page = ImageGenerationPage(self.config_manager)
         self.video_creation_page = VideoCreationPage(self.config_manager)
+        self.replica_page = ReplicaPage(self.config_manager)
         self.ecommerce_page = EcommercePage(self.config_manager)
         self.history_page = HistoryPage(self.workspace_page.append_log, self.config_manager)
         self.settings_page = SettingsPage(self.config_manager, self.workspace_page.append_log)
@@ -1473,6 +1481,7 @@ class MainWindow(FluentWindow):
             self.addSubInterface(self.workspace_page, FIF.HOME, tr('工作台')),
             self.addSubInterface(self.image_generation_page, FIF.PHOTO, tr('图片生成')),
             self.addSubInterface(self.video_creation_page, FIF.CAMERA, tr('视频制作')),
+            self.addSubInterface(self.replica_page, FIF.MOVIE, tr('爆款复刻')),
             self.addSubInterface(self.ecommerce_page, ShoppingBagIcon(), tr('电商图制作')),
             self.addSubInterface(self.history_page, FIF.HISTORY, tr('任务历史')),
             self.addSubInterface(self.settings_page, FIF.SETTING, tr('设置')),
@@ -1579,6 +1588,7 @@ class MainWindow(FluentWindow):
                 or bool(self.workspace_page._history_pending)
                 or self.settings_page.jobs.busy or self.model_catalog.jobs.busy
                 or self.image_generation_page.has_running_workers()
+                or self.replica_page.has_active_tasks()
                 or bool(getattr(self.video_creation_page, 'has_running_workers', lambda: False)()))
 
     def _close_child_dialogs(self):
@@ -1621,6 +1631,9 @@ class MainWindow(FluentWindow):
         self._material_repaint.timer.stop()
         self._backdrop.close()
         if self._closing:
+            if self.replica_page.has_active_tasks():
+                event.ignore()
+                return
             self._close_child_dialogs()
             # 接受第二次关闭事件即可让主窗口正常退出。这里不能提前调用
             # QApplication.quit()，否则共享进程中的后续 QDialog.exec_()
@@ -1634,6 +1647,7 @@ class MainWindow(FluentWindow):
         shutdown_video = getattr(self.video_creation_page, 'shutdown_workers', None)
         if callable(shutdown_video):
             shutdown_video()
+        self.replica_page.shutdown_workers()
         self.history_page.jobs.request_stop()
         self.settings_page.stop_timers()
         self.model_catalog.shutdown()
@@ -1655,7 +1669,8 @@ class MainWindow(FluentWindow):
         if not self._background_busy():
             self._close_timer.stop()
             self.close()
-        elif time.monotonic() >= getattr(self, '_close_deadline', float('inf')):
+        elif (not self.replica_page.has_active_tasks()
+              and time.monotonic() >= getattr(self, '_close_deadline', float('inf'))):
             self._save_window_geometry()
             self._close_timer.stop()
             self.workspace_page.append_log('后台任务超过安全退出时限，强制退出应用', 'error')

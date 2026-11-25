@@ -1,0 +1,304 @@
+"""Reference-video contracts used only by the native replica workflow.
+
+Models are selected from the current line's catalog. These helpers never add
+models to that catalog or change existing video-creation request contracts.
+"""
+
+import json
+from pathlib import Path
+import re
+import unicodedata
+from urllib.parse import urlsplit
+
+from .model_catalog import family_for
+from .model_parameters import generation_fields
+from .replica_prompt import compose_prompt, validate_prompt
+from .video_capabilities import capabilities, output_size, validate_media_file
+
+
+MAX_PRODUCT_IMAGES = 6
+MAX_IMAGE_BYTES = 20 * 1024 * 1024
+_FAMILIES = {'MiniMax-H3', 'video-v2', 'video-v3'}
+_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
+_CONFIRMED_FIELDS = {'durations', 'ratios', 'resolutions', 'max_images', 'max_videos', 'max_audios'}
+_MODEL_RULES = {
+    'minimax-h3': 'h3',
+    'video-v2': 'v2',
+    'video-v2-480p(按秒计费)': 'v2',
+    'video-v2-480p(按条计费)': 'v2',
+    'video-v2-720p': 'v2',
+    'video-v2-特价版': 'v2',
+    'video-v2-fast': 'v2',
+    'video-v3': 'v3',
+    'video-v3-480p': 'v3',
+    'video-v3-720p(按条计费)': 'v3',
+    'video-v3-flash-480p': 'flash',
+    'video-v3-flash-720p': 'flash',
+    'wan-3-480': 'wan480',
+    'wan-3.0': 'conditional',
+    'seedance-2.5': 'conditional',
+    'seedance2.5': 'conditional',
+    'sd-2.5': 'conditional',
+    'sd2.5': 'conditional',
+}
+
+
+def _model_rule(model):
+    name = unicodedata.normalize('NFKC', str(model or '')).strip().casefold()
+    return _MODEL_RULES.get(name, '')
+
+
+def _confirmed_metadata(record):
+    detail = record.get('capabilities')
+    detail = detail if isinstance(detail, dict) else {}
+    fields = record.get('capability_fields') or ()
+    confirmed = {key for key in fields if isinstance(key, str)} if isinstance(fields, (list, tuple, set)) else set()
+    explicit = _CONFIRMED_FIELDS.issubset(detail)
+    if not explicit and not _CONFIRMED_FIELDS.issubset(confirmed):
+        return None
+    values = dict(record, **detail)
+    if any(not isinstance(values.get(key), (list, tuple)) or not values[key]
+           for key in ('durations', 'ratios', 'resolutions')):
+        return None
+    if any(type(value) is not int or value < 1 for value in values['durations']):
+        return None
+    if any(not isinstance(value, str) or value not in ('16:9', '9:16', '1:1')
+           for value in values['ratios']):
+        return None
+    if any(value not in ('480p', '720p', '1080p', '2K', '4K') for value in values['resolutions']):
+        return None
+    if any(type(values.get(key)) is not int or values[key] < 0
+           for key in ('max_images', 'max_videos', 'max_audios')):
+        return None
+    for key in ('audio', 'seed'):
+        values[key] = (key in detail or key in confirmed) and values.get(key) is True
+    return values
+
+
+def _snapshot(catalog):
+    value = catalog.snapshot() if hasattr(catalog, 'snapshot') else catalog
+    return value if isinstance(value, dict) else {}
+
+
+def capabilities_for(model, catalog=None):
+    """Return verified form values and whether this model can use a video."""
+    model = str(model or '')
+    snapshot = _snapshot(catalog)
+    record = snapshot.get(model, {})
+    record = record if isinstance(record, dict) else {}
+    family = family_for(model, snapshot)
+    rule = _model_rule(model)
+    if rule and family in _FAMILIES:
+        result = capabilities(model, snapshot)
+    else:
+        result = dict(durations=(), default_duration=0, quick_presets=(), ratios=(),
+                      resolutions=(), output_sizes={}, max_images=0, max_videos=0,
+                      max_audios=0, supports_audio=False, supports_seed=False,
+                      source='unconfirmed')
+    result.update(family=family, endpoint='/videos' if family == 'MiniMax-H3'
+                  else '/video/generations', enabled=False, visible=bool(rule), reason='')
+    detail = record.get('capabilities')
+    detail = detail if isinstance(detail, dict) else {}
+    no_video = any(item.get(flag) is False for item in (record, detail)
+                   for flag in ('supports_video_reference', 'supports_reference_video', 'video_reference'))
+    if any(item.get('max_videos') == 0 for item in (record, detail)):
+        no_video = True
+    if rule in ('flash', 'wan480'):
+        result.update(max_images=10, max_videos=5, max_audios=5)
+    if rule == 'wan480':
+        result.update(durations=tuple(range(5, 31)), default_duration=30,
+                      quick_presets=(5, 10, 15, 30), resolutions=('480p',))
+    metadata = _confirmed_metadata(record) if rule == 'conditional' else None
+    if metadata:
+        for key in _CONFIRMED_FIELDS:
+            result[key] = tuple(metadata[key]) if key in ('durations', 'ratios', 'resolutions') else metadata[key]
+        result.update(default_duration=result['durations'][0],
+                      quick_presets=tuple(result['durations'][:4]),
+                      supports_audio=metadata.get('audio') is True,
+                      supports_seed=metadata.get('seed') is True,
+                      source='upstream')
+    if catalog is not None and (model not in snapshot or not record.get('available', True)):
+        result['reason'] = '该模型当前不可用，请同步模型目录后重选'
+    elif no_video:
+        result.update(visible=False, max_videos=0,
+                      reason='该模型仅支持参考图，不能用于视频复刻')
+    elif not rule or family not in _FAMILIES or record.get('protocol_known') is False:
+        result['reason'] = '该模型协议待确认，暂不能用于爆款复刻'
+    elif record.get('kind', 'video') != 'video':
+        result['reason'] = '请选择支持视频参考的视频模型'
+    else:
+        # Explicit directory restrictions take precedence over family defaults.
+        for kind in ('images', 'videos', 'audios'):
+            key = 'max_' + kind
+            value = detail.get(key, record.get(key))
+            if type(value) is int and value >= 0:
+                result[key] = min(result[key], value)
+        if result['max_videos'] < 1:
+            result['max_videos'] = 0
+            result['visible'] = False
+            result['reason'] = '该模型仅支持参考图，不能用于视频复刻'
+        elif result['max_images'] < 1:
+            result['visible'] = False
+            result['reason'] = '该模型不支持商品参考图，不能用于视频复刻'
+        elif rule == 'conditional' and metadata is None:
+            result['reason'] = '该模型视频参考能力与参数协议待确认，暂不能用于爆款复刻'
+        else:
+            result['enabled'] = True
+    if catalog is not None and (model not in snapshot or not record.get('available', True)
+                                or record.get('kind', 'video') != 'video'):
+        result['visible'] = False
+    if '特价版' in model and not rule:
+        result['reason'] = '该模型仅支持参考图，不能用于视频复刻'
+    if rule != 'h3':
+        result['output_sizes'] = {ratio: tuple(output_size(ratio, resolution)
+                                              for resolution in result['resolutions'])
+                                  for ratio in result['ratios']}
+    result['max_product_images'] = min(MAX_PRODUCT_IMAGES, result['max_images'])
+    return result
+
+
+def replica_models(catalog):
+    """List eligible IDs already returned by this line's model directory."""
+    snapshot = _snapshot(catalog)
+    return [model for model in snapshot if capabilities_for(model, snapshot)['enabled']]
+
+
+def replica_model_records(catalog):
+    """Keep unconfirmed directory entries visible with submission disabled."""
+    records = {}
+    for model, record in _snapshot(catalog).items():
+        caps = capabilities_for(model, catalog)
+        if not caps['visible']:
+            continue
+        entry = dict(record)
+        entry.update(id=model, protocol_known=caps['enabled'],
+                     resolutions=caps['resolutions'])
+        if caps['reason']:
+            entry['description'] = caps['reason']
+        records[model] = entry
+    return records
+
+
+def _validate_parameters(model, params, caps):
+    duration = params.get('duration')
+    durations = caps['durations']
+    if type(duration) is not int or duration not in durations:
+        allowed = '、'.join(str(value) for value in durations)
+        if durations and durations == tuple(range(durations[0], durations[-1] + 1)):
+            allowed = f'{durations[0]}–{durations[-1]}'
+        raise ValueError(f'{model} 时长必须是 {allowed} 秒的整数')
+    if params.get('aspect_ratio') not in caps['ratios']:
+        raise ValueError(f'{model} 比例必须为 {" / ".join(caps["ratios"])}')
+    if params.get('resolution') not in caps['resolutions']:
+        raise ValueError(f'{model} 分辨率必须为 {" / ".join(caps["resolutions"])}')
+
+
+def _valid_urls(values, label, maximum):
+    if not isinstance(values, (list, tuple)) or len(values) > maximum:
+        raise ValueError(f'参考{label}数量超过模型上限（{maximum}）')
+    urls = list(values)
+    for value in urls:
+        try:
+            valid = isinstance(value, str) and urlsplit(value).scheme in ('http', 'https') and urlsplit(value).hostname
+        except ValueError:
+            valid = False
+        if not valid:
+            raise ValueError(f'参考{label}上传结果无效，请重新上传')
+    return urls
+
+
+def build_payload(model, prompt, image_urls, video_urls, params, catalog=None, audio_urls=None):
+    """Validate the final prompt and return the endpoint plus HTTP JSON body."""
+    caps = capabilities_for(model, catalog)
+    if not caps['enabled']:
+        raise ValueError(caps['reason'])
+    prompt = validate_prompt(prompt, model)
+    images = _valid_urls(image_urls, '图片', caps['max_product_images'])
+    videos = _valid_urls(video_urls, '视频', caps['max_videos'])
+    audios = _valid_urls(audio_urls or [], '音频', caps['max_audios'])
+    if not images:
+        raise ValueError('请至少添加 1 张商品图')
+    if len(videos) != 1:
+        raise ValueError('请添加 1 个参考视频')
+    values = dict(params)
+    values['aspect_ratio'] = values.get('aspect_ratio', values.get('ratio'))
+    values.update(videos=videos, audios=audios)
+    values.setdefault('generate_audio', False)
+    _validate_parameters(model, values, caps)
+    if _model_rule(model) == 'conditional':
+        fields = dict(duration=values['duration'], ratio=values['aspect_ratio'],
+                      resolution=values['resolution'], bypass_face_check=False,
+                      videos=videos, audios=audios)
+        if caps['supports_audio']:
+            if type(values['generate_audio']) is not bool:
+                raise ValueError(f'{model} generate_audio 必须是布尔值 true/false')
+            fields['generate_audio'] = values['generate_audio']
+        seed = values.get('seed', '')
+        if caps['supports_seed'] and seed is not None and seed != '':
+            if type(seed) is int:
+                seed_value = seed
+            elif isinstance(seed, str) and re.fullmatch(r'[0-9]+', seed.strip()):
+                seed_value = int(seed.strip())
+            else:
+                raise ValueError(f'{model} seed 必须是 0–4294967295 的整数或留空')
+            if not 0 <= seed_value <= 4294967295:
+                raise ValueError(f'{model} seed 必须是 0–4294967295 的整数或留空')
+            fields['seed'] = seed_value
+    else:
+        fields = generation_fields(model, values, len(images), catalog)
+    if not caps['supports_audio']:
+        fields.pop('generate_audio', None)
+    if not caps['supports_seed']:
+        fields.pop('seed', None)
+    if caps['family'] in {'video-v2', 'video-v3'}:
+        # This relay's reference-video endpoint uses ratio for both families.
+        fields.pop('aspect_ratio', None)
+        fields['ratio'] = values['aspect_ratio']
+    payload = dict(model=model, prompt=prompt, images=images, **fields)
+    return caps['endpoint'], payload
+
+
+def product_images(project):
+    """Accept repository records and stored JSON for local validation."""
+    images = project.get('product_images')
+    if images is None:
+        try:
+            images = json.loads(project.get('product_images_json') or '[]')
+        except (TypeError, ValueError):
+            images = None
+    if not isinstance(images, (list, tuple)) or not all(isinstance(path, str) for path in images):
+        raise ValueError('商品图记录无效，请重新添加')
+    return list(images)
+
+
+def validate_project(project, catalog=None, check_files=True):
+    """Validate local inputs before any upload or billable create request."""
+    model = str(project.get('model') or '')
+    caps = capabilities_for(model, catalog)
+    if not caps['enabled']:
+        raise ValueError(caps['reason'])
+    images = product_images(project)
+    if not 1 <= len(images) <= caps['max_product_images']:
+        raise ValueError(f'请添加 1–{caps["max_product_images"]} 张商品图')
+    reference = project.get('reference_video_path')
+    if not isinstance(reference, str) or not reference.strip():
+        raise ValueError('请添加 1 个参考视频')
+    prompt = compose_prompt(project.get('prompt'), len(images), model)
+    params = dict(duration=project.get('duration'), aspect_ratio=project.get('ratio'),
+                  resolution=project.get('resolution'), generate_audio=False)
+    build_payload(model, prompt, ['https://reference.invalid/image'] * len(images),
+                  ['https://reference.invalid/video'], params, catalog)
+    if check_files:
+        validate_media_file(reference, 'videos')
+        from PyQt5.QtGui import QImageReader
+        for value in images:
+            path = Path(value)
+            if not path.is_file():
+                raise ValueError('商品图不存在，请重新添加')
+            if path.suffix.casefold() not in _IMAGE_EXTENSIONS:
+                raise ValueError('商品图格式不支持，请使用 PNG、JPG 或 WEBP')
+            if not 0 < path.stat().st_size <= MAX_IMAGE_BYTES:
+                raise ValueError('商品图不能为空且不能超过 20MB')
+            if not QImageReader(str(path)).canRead():
+                raise ValueError('商品图无法读取，请重新选择有效图片')
+    return caps

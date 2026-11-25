@@ -36,6 +36,8 @@ try:
     EN.update(EN_ECOMMERCE)
 except ImportError:
     pass
+from .i18n_catalog_replica import ZH_EN as EN_REPLICA
+EN.update(EN_REPLICA)
 
 CURRENT = 'zh-CN'
 

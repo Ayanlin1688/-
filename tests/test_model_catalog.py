@@ -91,6 +91,20 @@ class CatalogServer:
 
 
 class FetchModelsTests(unittest.TestCase):
+    def test_confirmed_capability_fields_distinguish_metadata_from_defaults(self):
+        partial = model_catalog._record_from_upstream({'id': 'wan-3.0', 'capabilities': {'audio': True}})
+        self.assertEqual(partial['capability_fields'], ['audio'])
+        self.assertGreater(partial['max_videos'], 0)
+        detail = dict(durations=[4, 5], resolutions=['720p'], ratios=['16:9'],
+                      max_images=10, max_videos=5, max_audios=5)
+        complete = model_catalog._record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})
+        self.assertEqual(set(complete['capability_fields']), set(detail))
+        self.assertTrue(model_catalog._valid_record(complete))
+        complete.pop('capability_fields')
+        self.assertTrue(model_catalog._valid_record(complete))
+        complete['capability_fields'] = ['unrecognized']
+        self.assertFalse(model_catalog._valid_record(complete))
+
     def client(self, server):
         client = ApiClient(server.base, 'fixture-key', log=lambda *_: None)
         self.addCleanup(client.close)

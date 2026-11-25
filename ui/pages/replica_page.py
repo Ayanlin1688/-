@@ -1,0 +1,1105 @@
+"""Native project workspace for reference-video product replication."""
+from __future__ import annotations
+
+import re
+import threading
+from pathlib import Path
+
+from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QDesktopServices, QImageReader, QPixmap
+from PyQt5.QtWidgets import (
+    QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
+    QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
+)
+from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+
+from core.http_client import Cancelled
+from core.i18n import register_retranslate, tr
+from core.replica_capabilities import capabilities_for, replica_model_records, replica_models, validate_project
+from core.replica_repository import ReplicaRepository
+from core.replica_submission import ReplicaService
+from core.video_prompt_limits import prompt_limit_for
+from .. import materials
+from ..components.image_lightbox import ImageLightbox
+from ..components.model_selector import ModelComboBox, catalog_snapshot
+from ..responsive import CoalescedCall, ContentHeight, WrapLayout, scrollable_body
+from ..theme import style_controls, style_page
+from ..tokens import px
+from .video_creation_page import QMediaContent, QMediaPlayer, _VideoPreviewWidget
+
+
+_ORPHAN_WORKERS = set()
+_SHUTDOWN_HOOK_CONNECTED = False
+_POLL_STATES = {'queued', 'processing', 'saving', 'uncertain'}
+_STATUS_TEXT = {
+    'draft': '草稿', 'uploading': '上传素材中', 'submitting': '正在提交',
+    'queued': '排队中', 'processing': '生成中', 'saving': '保存结果中',
+    'succeeded': '已完成', 'failed': '失败', 'uncertain': '等待确认',
+}
+
+
+def _status_text(status):
+    return tr(_STATUS_TEXT.get(status, '等待确认'))
+
+
+def _safe_error(error):
+    message = str(error or '')
+    if re.search(r'https?://|sk-[A-Za-z0-9]|Bearer\s', message, re.I):
+        return tr('操作失败，请检查素材与连接后重试')
+    if re.search(r'[\u4e00-\u9fff]', message):
+        return message[:240]
+    return tr('操作失败，请检查素材与连接后重试')
+
+
+def _wait_orphan_workers():
+    for worker in tuple(_ORPHAN_WORKERS):
+        worker.wait()
+
+
+class _DropZone(QFrame):
+    files_dropped = pyqtSignal(list)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+
+
+class _PageStack(QStackedWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._height_call = CoalescedCall(self, self._fit_height, 0)
+        self.currentChanged.connect(self._height_call.schedule)
+
+    def sizeHint(self):
+        widget = self.currentWidget()
+        return widget.sizeHint() if widget is not None else QSize()
+
+    def minimumSizeHint(self):
+        widget = self.currentWidget()
+        return widget.minimumSizeHint() if widget is not None else QSize()
+
+    def hasHeightForWidth(self):
+        widget = self.currentWidget()
+        return widget is not None and widget.hasHeightForWidth()
+
+    def heightForWidth(self, width):
+        widget = self.currentWidget()
+        if widget is None:
+            return 0
+        return widget.heightForWidth(width) if widget.hasHeightForWidth() else widget.sizeHint().height()
+
+    def _fit_height(self):
+        height = max(0, self.heightForWidth(self.width()))
+        if self.minimumHeight() != height or self.maximumHeight() != height:
+            self.setFixedHeight(height)
+
+    def event(self, event):
+        result = super().event(event)
+        if event.type() in (QEvent.LayoutRequest, QEvent.Show) and hasattr(self, '_height_call'):
+            self._height_call.schedule()
+        return result
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if event.size().width() != event.oldSize().width():
+            self._height_call.schedule()
+
+
+class _AspectPreview(QFrame):
+    """Qt playback uses the same painted video surface as the video creation page."""
+
+    def __init__(self, placeholder, parent=None):
+        super().__init__(parent)
+        self.setObjectName('replicaPreview')
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.placeholder_text = placeholder
+        self.path = ''
+        self._duration = 0
+        self._resolution = QSize()
+        self._metadata_failed = False
+        self.player = None
+        self._metadata_timer = QTimer(self)
+        self._metadata_timer.setSingleShot(True)
+        self._metadata_timer.setInterval(10000)
+        self._metadata_timer.timeout.connect(self._metadata_unavailable)
+        layout = QVBoxLayout(self)
+        self.screen = QStackedWidget(self)
+        self.empty = QLabel(tr(placeholder), self)
+        self.empty.setWordWrap(True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.screen.addWidget(self.empty)
+        layout.addWidget(self.screen, 1)
+        self.metadata = QLabel(self)
+        self.metadata.setWordWrap(True)
+        self.metadata.setMinimumWidth(0)
+        self.metadata.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout.addWidget(self.metadata)
+        self.play_button = PushButton(tr('播放'), self)
+        self.play_button.setEnabled(False)
+        self.play_button.clicked.connect(self.toggle_playback)
+        layout.addWidget(self.play_button)
+
+    def _ensure_player(self):
+        if self.player is not None or QMediaPlayer is None:
+            return
+        self.video_widget = _VideoPreviewWidget(self)
+        self.screen.addWidget(self.video_widget)
+        self.player = QMediaPlayer(self)
+        self.player.setVideoOutput(self.video_widget.surface)
+        self.player.durationChanged.connect(self._duration_changed)
+        self.player.metaDataChanged.connect(self._metadata_changed)
+        self.player.stateChanged.connect(self._state_changed)
+        self.player.error.connect(self._playback_error)
+        if not self.player.isAvailable():
+            self._metadata_unavailable()
+
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        return max(px(190), min(px(360), int(max(1, width - px(24)) * 9 / 16) + px(95)))
+
+    def sizeHint(self):
+        return QSize(px(360), self.heightForWidth(px(360)))
+
+    def set_path(self, path):
+        path = str(path or '')
+        if path == self.path:
+            return
+        self.stop()
+        self.path = path
+        self._duration = 0
+        self._resolution = QSize()
+        self._metadata_failed = False
+        self.empty.setText(tr(self.placeholder_text))
+        self.screen.setCurrentWidget(self.empty)
+        available = bool(path and Path(path).is_file())
+        self.play_button.setEnabled(available)
+        if available:
+            self._ensure_player()
+        if self.player is not None and available:
+            self.player.setMedia(QMediaContent(QUrl.fromLocalFile(str(Path(path).resolve()))))
+            self._metadata_timer.start()
+        elif available:
+            self._metadata_unavailable()
+        self._update_metadata()
+
+    def _duration_changed(self, duration):
+        self._duration = duration
+        self._update_metadata()
+
+    def _metadata_changed(self):
+        value = self.player.metaData('Resolution') if self.player is not None else None
+        if isinstance(value, QSize):
+            self._resolution = value
+        self._update_metadata()
+
+    def _update_metadata(self):
+        if not self.path:
+            self.metadata.clear()
+            return
+        try:
+            size = Path(self.path).stat().st_size / (1024 * 1024)
+        except OSError:
+            size = 0
+        seconds = self._duration // 1000
+        duration = (f'{seconds // 60:02d}:{seconds % 60:02d}' if self._duration
+                    else tr('时长暂不可用') if self._metadata_failed else tr('时长读取中'))
+        resolution = (f'{self._resolution.width()} × {self._resolution.height()}'
+                      if self._resolution.isValid()
+                      else tr('分辨率暂不可用') if self._metadata_failed else tr('分辨率读取中'))
+        self.metadata.setText(f'{Path(self.path).name}\n{duration} · {resolution} · {size:.1f} MB')
+
+    def _state_changed(self, state):
+        self.play_button.setText(tr('暂停') if state == QMediaPlayer.PlayingState else tr('播放'))
+
+    def _playback_error(self, *_):
+        self._metadata_unavailable()
+        if self.path:
+            self.empty.setText(tr('预览暂不可用，可通过打开文件查看'))
+            self.screen.setCurrentWidget(self.empty)
+            self.play_button.setText(tr('播放'))
+
+    def _metadata_unavailable(self):
+        self._metadata_timer.stop()
+        self._metadata_failed = True
+        self._update_metadata()
+
+    def toggle_playback(self):
+        if not self.path:
+            return
+        if self.player is None:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.path).resolve())))
+        elif self.player.state() == QMediaPlayer.PlayingState:
+            self.player.pause()
+        else:
+            self.screen.setCurrentWidget(self.video_widget)
+            self.player.play()
+
+    def stop(self):
+        self._metadata_timer.stop()
+        if self.player is not None:
+            blocker = QSignalBlocker(self.player)
+            self.player.stop()
+            self.player.setMedia(QMediaContent())
+            del blocker
+        self.path = ''
+
+    def shutdown(self):
+        self.stop()
+        if self.player is not None:
+            self.player.setVideoOutput(None)
+            self.video_widget.surface.stop()
+
+
+class _ServiceWorker(QThread):
+    progress = pyqtSignal(dict)
+    result = pyqtSignal(dict)
+    failed = pyqtSignal(str)
+
+    def __init__(self, service, project_id, action, parent=None):
+        super().__init__(parent)
+        self.service, self.project_id, self.action = service, project_id, action
+        self.cancel_event = threading.Event()
+
+    def check_cancel(self):
+        if self.cancel_event.is_set():
+            raise Cancelled()
+
+    def run(self):
+        try:
+            record = getattr(self.service, self.action)(
+                self.project_id, check_cancel=self.check_cancel, on_progress=self.progress.emit)
+            if record:
+                self.result.emit(record)
+        except Cancelled:
+            pass
+        except Exception as error:
+            self.failed.emit(_safe_error(error))
+
+
+class _ProjectCard(QFrame):
+    def __init__(self, project, page):
+        super().__init__(page.cards_host)
+        self.setObjectName('replicaCard')
+        self.setMinimumWidth(0)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(px(18), px(18), px(18), px(18))
+        layout.setSpacing(px(10))
+        title = QLabel(project.get('title') or tr('未命名复刻项目'), self)
+        title.setWordWrap(True)
+        title.setMinimumWidth(0)
+        layout.addWidget(title)
+        meta = QLabel(_status_text(project.get('status')) + '\n' + str(project.get('updated_at', ''))[:19], self)
+        meta.setWordWrap(True)
+        layout.addWidget(meta)
+        model = QLabel(project.get('model') or tr('尚未选择模型'), self)
+        model.setWordWrap(True)
+        model.setMinimumWidth(0)
+        layout.addWidget(model)
+        layout.addStretch(1)
+        actions = WrapLayout(spacing=px(6))
+        self.continue_button = PushButton(tr('继续制作'), self)
+        self.continue_button.clicked.connect(lambda: page.open_project(project['id']))
+        actions.addWidget(self.continue_button)
+        self.open_button = PushButton(tr('打开文件'), self)
+        self.open_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
+        self.open_button.clicked.connect(lambda: page.open_result(project))
+        actions.addWidget(self.open_button)
+        self.delete_button = PushButton(tr('删除'), self)
+        self.delete_button.setEnabled(project['id'] not in page._workers and project.get('status') not in {'uploading', 'submitting'})
+        self.delete_button.clicked.connect(lambda: page.delete_project(project['id']))
+        actions.addWidget(self.delete_button)
+        layout.addLayout(actions)
+        style_controls(self)
+
+
+class ReplicaPage(QWidget):
+    """Persistent project list and responsive editor sharing one native page."""
+
+    def __init__(self, config_manager, parent=None, repository=None, service=None):
+        super().__init__(parent)
+        self.setObjectName('replicaPage')
+        self.config_manager = config_manager
+        path = Path(config_manager.path).with_name('replica_projects.sqlite3')
+        self.repository = repository or ReplicaRepository(path)
+        self._catalog = {}
+        self.service = service or ReplicaService(config_manager, self.repository)
+        self.current_project_id = None
+        self._loading = False
+        self._closing = False
+        self._workers = {}
+        self.product_images = []
+        self.reference_video_path = ''
+        self._card_widgets = []
+        self._image_widgets = []
+        self._layout_call = CoalescedCall(self, self._reflow, 0)
+        self._save_timer = QTimer(self)
+        self._save_timer.setSingleShot(True)
+        self._save_timer.setInterval(350)
+        self._save_timer.timeout.connect(self.save_project)
+        self._poll_timer = QTimer(self)
+        self._poll_timer.setInterval(3000)
+        self._poll_timer.timeout.connect(self._poll_projects)
+        self._initial_poll = QTimer(self)
+        self._initial_poll.setSingleShot(True)
+        self._initial_poll.timeout.connect(self._poll_projects)
+        self._build_ui()
+        self.refresh_catalog()
+        self.refresh_projects()
+        self.refresh_appearance()
+        materials.register_theme_callback(self.refresh_appearance)
+        register_retranslate(self)
+        try:
+            self.service.recover()
+            self.refresh_projects()
+        except Exception:
+            self._warning(tr('项目恢复失败，请刷新后重试'))
+        self._poll_timer.start()
+        self._initial_poll.start(0)
+
+    def _build_ui(self):
+        body = scrollable_body(self)
+        body.setContentsMargins(px(24), px(24), px(24), px(24))
+        body.setSpacing(px(16))
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body_scroll.viewport().installEventFilter(self)
+        self.title_label = QLabel(tr('爆款复刻'), self)
+        self.title_label.setObjectName('replicaTitle')
+        body.addWidget(self.title_label)
+        self.caption_label = QLabel(tr('上传参考视频与商品图，用你的要求制作复刻视频。'), self)
+        self.caption_label.setWordWrap(True)
+        body.addWidget(self.caption_label)
+        self.message_label = QLabel(self)
+        self.message_label.setObjectName('replicaMessage')
+        self.message_label.setWordWrap(True)
+        self.message_label.hide()
+        body.addWidget(self.message_label)
+        self.stack = _PageStack(self)
+        self.stack.currentChanged.connect(self.stack.updateGeometry)
+        self.stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        body.addWidget(self.stack)
+        self._build_list()
+        self._build_editor()
+        body.addStretch(1)
+
+    def _build_list(self):
+        self.list_page = QWidget(self)
+        layout = QVBoxLayout(self.list_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(px(16))
+        layout.setAlignment(Qt.AlignTop)
+        controls = WrapLayout(spacing=px(10))
+        self.search_edit = LineEdit(self.list_page)
+        self.search_edit.setPlaceholderText(tr('搜索项目'))
+        self.search_edit.setMinimumWidth(0)
+        self.search_edit.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.search_edit.textChanged.connect(self.refresh_projects)
+        controls.addWidget(self.search_edit)
+        self.status_filter = ComboBox(self.list_page)
+        self.status_filter.addItem(tr('全部状态'), userData='')
+        for key in ('draft', 'queued', 'processing', 'succeeded', 'failed', 'uncertain'):
+            self.status_filter.addItem(_status_text(key), userData=key)
+        self.status_filter.currentIndexChanged.connect(self.refresh_projects)
+        controls.addWidget(self.status_filter)
+        self.refresh_button = PushButton(tr('刷新'), self.list_page)
+        self.refresh_button.clicked.connect(self.refresh_projects)
+        controls.addWidget(self.refresh_button)
+        self.new_button = PrimaryPushButton(tr('新建复刻项目'), self.list_page)
+        self.new_button.clicked.connect(self.new_project)
+        controls.addWidget(self.new_button)
+        layout.addLayout(controls)
+        self.empty_label = QLabel(tr('还没有复刻项目，点击新建开始制作。'), self.list_page)
+        self.empty_label.setWordWrap(True)
+        self.empty_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.empty_label)
+        self.cards_host = QWidget(self.list_page)
+        self.cards_layout = WrapLayout(self.cards_host, spacing=px(14), card_width=310, max_columns=4)
+        self._cards_height = ContentHeight(self.cards_host)
+        layout.addWidget(self.cards_host)
+        self.stack.addWidget(self.list_page)
+
+    def _card(self, title):
+        frame = QFrame(self.editor_page)
+        frame.setObjectName('replicaCard')
+        frame.setMinimumWidth(0)
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(px(18), px(18), px(18), px(18))
+        layout.setSpacing(px(12))
+        label = QLabel(tr(title), frame)
+        label.setWordWrap(True)
+        layout.addWidget(label)
+        return frame, layout, label
+
+    def _build_editor(self):
+        self.editor_page = QWidget(self)
+        outer = QVBoxLayout(self.editor_page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(px(16))
+        header = WrapLayout(spacing=px(10))
+        self.back_button = PushButton(tr('返回项目'), self.editor_page)
+        self.back_button.clicked.connect(self.show_projects)
+        header.addWidget(self.back_button)
+        self.project_title_edit = LineEdit(self.editor_page)
+        self.project_title_edit.setPlaceholderText(tr('项目标题'))
+        self.project_title_edit.setMaxLength(120)
+        self.project_title_edit.setMinimumWidth(0)
+        self.project_title_edit.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.project_title_edit.textChanged.connect(self._schedule_save)
+        header.addWidget(self.project_title_edit)
+        self.save_button = PushButton(tr('保存项目'), self.editor_page)
+        self.save_button.clicked.connect(self.save_project)
+        header.addWidget(self.save_button)
+        outer.addLayout(header)
+        self.editor_columns = QBoxLayout(QBoxLayout.LeftToRight)
+        self.editor_columns.setSpacing(px(16))
+        self.left_column = QWidget(self.editor_page)
+        left = QVBoxLayout(self.left_column)
+        left.setContentsMargins(0, 0, 0, 0)
+        left.setSpacing(px(16))
+        self.materials_card, material, self.materials_title = self._card('素材')
+        self.video_drop = _DropZone(self.materials_card)
+        video = QVBoxLayout(self.video_drop)
+        video.setContentsMargins(0, 0, 0, 0)
+        self.reference_preview = _AspectPreview('选择或拖入一个参考视频', self.video_drop)
+        video.addWidget(self.reference_preview)
+        self.choose_video_button = PushButton(tr('选择参考视频'), self.video_drop)
+        self.choose_video_button.clicked.connect(self._choose_video)
+        video.addWidget(self.choose_video_button)
+        self.video_drop.files_dropped.connect(self._accept_video)
+        material.addWidget(self.video_drop)
+        self.video_hint = QLabel(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'), self.materials_card)
+        self.video_hint.setWordWrap(True)
+        material.addWidget(self.video_hint)
+        self.product_label = QLabel(self.materials_card)
+        material.addWidget(self.product_label)
+        self.images_host = _DropZone(self.materials_card)
+        self.images_layout = WrapLayout(self.images_host, spacing=px(10), card_width=150, max_columns=3)
+        self._images_height = ContentHeight(self.images_host)
+        self.images_host.files_dropped.connect(self.add_product_images)
+        material.addWidget(self.images_host)
+        self.add_images_button = PushButton(tr('添加商品图'), self.materials_card)
+        self.add_images_button.clicked.connect(self._choose_images)
+        material.addWidget(self.add_images_button)
+        left.addWidget(self.materials_card)
+        self.prompt_card, prompt, self.prompt_title = self._card('复刻要求')
+        self.prompt_edit = QPlainTextEdit(self.prompt_card)
+        self.prompt_edit.setObjectName('replicaPrompt')
+        self.prompt_edit.setPlaceholderText(tr('描述商品替换、镜头、动作与节奏要求。'))
+        self.prompt_edit.setFixedHeight(px(170))
+        self.prompt_edit.textChanged.connect(self._prompt_changed)
+        prompt.addWidget(self.prompt_edit)
+        self.prompt_count_label = QLabel(self.prompt_card)
+        self.prompt_count_label.setWordWrap(True)
+        prompt.addWidget(self.prompt_count_label)
+        self.prompt_limit_hint = QLabel(self.prompt_card)
+        self.prompt_limit_hint.setWordWrap(True)
+        prompt.addWidget(self.prompt_limit_hint)
+        self.notes_edit = QPlainTextEdit(self.prompt_card)
+        self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
+        self.notes_edit.setFixedHeight(px(70))
+        self.notes_edit.textChanged.connect(self._schedule_save)
+        prompt.addWidget(self.notes_edit)
+        self.language_combo = ComboBox(self.prompt_card)
+        self.language_combo.addItem(tr('中文（简体）'), userData='zh-CN')
+        self.language_combo.addItem('English', userData='en-US')
+        self.language_combo.currentIndexChanged.connect(self._schedule_save)
+        prompt.addWidget(self.language_combo)
+        left.addWidget(self.prompt_card)
+        self.right_column = QWidget(self.editor_page)
+        right = QVBoxLayout(self.right_column)
+        right.setContentsMargins(0, 0, 0, 0)
+        right.setSpacing(px(16))
+        self.result_card, result, self.result_title = self._card('生成结果')
+        self.result_preview = _AspectPreview('生成完成后在这里预览', self.result_card)
+        result.addWidget(self.result_preview)
+        self.status_label = QLabel(self.result_card)
+        self.status_label.setWordWrap(True)
+        result.addWidget(self.status_label)
+        self.progress_bar = QProgressBar(self.result_card)
+        self.progress_bar.setRange(0, 100)
+        result.addWidget(self.progress_bar)
+        self.error_label = QLabel(self.result_card)
+        self.error_label.setWordWrap(True)
+        result.addWidget(self.error_label)
+        self.task_id_label = QLabel(self.result_card)
+        self.task_id_label.setWordWrap(True)
+        self.task_id_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.task_id_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        result.addWidget(self.task_id_label)
+        self.result_hint = QLabel(tr('结果会自动保存到项目目录，可打开文件或复制结果链接。'), self.result_card)
+        self.result_hint.setWordWrap(True)
+        result.addWidget(self.result_hint)
+        result_actions = WrapLayout(spacing=px(8))
+        self.open_file_button = PushButton(tr('打开文件'), self.result_card)
+        self.open_file_button.clicked.connect(lambda: self.open_result())
+        result_actions.addWidget(self.open_file_button)
+        self.copy_link_button = PushButton(tr('复制链接'), self.result_card)
+        self.copy_link_button.clicked.connect(self.copy_result_link)
+        result_actions.addWidget(self.copy_link_button)
+        result.addLayout(result_actions)
+        right.addWidget(self.result_card)
+        right.addStretch(1)
+        self.editor_columns.addWidget(self.left_column, 1)
+        self.editor_columns.addWidget(self.right_column, 1)
+        outer.addLayout(self.editor_columns)
+        self.parameters_card, parameters, self.parameters_title = self._card('模型与参数')
+        self.model_combo = ModelComboBox(self.parameters_card)
+        self.model_combo.setFixedHeight(px(33))
+        self.model_combo.currentIndexChanged.connect(self._model_changed)
+        parameters.addWidget(self.model_combo)
+        self.model_hint = QLabel(self.parameters_card)
+        self.model_hint.setWordWrap(True)
+        parameters.addWidget(self.model_hint)
+        self.parameter_layout = WrapLayout(spacing=px(10))
+        self.ratio_combo = self._parameter_combo('画幅', parameters)
+        self.duration_combo = self._parameter_combo('时长', parameters)
+        self.resolution_combo = self._parameter_combo('分辨率', parameters)
+        parameters.addLayout(self.parameter_layout)
+        self.generate_button = PrimaryPushButton(tr('开始生成'), self.parameters_card)
+        self.generate_button.clicked.connect(self.submit_generation)
+        parameters.addWidget(self.generate_button)
+        outer.addWidget(self.parameters_card)
+        self.stack.addWidget(self.editor_page)
+
+    def _parameter_combo(self, label, layout):
+        host = QWidget(self.parameters_card)
+        host.setMinimumWidth(0)
+        host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        column = QVBoxLayout(host)
+        column.setContentsMargins(0, 0, 0, 0)
+        title = QLabel(tr(label), host)
+        title.setProperty('replicaSourceText', label)
+        column.addWidget(title)
+        combo = ComboBox(host)
+        combo.setMinimumWidth(0)
+        combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        combo.currentIndexChanged.connect(self._schedule_save)
+        column.addWidget(combo)
+        self.parameter_layout.addWidget(host)
+        return combo
+
+    def set_catalog(self, snapshot):
+        selected = self.model_combo.currentText()
+        loading = self._loading
+        self._loading = True
+        self._catalog = dict(getattr(snapshot, 'models', snapshot) or {})
+        self.service.catalog = self._catalog
+        if self.current_project_id:
+            project = self.repository.get(self.current_project_id) or {}
+            if project.get('task_id') or project.get('status') not in {'draft', 'failed'}:
+                selected = project.get('model') or selected
+        records = replica_model_records(self._catalog)
+        self.model_combo.set_models(records, selected, keep_missing=bool(selected and self.current_project_id))
+        self._model_changed()
+        self._loading = loading
+
+    def refresh_catalog(self, *_):
+        try:
+            controller = getattr(self.config_manager, 'model_catalog_controller', None)
+            self.set_catalog(catalog_snapshot(self.config_manager, 'video') if controller is not None else {})
+        except Exception:
+            self.set_catalog({})
+
+    def _model_changed(self, *_):
+        model = self.model_combo.currentText()
+        caps = capabilities_for(model, self._catalog)
+        project = self.repository.get(self.current_project_id) if self.current_project_id else None
+        locked = project and (project.get('task_id') or project.get('status') not in {'draft', 'failed'})
+        self._fill_combo(self.ratio_combo, (project['ratio'],) if locked else caps.get('ratios', ()), '9:16')
+        self._fill_combo(self.duration_combo, (project['duration'],) if locked else caps.get('durations', ()),
+                         caps.get('default_duration'), suffix=tr('秒'))
+        self._fill_combo(self.resolution_combo, (project['resolution'],) if locked else caps.get('resolutions', ()))
+        self.model_hint.setText(tr('仅显示支持视频参考的可用模型。') if replica_models(self._catalog)
+                                else tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
+        if model and not caps.get('enabled', False):
+            self.model_hint.setText(_safe_error(caps.get('reason') or tr('该模型暂不可提交，请同步模型目录。')))
+        self._prompt_changed()
+        self._update_editable()
+
+    @staticmethod
+    def _fill_combo(combo, values, preferred=None, suffix=''):
+        previous = combo.currentData()
+        blocker = QSignalBlocker(combo)
+        combo.clear()
+        for value in values:
+            combo.addItem(str(value) + (f' {suffix}' if suffix else ''), userData=value)
+        index = combo.findData(previous)
+        if index < 0:
+            index = combo.findData(preferred)
+        combo.setCurrentIndex(max(0, index) if combo.count() else -1)
+        del blocker
+
+    def new_project(self):
+        self.save_project()
+        project = self.repository.create(title=tr('未命名复刻项目'), language='zh-CN')
+        self.open_project(project['id'])
+
+    def open_project(self, project_id):
+        self.save_project()
+        project = self.repository.get(project_id)
+        if not project:
+            self._warning(tr('项目不存在，请刷新列表'))
+            return
+        self.current_project_id = project_id
+        self._loading = True
+        self.message_label.hide()
+        self.project_title_edit.setText(project.get('title') or '')
+        self.product_images = list(project.get('product_images') or [])
+        self.reference_video_path = str(project.get('reference_video_path') or '')
+        self.reference_preview.set_path(self.reference_video_path)
+        self.prompt_edit.setPlainText(project.get('prompt') or '')
+        self.notes_edit.setPlainText(project.get('notes') or '')
+        self.language_combo.setCurrentIndex(max(0, self.language_combo.findData(project.get('language') or 'zh-CN')))
+        selected = project.get('model') or self.model_combo.currentText()
+        self.model_combo.set_models(replica_model_records(self._catalog), selected,
+                                    keep_missing=bool(selected))
+        self._model_changed()
+        for combo, key in ((self.ratio_combo, 'ratio'), (self.duration_combo, 'duration'), (self.resolution_combo, 'resolution')):
+            index = combo.findData(project.get(key))
+            if index >= 0:
+                combo.setCurrentIndex(index)
+        self._rebuild_images()
+        self._render_result(project)
+        self._loading = False
+        self.stack.setCurrentWidget(self.editor_page)
+        self._update_editable()
+        self._prompt_changed()
+        self._layout_call.schedule()
+        self.body_scroll.verticalScrollBar().setValue(0)
+
+    def _editor_values(self):
+        project = self.repository.get(self.current_project_id) or {}
+        return dict(title=self.project_title_edit.text().strip() or tr('未命名复刻项目'),
+                    reference_video_path=self.reference_video_path, product_images=list(self.product_images),
+                    prompt=self.prompt_edit.toPlainText(), notes=self.notes_edit.toPlainText(),
+                    model=self.model_combo.currentText() or project.get('model', ''),
+                    ratio=self.ratio_combo.currentData() or project.get('ratio', '9:16'),
+                    duration=self.duration_combo.currentData() or project.get('duration', 5),
+                    resolution=self.resolution_combo.currentData() or project.get('resolution', '720p'),
+                    language=self.language_combo.currentData() or 'zh-CN')
+
+    def _schedule_save(self, *_):
+        if not self._loading and self.current_project_id and not self._closing:
+            self._save_timer.start()
+
+    def save_project(self):
+        self._save_timer.stop()
+        if self._loading or not self.current_project_id:
+            return
+        project = self.repository.get(self.current_project_id)
+        if not project:
+            return
+        values = self._editor_values()
+        if project.get('task_id') or project.get('status') not in {'draft', 'failed'}:
+            return
+        try:
+            self.repository.update(self.current_project_id, **values)
+        except Exception as error:
+            self._warning(_safe_error(error))
+
+    def show_projects(self):
+        self.save_project()
+        self.reference_preview.stop()
+        self.result_preview.stop()
+        self.current_project_id = None
+        self.stack.setCurrentWidget(self.list_page)
+        self.refresh_projects()
+        self.body_scroll.verticalScrollBar().setValue(0)
+
+    def refresh_projects(self, *_):
+        for widget in self._card_widgets:
+            self.cards_layout.removeWidget(widget)
+            widget.deleteLater()
+        self._card_widgets = []
+        try:
+            projects = self.repository.list_projects(search=self.search_edit.text().strip(), status=self.status_filter.currentData() or None)
+        except Exception as error:
+            self._warning(_safe_error(error))
+            projects = []
+        for project in projects:
+            card = _ProjectCard(project, self)
+            self.cards_layout.addWidget(card)
+            self._card_widgets.append(card)
+        self.empty_label.setVisible(not projects)
+        self._cards_height.update.schedule()
+        self._layout_call.schedule()
+
+    def delete_project(self, project_id):
+        if project_id in self._workers:
+            self._warning(tr('项目正在处理中，请稍后再删除'))
+            return
+        answer = QMessageBox.question(self, tr('删除复刻项目'),
+                                      tr('确定删除这个项目及项目内的副本和结果吗？外部原素材会保留。'),
+                                      QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            self.repository.delete(project_id)
+            self.refresh_projects()
+        except Exception as error:
+            self._warning(_safe_error(error))
+
+    def _choose_video(self):
+        path, _ = QFileDialog.getOpenFileName(self, tr('选择参考视频'), '', 'Video (*.mp4 *.webm *.mov)')
+        if path:
+            self._accept_video([path])
+
+    def _accept_video(self, paths):
+        if not self.current_project_id or not self._can_edit_inputs():
+            return
+        if len(paths) != 1:
+            self._warning(tr('每个项目请选择一个参考视频'))
+            return
+        from core.video_capabilities import validate_media_file
+        try:
+            validate_media_file(paths[0], 'videos')
+            path = self.repository.copy_media(self.current_project_id, paths[0], kind='video')
+            self.reference_video_path = str(path)
+            self.reference_preview.set_path(path)
+            self.save_project()
+        except Exception as error:
+            self._warning(_safe_error(error))
+
+    def _choose_images(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, tr('添加商品图'), '', 'Images (*.png *.jpg *.jpeg *.webp)')
+        self.add_product_images(paths)
+
+    def add_product_images(self, paths):
+        if not paths or not self.current_project_id or not self._can_edit_inputs():
+            return
+        if len(self.product_images) + len(paths) > 6:
+            self._warning(tr('商品图最多6张，请先移除多余图片'))
+            return
+        copied = []
+        try:
+            for path in paths:
+                source = Path(path)
+                if (source.suffix.lower() not in {'.png', '.jpg', '.jpeg', '.webp'}
+                        or not source.is_file() or source.stat().st_size <= 0
+                        or not QImageReader(str(source)).canRead()):
+                    raise ValueError(tr('商品图无法读取，请选择有效图片'))
+                if source.stat().st_size > 20 * 1024 * 1024:
+                    raise ValueError(tr('商品图不能超过20MB'))
+                copied.append(str(self.repository.copy_media(self.current_project_id, source, kind='image')))
+        except Exception as error:
+            self._warning(_safe_error(error))
+            return
+        self.product_images.extend(copied)
+        self._rebuild_images()
+        self.save_project()
+
+    def move_product_image(self, index, offset):
+        target = index + offset
+        if not self._can_edit_inputs() or not 0 <= target < len(self.product_images):
+            return
+        self.product_images[index], self.product_images[target] = self.product_images[target], self.product_images[index]
+        self._rebuild_images()
+        self.save_project()
+
+    def remove_product_image(self, index):
+        if self._can_edit_inputs() and 0 <= index < len(self.product_images):
+            self.product_images.pop(index)
+            self._rebuild_images()
+            self.save_project()
+
+    def _rebuild_images(self):
+        for widget in self._image_widgets:
+            self.images_layout.removeWidget(widget)
+            widget.deleteLater()
+        self._image_widgets = []
+        for index, path in enumerate(self.product_images):
+            frame = QFrame(self.images_host)
+            frame.setMinimumWidth(0)
+            column = QVBoxLayout(frame)
+            column.setContentsMargins(0, 0, 0, 0)
+            preview = PushButton(f'@图片{index + 1}', frame)
+            pixmap = QPixmap(path)
+            if not pixmap.isNull():
+                from PyQt5.QtGui import QIcon
+                preview.setIcon(QIcon(pixmap))
+                preview.setIconSize(QSize(px(70), px(70)))
+            preview.setMinimumWidth(0)
+            preview.setFixedHeight(px(105))
+            preview.clicked.connect(lambda checked=False, i=index: ImageLightbox.show_images(self, self.product_images, i))
+            column.addWidget(preview)
+            actions = WrapLayout(spacing=px(4))
+            for text, delta in (('←', -1), ('→', 1)):
+                button = PushButton(text, frame)
+                button.setFixedWidth(px(34))
+                button.setEnabled(self._can_edit_inputs() and 0 <= index + delta < len(self.product_images))
+                button.clicked.connect(lambda checked=False, i=index, offset=delta: self.move_product_image(i, offset))
+                actions.addWidget(button)
+            remove = PushButton(tr('删除'), frame)
+            remove.setEnabled(self._can_edit_inputs())
+            remove.clicked.connect(lambda checked=False, i=index: self.remove_product_image(i))
+            actions.addWidget(remove)
+            column.addLayout(actions)
+            self.images_layout.addWidget(frame)
+            self._image_widgets.append(frame)
+        self.product_label.setText(tr('商品图（{count}/6），按顺序引用为 @图片N').format(count=len(self.product_images)))
+        self.add_images_button.setEnabled(self._can_edit_inputs() and len(self.product_images) < 6)
+        style_controls(self.images_host)
+        self._images_height.update.schedule()
+
+    def _prompt_changed(self):
+        count = len(self.prompt_edit.toPlainText())
+        limit = prompt_limit_for(self.model_combo.currentText())
+        self.prompt_count_label.setText(tr('当前 {count} / {limit} 字').format(count=count, limit=limit))
+        if count > limit:
+            self.prompt_limit_hint.setText(tr('已超过该模型上限，请缩短复刻要求'))
+        elif count == limit:
+            self.prompt_limit_hint.setText(tr('已达到该模型上限'))
+        else:
+            self.prompt_limit_hint.clear()
+        self.prompt_limit_hint.setVisible(count >= limit)
+        self._schedule_save()
+        self._update_editable()
+
+    def _can_edit_inputs(self):
+        if not self.current_project_id:
+            return False
+        project = self.repository.get(self.current_project_id) or {}
+        return not project.get('task_id') and project.get('status', 'draft') in {'draft', 'failed'} and self.current_project_id not in self._workers
+
+    def _update_editable(self):
+        if not hasattr(self, 'generate_button'):
+            return
+        editable = self._can_edit_inputs()
+        for widget in (self.project_title_edit, self.notes_edit, self.language_combo, self.save_button,
+                       self.choose_video_button, self.add_images_button, self.prompt_edit, self.model_combo,
+                       self.ratio_combo, self.duration_combo, self.resolution_combo):
+            widget.setEnabled(editable)
+        self.add_images_button.setEnabled(editable and len(self.product_images) < 6)
+        caps = capabilities_for(self.model_combo.currentText(), self._catalog)
+        self.generate_button.setEnabled(editable and bool(caps.get('enabled')))
+
+    def submit_generation(self):
+        if not self.current_project_id or not self._can_edit_inputs():
+            return
+        self.save_project()
+        project = self.repository.get(self.current_project_id)
+        try:
+            validate_project(project, self._catalog)
+        except Exception as error:
+            self._warning(_safe_error(error))
+            return
+        self.message_label.hide()
+        self._start_worker(project['id'], 'submit')
+
+    def _start_worker(self, project_id, action):
+        if self._closing or project_id in self._workers:
+            return
+        worker = _ServiceWorker(self.service, project_id, action, self)
+        self._workers[project_id] = worker
+        worker.progress.connect(self._project_progress)
+        worker.result.connect(self._project_progress)
+        worker.failed.connect(self._warning)
+        worker.finished.connect(lambda w=worker: self._worker_finished(w))
+        worker.start()
+        self._update_editable()
+
+    def _worker_finished(self, worker):
+        self._workers.pop(worker.project_id, None)
+        if not self._closing:
+            project = self.repository.get(worker.project_id)
+            if project:
+                self._project_progress(project)
+            self._update_editable()
+        worker.deleteLater()
+
+    def _project_progress(self, project):
+        if project.get('id') == self.current_project_id:
+            self._render_result(project)
+            self._update_editable()
+        if self.stack.currentWidget() == self.list_page:
+            self.refresh_projects()
+
+    def _render_result(self, project):
+        self.status_label.setText(_status_text(project.get('status')))
+        self.progress_bar.setValue(int(project.get('last_progress') or 0))
+        self.error_label.setText(_safe_error(project['error']) if project.get('error') else '')
+        self.error_label.setVisible(bool(project.get('error')))
+        ids = [str(value.get('task_id') if isinstance(value, dict) else value)
+               for value in project.get('task_history', []) if value]
+        if project.get('task_id') and project['task_id'] not in ids:
+            ids.append(str(project['task_id']))
+        self.task_id_label.setText(tr('任务 ID') + '\n' + '\n'.join(ids) if ids else '')
+        self.result_preview.set_path(project.get('result_path') or '')
+        self.open_file_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
+        self.copy_link_button.setEnabled(bool(project.get('result_url')))
+
+    def _poll_projects(self):
+        if self._closing:
+            return
+        try:
+            projects = self.repository.recoverable()
+        except Exception:
+            self._warning(tr('项目恢复失败，请刷新后重试'))
+            return
+        for project in projects:
+            if project.get('task_id') and project.get('status') in _POLL_STATES:
+                self._start_worker(project['id'], 'poll')
+
+    def open_result(self, project=None):
+        project = project or (self.repository.get(self.current_project_id) if self.current_project_id else {})
+        path = project.get('result_path') if project else None
+        if path and Path(path).is_file():
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(path).resolve()))):
+                self._warning(tr('无法打开结果文件，请检查系统默认播放器'))
+        else:
+            self._warning(tr('结果文件尚未保存完成'))
+
+    def copy_result_link(self):
+        project = self.repository.get(self.current_project_id) if self.current_project_id else None
+        if project and project.get('result_url'):
+            QApplication.clipboard().setText(project['result_url'])
+
+    def _warning(self, message):
+        if self._closing:
+            return
+        self.message_label.setText(_safe_error(message))
+        self.message_label.show()
+
+    def eventFilter(self, watched, event):
+        if watched is self.body_scroll.viewport() and event.type() == QEvent.Resize:
+            self._layout_call.schedule()
+        return super().eventFilter(watched, event)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._layout_call.schedule()
+
+    def _reflow(self):
+        if not hasattr(self, 'editor_columns'):
+            return
+        width = self.body_scroll.viewport().width()
+        stacked = width < px(1280)
+        self.editor_columns.setDirection(QBoxLayout.TopToBottom if stacked else QBoxLayout.LeftToRight)
+        self.editor_page.setProperty('replicaStacked', stacked)
+        self.cards_layout.max_columns = 1 if width < px(1280) else 4
+        self.cards_layout.invalidate()
+        for preview in (self.reference_preview, self.result_preview):
+            preview.setFixedHeight(preview.heightForWidth(preview.width()))
+        self._cards_height.update.schedule()
+        self._images_height.update.schedule()
+        self.body_content.updateGeometry()
+
+    def refresh_appearance(self):
+        style_page(self)
+        style_controls(self)
+        colors = materials.palette()
+        surface = materials.rgba(colors['surface'])
+        border = materials.rgba(colors['border'])
+        self.body_content.setStyleSheet(
+            'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QFrame#replicaPreview {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaTitle {font-size:%dpx; font-weight:600;}'
+            'QLabel#replicaMessage {color:%s; padding:%dpx;}'
+            'QPlainTextEdit {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
+            % (surface, border, px(10), surface, border, px(8), px(25),
+               colors.get('warning', '#E8AB61'), px(8), surface, materials.text_color(1), border, px(7), px(8)))
+        self._layout_call.schedule()
+
+    def retranslate_ui(self):
+        self.title_label.setText(tr('爆款复刻'))
+        self.caption_label.setText(tr('上传参考视频与商品图，用你的要求制作复刻视频。'))
+        self.search_edit.setPlaceholderText(tr('搜索项目'))
+        self.refresh_button.setText(tr('刷新'))
+        self.new_button.setText(tr('新建复刻项目'))
+        self.back_button.setText(tr('返回项目'))
+        self.save_button.setText(tr('保存项目'))
+        self.choose_video_button.setText(tr('选择参考视频'))
+        self.add_images_button.setText(tr('添加商品图'))
+        self.generate_button.setText(tr('开始生成'))
+        self.materials_title.setText(tr('素材'))
+        self.prompt_title.setText(tr('复刻要求'))
+        self.result_title.setText(tr('生成结果'))
+        self.parameters_title.setText(tr('模型与参数'))
+        self.project_title_edit.setPlaceholderText(tr('项目标题'))
+        self.prompt_edit.setPlaceholderText(tr('描述商品替换、镜头、动作与节奏要求。'))
+        self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
+        self.empty_label.setText(tr('还没有复刻项目，点击新建开始制作。'))
+        self.video_hint.setText(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'))
+        self.result_hint.setText(tr('结果会自动保存到项目目录，可打开文件或复制结果链接。'))
+        self.open_file_button.setText(tr('打开文件'))
+        self.copy_link_button.setText(tr('复制链接'))
+        self.language_combo.setItemText(0, tr('中文（简体）'))
+        self.status_filter.setItemText(0, tr('全部状态'))
+        for index in range(1, self.status_filter.count()):
+            self.status_filter.setItemText(index, _status_text(self.status_filter.itemData(index)))
+        for label in self.parameters_card.findChildren(QLabel):
+            source = label.property('replicaSourceText')
+            if source:
+                label.setText(tr(source))
+        for preview in (self.reference_preview, self.result_preview):
+            preview.empty.setText(tr(preview.placeholder_text))
+            preview.play_button.setText(tr('播放'))
+            preview._update_metadata()
+        selected = self.model_combo.currentText()
+        self.model_combo.retranslate_ui()
+        self.model_combo.setCurrentText(selected)
+        self._model_changed()
+        self._rebuild_images()
+        self._prompt_changed()
+        if self.current_project_id:
+            self._render_result(self.repository.get(self.current_project_id) or {})
+        self.refresh_projects()
+
+    def refresh_interface_scale(self):
+        self.model_combo.setFixedHeight(
+            max(px(33), self.model_combo.fontMetrics().height() + px(12)))
+        self.refresh_appearance()
+        self._reflow()
+
+    refresh_colors = refresh_appearance
+
+    def has_active_tasks(self):
+        return bool(self._workers) or any(worker.owner_id == id(self) and worker.isRunning()
+                                          for worker in tuple(_ORPHAN_WORKERS))
+
+    def shutdown_workers(self, wait_ms=2000):
+        global _SHUTDOWN_HOOK_CONNECTED
+        self.save_project()
+        self._closing = True
+        self._poll_timer.stop()
+        self._initial_poll.stop()
+        self._save_timer.stop()
+        self.reference_preview.shutdown()
+        self.result_preview.shutdown()
+        for worker in list(self._workers.values()):
+            worker.cancel_event.set()
+        joined = True
+        for worker in list(self._workers.values()):
+            if worker.isRunning() and not worker.wait(wait_ms):
+                joined = False
+                worker.progress.disconnect()
+                worker.result.disconnect()
+                worker.failed.disconnect()
+                worker.finished.disconnect()
+                worker.setParent(QApplication.instance())
+                worker.owner_id = id(self)
+                _ORPHAN_WORKERS.add(worker)
+                worker.finished.connect(lambda w=worker: (_ORPHAN_WORKERS.discard(w), w.deleteLater()))
+        if _ORPHAN_WORKERS and not _SHUTDOWN_HOOK_CONNECTED:
+            QApplication.instance().aboutToQuit.connect(_wait_orphan_workers)
+            _SHUTDOWN_HOOK_CONNECTED = True
+        self._workers.clear()
+        return joined
+
+    shutdown = shutdown_workers
+
+    def closeEvent(self, event):
+        self.shutdown_workers()
+        super().closeEvent(event)

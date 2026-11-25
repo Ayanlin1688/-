@@ -1,0 +1,341 @@
+"""One-shot replica submission, query-only recovery and automatic result saving."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+import threading
+from urllib.parse import quote, urlsplit
+
+from .api_client import ApiClient, SubmissionUncertain, _has_task_identifier, _is_definitive_precreation_rejection
+from .api_errors import classify_connection_error, classify_http_error
+from .http_client import Cancelled, RequestError, extract, objects
+from .image_uploader import ImageUploader, upload_credentials
+from .line_routing import resolve_line
+from .media_transcode import MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_transcoded_video, compress_reference_video
+from .model_catalog import family_for
+from .replica_capabilities import build_payload, validate_project
+from .replica_prompt import compose_prompt
+from .video_downloader import VideoDownloader
+
+
+class ReplicaError(RuntimeError):
+    """A short Chinese message that is safe to display or persist."""
+
+
+def _safe_http_message(error):
+    status = getattr(error, 'status_code', None)
+    if status:
+        if status == 402:
+            return '生成额度不足，请充值后重试'
+        classification = classify_http_error(status, str(getattr(error, 'body', '') or ''), kind='video')
+        if classification['category'] != 'http':
+            return classification['message']
+        return f'视频服务请求失败（HTTP {status}），请检查素材与参数'
+    return classify_connection_error(error)['message']
+
+
+def _upload_error_message(error):
+    status = getattr(error, 'status_code', None)
+    if status in (401, 403):
+        return '参考素材上传鉴权失败，请联系维护者'
+    if status == 413:
+        return '参考素材超过上传上限，请压缩后重试'
+    if status in (400, 415):
+        return '参考素材格式未被接受，请检查文件后重试'
+    if status == 429:
+        return '参考素材上传被限流，请稍后重试'
+    if status and status >= 500:
+        return '参考素材上传服务暂时不可用，请稍后重试'
+    return '参考素材上传失败，请检查网络或代理后重试'
+
+
+def _generation_failure_message(payload):
+    text = json.dumps(payload, ensure_ascii=False)
+    classification = classify_http_error(400, text, kind='video')
+    if classification['category'] != 'http':
+        return classification['message']
+    if any(marker in text.casefold() for marker in ('insufficient_quota', 'insufficient_user_quota', '余额不足', '额度不足')):
+        return '生成额度不足，请充值后重试'
+    return '视频生成失败，请检查提示词与参考素材后联系维护者'
+
+
+class ReplicaApiClient(ApiClient):
+    """Replica endpoints are explicit and do not change the existing video flow."""
+
+    def create_replica(self, endpoint, payload):
+        try:
+            response = self.request('POST', self.base_url + endpoint, json=payload,
+                                    check_status=False, retry_direct=False,
+                                    allow_redirects=False, timeout=(10, 30))
+        except RequestError as error:
+            raise SubmissionUncertain('创建结果待确认，请保留项目并核对任务', error.status_code) from None
+        with response:
+            try:
+                raw = response.json()
+            except (TypeError, ValueError):
+                raw = {}
+            if not isinstance(raw, dict):
+                raw = {}
+            # Error envelopes often have an unrelated request/error "id".
+            # An explicit task_id remains useful for query-only recovery.
+            task_id = extract(raw, ('task_id',))
+            if task_id is None and 200 <= response.status_code < 300 and not raw.get('error'):
+                task_id = extract(raw, ('id',))
+            if isinstance(task_id, (str, int)) and not isinstance(task_id, bool) and str(task_id).strip():
+                return str(task_id).strip()
+            if ((response.status_code in (400, 422) and not _has_task_identifier(raw))
+                    or _is_definitive_precreation_rejection(response.status_code, raw)):
+                error = RequestError('创建请求被拒绝', response.status_code, self.redact(response.text))
+                raise ReplicaError(_safe_http_message(error))
+            raise SubmissionUncertain('创建结果待确认，请保留项目并核对任务', response.status_code)
+
+    def query_replica(self, task_id, model, catalog=None):
+        family = family_for(model, catalog)
+        endpoint = '/videos/' if family == 'MiniMax-H3' else '/video/generations/'
+        with self.request('GET', self.base_url + endpoint + quote(str(task_id), safe=''),
+                          headers={'Cache-Control': 'no-cache', 'Pragma': 'no-cache'}) as response:
+            raw = self.json(response)
+        status = str(extract(raw, ('status', 'state')) or '').lower()
+        status = {
+            'success': 'completed', 'succeeded': 'completed', 'done': 'completed',
+            'running': 'processing', 'in_progress': 'processing', 'pending': 'queued',
+            'error': 'failed', 'cancelled': 'failed', 'canceled': 'failed',
+        }.get(status, status)
+        if status not in ('queued', 'processing', 'completed', 'failed'):
+            raise ReplicaError('任务状态暂未确认，已保留任务编号，将继续查询')
+        progress = extract(raw, ('progress',)) or 0
+        try:
+            progress = max(0, min(100, float(str(progress).rstrip('%'))))
+        except (ValueError, TypeError):
+            progress = 0
+        result_url = extract(raw, ('result_url', 'video_url', 'url'))
+        if not result_url:
+            result_url = next((item['metadata']['url'] for item in objects(raw)
+                               if isinstance(item.get('metadata'), dict) and item['metadata'].get('url')), '')
+        if result_url and (not isinstance(result_url, str) or urlsplit(result_url).scheme not in ('http', 'https')
+                           or not urlsplit(result_url).hostname):
+            result_url = ''
+        return dict(status=status, progress=progress, result_url=result_url,
+                    error=_generation_failure_message(raw) if status == 'failed' else '')
+
+
+class ReplicaService:
+    def __init__(self, config_manager, repository, catalog=None, *, api_client_factory=None,
+                 uploader_factory=None, downloader_factory=None, log=None):
+        self.config_manager = config_manager
+        self.repository = repository
+        self.catalog = catalog
+        self.api_client_factory = api_client_factory or ReplicaApiClient
+        self.uploader_factory = uploader_factory or ImageUploader
+        self.downloader_factory = downloader_factory or VideoDownloader
+        self.log = log
+        self._poll_locks = {}
+        self._lock = threading.Lock()
+
+    def _config(self):
+        return getattr(self.config_manager, 'config', self.config_manager)
+
+    def _safe_log(self, message, level='info'):
+        if not callable(self.log):
+            return
+        config = self._config().get('api', {})
+        for key in ('api_key', 'upload_api_key'):
+            secret = str(config.get(key) or '')
+            if secret:
+                message = str(message).replace(secret, '[REDACTED]')
+        message = re.sub(r'https?://\S+', '[地址已隐藏]', str(message))
+        self.log(message, level)
+
+    def _update(self, project_id, on_progress=None, *, _claim_token=None, **fields):
+        record = self.repository.update(project_id, _internal=True, _claim_token=_claim_token, **fields)
+        if callable(on_progress):
+            on_progress(record)
+        return record
+
+    def _client(self):
+        line = resolve_line(self._config(), 'video')
+        return self.api_client_factory(base_url=line['base_url'], api_key=line['api_key'], log=self._safe_log,
+                                       log_secrets=(line.get('upload_api_key', ''),))
+
+    @staticmethod
+    def _check(check_cancel):
+        if callable(check_cancel):
+            check_cancel()
+
+    def submit(self, project_id, check_cancel=None, on_progress=None):
+        project = self.repository.get(project_id)
+        if project is None:
+            raise ReplicaError('复刻项目不存在，请刷新列表')
+        if project['task_id'] or project['status'] not in ('draft', 'failed'):
+            return project
+        try:
+            validate_project(project, self.catalog, check_files=True)
+        except ValueError as error:
+            raise ReplicaError(str(error)) from None
+        line = resolve_line(self._config(), 'video')
+        if not str(line.get('api_key') or '').strip():
+            raise ReplicaError('请先在设置中填写 API Key')
+        upload_url, upload_key = upload_credentials(self._config().get('api', {}))
+        if not upload_key:
+            raise ReplicaError('内置上传凭据缺失，请联系维护者')
+        token = self.repository.claim_submission(project_id)
+        if token is None:
+            return self.repository.get(project_id)
+        if callable(on_progress):
+            on_progress(self.repository.get(project_id))
+        uploader, client, compressed = None, None, None
+        creation_started = False
+        try:
+            # The claimed row is immutable to form edits. Read it again so an
+            # edit saved between the initial validation and claim is respected.
+            project = self.repository.get(project_id)
+            validate_project(project, self.catalog, check_files=True)
+            self._check(check_cancel)
+            video = self.repository.copy_media(project_id, project['reference_video_path'], 'video')
+            images = [self.repository.copy_media(project_id, path, 'image') for path in project['product_images']]
+            self._update(project_id, on_progress, _claim_token=token, reference_video_path=video, product_images=images)
+            uploader = self.uploader_factory(upload_url=upload_url, api_key=upload_key,
+                                             check_cancel=check_cancel, log=self._safe_log)
+            upload_video = video
+            if Path(video).stat().st_size > MAX_REFERENCE_BYTES:
+                self._update(project_id, on_progress, _claim_token=token, error='正在压缩参考视频')
+                cancel_event = _CancellationEvent(check_cancel)
+                try:
+                    compressed, _, _ = compress_reference_video(video, cancel_event=cancel_event)
+                except (ValueError, RuntimeError) as error:
+                    raise ReplicaError(str(error)) from None
+                upload_video = compressed
+            video_url = uploader.upload_file(upload_video, kind='videos')
+            self._update(project_id, on_progress, _claim_token=token, last_progress=5, error='正在上传商品图')
+            image_urls = []
+            for index, path in enumerate(images):
+                self._check(check_cancel)
+                url = uploader.upload_image(path)
+                if not url:
+                    raise ReplicaError('商品图上传失败，请重新选择素材后重试')
+                image_urls.append(url)
+                self._update(project_id, on_progress, _claim_token=token, last_progress=5 + 10 * (index + 1) / len(images))
+            self._check(check_cancel)
+            prompt = compose_prompt(project['prompt'], len(images), project['model'])
+            params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
+                          resolution=project['resolution'], generate_audio=False)
+            endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
+            client = self._client()
+            self._check(check_cancel)
+            if not self.repository.begin_creation(project_id, token):
+                return self.repository.get(project_id)
+            creation_started = True
+            if callable(on_progress):
+                on_progress(self.repository.get(project_id))
+            task_id = client.create_replica(endpoint, payload)
+            record = self.repository.record_task(project_id, token, task_id)
+            if callable(on_progress):
+                on_progress(record)
+            return record
+        except (Cancelled, TranscodeCancelled):
+            if creation_started:
+                return self._update(project_id, on_progress, _claim_token=token, status='uncertain', error='创建结果待确认，请保留项目并核对任务')
+            return self._update(project_id, on_progress, _claim_token=token, status='draft', error='素材处理已中止，可以继续制作')
+        except SubmissionUncertain:
+            return self._update(project_id, on_progress, _claim_token=token, status='uncertain', error='创建结果待确认，请保留项目并联系维护者核对任务')
+        except Exception as error:
+            if creation_started and not isinstance(error, ReplicaError):
+                return self._update(project_id, on_progress, _claim_token=token, status='uncertain', error='创建结果待确认，请保留项目并联系维护者核对任务')
+            if isinstance(error, (ReplicaError, ValueError)):
+                message = str(error)
+            elif isinstance(error, RequestError):
+                message = _upload_error_message(error)
+            elif isinstance(error, OSError):
+                message = '项目素材保存失败，请检查磁盘空间与目录权限'
+            else:
+                message = '参考素材处理失败，请检查文件后重试'
+            return self._update(project_id, on_progress, _claim_token=token, status='failed', error=message)
+        finally:
+            if compressed:
+                cleanup_transcoded_video(compressed)
+            if uploader is not None:
+                uploader.close()
+            if client is not None:
+                client.close()
+
+    def poll(self, project_id, check_cancel=None, on_progress=None):
+        with self._lock:
+            lock = self._poll_locks.setdefault(str(project_id), threading.Lock())
+        if not lock.acquire(blocking=False):
+            return self.repository.get(project_id)
+        client = downloader = None
+        try:
+            project = self.repository.get(project_id)
+            if project is None:
+                raise ReplicaError('复刻项目不存在，请刷新列表')
+            if not project['task_id'] or project['status'] in ('succeeded', 'failed'):
+                return project
+            self._check(check_cancel)
+            if project['status'] == 'saving' and project.get('result_url'):
+                result = dict(status='completed', result_url=project['result_url'])
+            else:
+                client = self._client()
+                result = client.query_replica(project['task_id'], project['model'], self.catalog)
+            status = result.get('status')
+            if status in ('queued', 'processing'):
+                return self._update(project_id, on_progress, status=status, last_progress=result.get('progress', 0), error='')
+            if status == 'failed':
+                return self._update(project_id, on_progress, status='failed',
+                                    error=result.get('error') or '视频生成失败，请检查提示词与参考素材后联系维护者')
+            if status != 'completed':
+                return self._update(project_id, on_progress, error='任务状态暂未确认，已保留任务编号，将继续查询')
+            result_url = result.get('result_url') or project.get('result_url')
+            if not result_url:
+                return self._update(project_id, on_progress, error='视频已生成，结果地址尚未就绪，将继续查询')
+            self._update(project_id, on_progress, status='saving', result_url=result_url, last_progress=100, error='正在自动保存结果')
+            self._check(check_cancel)
+            # Output links are public/signed media links. Never attach generation credentials.
+            downloader = self.downloader_factory(check_cancel=check_cancel, log=self._safe_log)
+            result_path = downloader.download_video(result_url, self.repository.project_dir(project_id), '复刻结果.mp4',
+                                                    generation_key=['replica', project_id, project['task_id']])
+            return self._update(project_id, on_progress, status='succeeded', result_path=result_path, error='', last_progress=100)
+        except Cancelled:
+            return self.repository.get(project_id)
+        except Exception as error:
+            record = self.repository.get(project_id)
+            if record is None:
+                return None
+            if record['status'] == 'saving':
+                message = '结果自动保存失败，已保留任务编号，将继续尝试保存'
+                # An expired signed link is refreshed by a later query.
+                if getattr(error, 'status_code', None) in (401, 403, 404, 410):
+                    self._update(project_id, result_url='')
+            elif isinstance(error, ReplicaError):
+                message = str(error)
+            else:
+                message = _safe_http_message(error)
+            return self._update(project_id, on_progress, error=message)
+        finally:
+            if client is not None:
+                client.close()
+            if downloader is not None:
+                downloader.close()
+            lock.release()
+
+    def recover(self):
+        return self.repository.recover_interrupted()
+
+    def resume(self, project_id, check_cancel=None, on_progress=None):
+        return self.poll(project_id, check_cancel, on_progress)
+
+    def close(self):
+        """Clients belong to worker calls and are closed by their finally blocks."""
+
+
+class _CancellationEvent:
+    def __init__(self, check_cancel):
+        self.check_cancel = check_cancel
+
+    def is_set(self):
+        if callable(self.check_cancel):
+            try:
+                self.check_cancel()
+            except Cancelled:
+                return True
+        return False

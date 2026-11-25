@@ -23,12 +23,13 @@ class NavigationLayoutTests(unittest.TestCase):
         'workspacePage',
         'imageGenerationPage',
         'videoCreationPage',
+        'replicaPage',
         'ecommercePage',
         'historyPage',
         'settingsPage',
     )
-    ZH_LABELS = ('工作台', '图片生成', '视频制作', '电商图制作', '任务历史', '设置')
-    EN_LABELS = ('Workspace', 'Image generation', 'Video creation',
+    ZH_LABELS = ('工作台', '图片生成', '视频制作', '爆款复刻', '电商图制作', '任务历史', '设置')
+    EN_LABELS = ('Workspace', 'Image generation', 'Video creation', 'Video replica',
                  'Ecommerce Image Maker', 'History', 'Settings')
 
     @classmethod
@@ -82,8 +83,8 @@ class NavigationLayoutTests(unittest.TestCase):
         self.assertEqual(len({rect.height() for rect in rects}), 1)
         self.assertEqual(len({rect.x() for rect in rects}), 1)
         gaps = [right.y() - left.y() for left, right in zip(rects, rects[1:])]
-        self.assertEqual(gaps[:4], [px(44) + px(4)] * 4)
-        self.assertEqual(gaps[4], px(44) + px(16) + px(1))
+        self.assertEqual(gaps, [px(44) + px(4)] * 4
+                         + [px(44) + px(16) + px(1), px(44) + px(4)])
         panel = nav.panel
         for item in items:
             inner = item.itemWidget
@@ -114,7 +115,7 @@ class NavigationLayoutTests(unittest.TestCase):
                                 f'page starts at {page_left}, navigation ends at {nav_right}')
         return items
 
-    def test_six_primary_items_align_at_all_scales_in_both_modes(self):
+    def test_primary_items_align_at_all_scales_in_both_modes(self):
         for scale in ('1.0', '1.25', '1.5', '1.75'):
             with self.subTest(scale=scale):
                 self._set_scale(scale)

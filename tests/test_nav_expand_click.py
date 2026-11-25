@@ -133,7 +133,7 @@ class NavSelectionSingletonTests(unittest.TestCase):
             self.assertGreater(white_pixels(px(38), image.width() - px(12)), px(10), route)
         selected = []
         for page in (self.window.workspace_page, self.window.image_generation_page,
-                     self.window.video_creation_page, self.window.ecommerce_page,
+                     self.window.video_creation_page, self.window.replica_page, self.window.ecommerce_page,
                      self.window.history_page, self.window.settings_page):
             other = self.window.navigationInterface.widget(page.objectName())
             if other.isSelected:
@@ -167,8 +167,10 @@ class NavSelectionSingletonTests(unittest.TestCase):
             'settingsPage': self.window.settings_page,
             'historyPage': self.window.history_page,
             'ecommercePage': self.window.ecommerce_page,
+            'replicaPage': self.window.replica_page,
         }
-        groups = (('workspacePage', 'settingsPage'), ('historyPage', 'ecommercePage'))
+        groups = (('workspacePage', 'settingsPage'), ('historyPage', 'ecommercePage'),
+                  ('replicaPage', 'workspacePage'))
         for round_index in range(10):
             for route in groups[round_index % len(groups)]:
                 self.window.switchTo(pages[route])
@@ -199,7 +201,7 @@ class NavSelectionSingletonTests(unittest.TestCase):
     def test_full_row_edges_click_through_at_all_scales_in_both_modes(self):
         panel = self.window.navigationInterface.panel
         pages = (self.window.workspace_page, self.window.image_generation_page,
-                 self.window.video_creation_page, self.window.ecommerce_page,
+                 self.window.video_creation_page, self.window.replica_page, self.window.ecommerce_page,
                  self.window.history_page, self.window.settings_page)
         for scale in ('1.0', '1.25', '1.5', '1.75'):
             self.manager.config['appearance']['ui_scale'] = scale
