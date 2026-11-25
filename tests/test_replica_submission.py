@@ -247,7 +247,7 @@ class ReplicaSubmissionTests(unittest.TestCase):
         self.assertIn(('GET', '/v1/video/generations/fixture-task', {}), _Handler.requests_seen)
         self.assertFalse(any('/v1/videos' in request[1] for request in _Handler.requests_seen))
 
-    def test_wan_unconfirmed_and_muse_never_upload_or_create(self):
+    def test_removed_wan_and_muse_never_upload_or_create(self):
         for model in ('wan-3.0', 'muse', 'muse（按秒计费）'):
             with self.subTest(model=model):
                 self.service.catalog = {model: _record_from_upstream({'id': model})}
@@ -258,8 +258,26 @@ class ReplicaSubmissionTests(unittest.TestCase):
         self.assertEqual(_Uploader.credentials, [])
         self.assertEqual(_Handler.requests_seen, [])
 
-    def test_wan_confirmed_capabilities_reach_final_http_request(self):
+    def test_removed_wan_project_rejects_submission_even_with_confirmed_capabilities(self):
         model = 'wan-3.0'
+        self.service.catalog = {model: _record_from_upstream(dict(id=model, capabilities=dict(
+            durations=[5, 10], resolutions=['720p'], ratios=['16:9', '9:16'],
+            max_images=10, max_videos=5, max_audios=5,
+        )))}
+        project = self.project(model, duration=10, resolution='720p')
+        with mock.patch.object(ReplicaApiClient, 'create_replica') as create:
+            with self.assertRaisesRegex(ReplicaError, '^该模型已不再支持，请重新选择模型$'):
+                self.service.submit(project['id'])
+            create.assert_not_called()
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Uploader.credentials, [])
+        self.assertEqual(_Handler.requests_seen, [])
+        retained = self.repository.get(project['id'])
+        for key in ('model', 'prompt', 'reference_video_path', 'product_images'):
+            self.assertEqual(retained[key], project[key])
+
+    def test_conditional_confirmed_capabilities_reach_final_http_request(self):
+        model = 'seedance-2.5'
         row = dict(id=model, capabilities=dict(
             durations=[5, 10], resolutions=['720p'], ratios=['16:9', '9:16'],
             max_images=9, max_videos=3, max_audios=3,

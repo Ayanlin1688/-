@@ -35,7 +35,6 @@ _MODEL_RULES = {
     'video-v3-flash-480p': 'flash',
     'video-v3-flash-720p': 'flash',
     'wan-3-480': 'v3-wan480',
-    'wan-3.0': 'conditional',
     'seedance-2.5': 'conditional',
     'seedance2.5': 'conditional',
     'sd-2.5': 'conditional',
@@ -119,7 +118,9 @@ def capabilities_for(model, catalog=None):
                       supports_audio=metadata.get('audio') is True,
                       supports_seed=metadata.get('seed') is True,
                       source='upstream')
-    if catalog is not None and (model not in snapshot or not record.get('available', True)):
+    if unicodedata.normalize('NFKC', model).strip().casefold() == 'wan-3.0':
+        result['reason'] = '该模型已不再支持，请重新选择模型'
+    elif catalog is not None and (model not in snapshot or not record.get('available', True)):
         result['reason'] = '该模型当前不可用，请同步模型目录后重选'
     elif no_video:
         result.update(visible=False, max_videos=0,

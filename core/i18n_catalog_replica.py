@@ -43,6 +43,7 @@ ZH_EN = {
     '暂无支持视频参考的可用模型，请先到设置同步模型目录。':
         'No video reference models are available. Sync the model catalog in Settings.',
     '该模型暂不可提交，请同步模型目录。': 'This model cannot be submitted. Sync the model catalog.',
+    '该模型已不再支持，请重新选择模型': 'This model is no longer supported. Choose another model.',
     '项目不存在，请刷新列表': 'Project not found. Refresh the list.',
     '项目正在处理中，请稍后再删除': 'This project is being processed. Try deleting it later.',
     '删除复刻项目': 'Delete replica project',

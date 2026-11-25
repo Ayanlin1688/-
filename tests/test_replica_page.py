@@ -24,7 +24,9 @@ from ui.pages import replica_page
 
 
 def replica_catalog():
-    names = ('MiniMax-H3', 'video-v2', 'video-v3', 'muse', 'muse（按秒计费）',
+    names = ('MiniMax-H3', 'video-v2', 'video-v2-480P（按秒计费）',
+             'video-v3', 'video-v3-480p', 'video-v3-flash-480p',
+             'video-v3-flash-720p', 'muse', 'muse（按秒计费）',
              'wan-3-480', 'wan-3.0', 'seedance-2.5',
              'video-v3-特价版', 'video-v1', 'grok-imagine-1.5-video')
     return {name: _record_from_upstream(dict(id=name, supported_endpoint_types=['openai-video']))
@@ -116,12 +118,13 @@ class ReplicaPageTests(unittest.TestCase):
     def test_model_filter_and_dynamic_parameter_choices(self):
         self._new()
         models = {self.page.model_combo.itemData(i) for i in range(self.page.model_combo.count())}
-        self.assertEqual(models, {'MiniMax-H3', 'video-v2', 'video-v3', 'wan-3-480',
-                                  'wan-3.0', 'seedance-2.5'})
-        for name in ('wan-3.0', 'seedance-2.5'):
-            self.page.model_combo.setCurrentText(name)
-            self.assertIn('协议待确认', self.page.model_hint.text())
-            self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertEqual(models, {'MiniMax-H3', 'video-v2', 'video-v2-480P（按秒计费）',
+                                  'video-v3', 'video-v3-480p', 'video-v3-flash-480p',
+                                  'video-v3-flash-720p', 'wan-3-480', 'seedance-2.5'})
+        self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
+        self.page.model_combo.setCurrentText('seedance-2.5')
+        self.assertIn('协议待确认', self.page.model_hint.text())
+        self.assertFalse(self.page.generate_button.isEnabled())
         self.page.model_combo.setCurrentText('wan-3-480')
         self.assertEqual([self.page.duration_combo.itemData(i) for i in range(self.page.duration_combo.count())], list(range(5, 31)))
         self.assertEqual(self.page.duration_combo.currentData(), 5)
@@ -165,10 +168,101 @@ class ReplicaPageTests(unittest.TestCase):
                 self.assertEqual(self.repository.get(identity)['model'], 'wan-3-480')
                 self.assertEqual(self.repository.get(identity)['duration'], duration)
 
-        pending_index = self.page.model_combo.findData('wan-3.0')
-        self.assertGreaterEqual(pending_index, 0)
-        self.assertFalse(self.page.model_combo.items[pending_index].isEnabled)
+        self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
         self.service.submit.assert_not_called()
+
+    def test_model_labels_and_tooltips_are_exact_ids_after_catalog_refresh(self):
+        self._new()
+        snapshot = replica_catalog()
+        snapshot['video-v3']['pricing_text'] = '测试计费信息'
+        snapshot['video-v3']['display_name'] = '用于测试的显示名称'
+        self.page.set_catalog(snapshot)
+        for index in range(self.page.model_combo.count()):
+            with self.subTest(model=self.page.model_combo.itemData(index)):
+                model = self.page.model_combo.itemData(index)
+                self.assertEqual(self.page.model_combo.itemText(index), model)
+                self.assertNotIn(' · ', self.page.model_combo.itemText(index))
+                self.assertNotIn('计费未提供', self.page.model_combo.itemText(index))
+                self.assertNotIn('协议待确认', self.page.model_combo.itemText(index))
+                self.page.model_combo.setCurrentIndex(index)
+                self.assertEqual(self.page.model_combo.toolTip(), model)
+        self.page.model_combo.setCurrentText('video-v3-flash-720p')
+        self.page.retranslate_ui()
+        self.assertEqual(self.page.model_combo.currentText(), 'video-v3-flash-720p')
+        self.assertEqual(self.page.model_combo.itemText(
+            self.page.model_combo.currentIndex()), 'video-v3-flash-720p')
+        self.assertEqual(self.page.resolution_combo.currentData(), '720p')
+
+    def test_removed_wan_project_keeps_materials_and_requires_explicit_model_reselection(self):
+        identity = self._new()
+        self._materials()
+        self.page.prompt_edit.setPlainText('保留镜头节奏与商品纹理')
+        self.page.notes_edit.setPlainText('保留原项目备注')
+        self.page.save_project()
+        self.page.show_projects()
+        self.repository.update(identity, model='wan-3.0', ratio='1:1', duration=20,
+                               resolution='720p')
+        before = self.repository.get(identity)
+        self.page.open_project(identity)
+        self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
+        self.assertEqual(self.page.model_combo.currentIndex(), -1)
+        self.assertEqual(self.page.model_hint.text(), '该模型已不再支持，请重新选择模型')
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertEqual(self.page.product_images, before['product_images'])
+        self.assertEqual(self.page.reference_video_path, before['reference_video_path'])
+        self.assertEqual(self.page.prompt_edit.toPlainText(), before['prompt'])
+        self.assertEqual(self.page.notes_edit.toPlainText(), before['notes'])
+        self.page.save_project()
+        self.page.set_catalog(replica_catalog())
+        self.assertEqual(self.page.model_combo.currentIndex(), -1)
+        self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
+        self.page.retranslate_ui()
+        self.assertEqual(self.page.model_combo.currentIndex(), -1)
+        self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
+        self.assertEqual(self.page.model_hint.text(), '该模型已不再支持，请重新选择模型')
+        self.page.submit_generation()
+        self.service.submit.assert_not_called()
+        self.assertEqual(self.page.message_label.text(), '该模型已不再支持，请重新选择模型')
+        for key in ('model', 'ratio', 'duration', 'resolution', 'product_images',
+                    'reference_video_path', 'prompt', 'notes'):
+            self.assertEqual(self.repository.get(identity)[key], before[key])
+        self.page.model_combo.setCurrentText('wan-3-480')
+        self.assertTrue(self.page.generate_button.isEnabled())
+        self.assertEqual(self.page.resolution_combo.currentData(), '480p')
+        self.page.save_project()
+        self.assertEqual(self.repository.get(identity)['model'], 'wan-3-480')
+        self.assertEqual(self.repository.get(identity)['product_images'], before['product_images'])
+
+    def test_project_card_model_field_uses_original_id(self):
+        model = 'video-v2-480P（按秒计费）'
+        self.repository.create(title='模型名称展示', model=model)
+        self.page.refresh_projects()
+        labels = self.page._card_widgets[0].findChildren(replica_page.QLabel)
+        matching = [label for label in labels if label.text() == model]
+        self.assertEqual(len(matching), 1)
+        self.assertEqual(matching[0].toolTip(), model)
+
+    def test_submitted_removed_wan_project_keeps_snapshot_without_dropdown_entry(self):
+        project = self.repository.create(title='旧版已提交项目', model='wan-3.0',
+                                         prompt='已提交的复刻要求', ratio='1:1',
+                                         duration=20, resolution='720p')
+        self.repository.update(project['id'], _internal=True, status='processing',
+                               task_id='historical-wan-task')
+        self.page.open_project(project['id'])
+        self.page.set_catalog(replica_catalog())
+        self.page.retranslate_ui()
+        self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
+        self.assertEqual(self.page.model_combo.currentIndex(), -1)
+        self.assertEqual(self.page.model_hint.text(), '该模型已不再支持，请重新选择模型')
+        self.assertFalse(self.page.model_combo.isEnabled())
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertEqual(self.page.duration_combo.currentData(), 20)
+        self.assertEqual(self.page.ratio_combo.currentData(), '1:1')
+        self.assertEqual(self.page.resolution_combo.currentData(), '720p')
+        self.assertIn('historical-wan-task', self.page.task_id_label.text())
+        self.page.submit_generation()
+        self.service.submit.assert_not_called()
+        self.assertEqual(self.repository.get(project['id'])['model'], 'wan-3.0')
 
     def test_prompt_unicode_count_overflow_preserves_text_and_prevents_submission(self):
         self._new()

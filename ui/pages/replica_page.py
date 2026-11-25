@@ -305,8 +305,12 @@ class _ProjectCard(QFrame):
         meta.setWordWrap(True)
         layout.addWidget(meta)
         model = QLabel(project.get('model') or tr('尚未选择模型'), self)
+        model.setObjectName('replicaProjectModel')
+        model.setTextFormat(Qt.PlainText)
         model.setWordWrap(True)
         model.setMinimumWidth(0)
+        model.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        model.setToolTip(project.get('model') or '')
         layout.addWidget(model)
         layout.addStretch(1)
         actions = WrapLayout(spacing=px(6))
@@ -598,12 +602,23 @@ class ReplicaPage(QWidget):
         self.service.catalog = self._catalog
         if self.current_project_id:
             project = self.repository.get(self.current_project_id) or {}
-            if project.get('task_id') or project.get('status') not in {'draft', 'failed'}:
+            if not selected or project.get('task_id') or project.get('status') not in {'draft', 'failed'}:
                 selected = project.get('model') or selected
-        records = replica_model_records(self._catalog)
-        self.model_combo.set_models(records, selected, keep_missing=bool(selected and self.current_project_id))
+        self._set_model_choices(selected)
         self._model_changed()
         self._loading = loading
+
+    def _set_model_choices(self, selected):
+        removed = str(selected or '').strip().casefold() == 'wan-3.0'
+        self.model_combo.set_models(replica_model_records(self._catalog), selected,
+                                    keep_missing=bool(selected and self.current_project_id and not removed),
+                                    plain=True)
+        if removed:
+            blocker = QSignalBlocker(self.model_combo)
+            self.model_combo.setCurrentIndex(-1)
+            self.model_combo.setText(tr('请选择模型'))
+            self.model_combo.setToolTip('')
+            del blocker
 
     def refresh_catalog(self, *_):
         try:
@@ -625,6 +640,8 @@ class ReplicaPage(QWidget):
                                 else tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
         if model and not caps.get('enabled', False):
             self.model_hint.setText(_safe_error(caps.get('reason') or tr('该模型暂不可提交，请同步模型目录。')))
+        if not model and project and str(project.get('model') or '').strip().casefold() == 'wan-3.0':
+            self.model_hint.setText(tr('该模型已不再支持，请重新选择模型'))
         self._prompt_changed()
         self._update_editable()
 
@@ -663,8 +680,7 @@ class ReplicaPage(QWidget):
         self.notes_edit.setPlainText(project.get('notes') or '')
         self.language_combo.setCurrentIndex(max(0, self.language_combo.findData(project.get('language') or 'zh-CN')))
         selected = project.get('model') or self.model_combo.currentText()
-        self.model_combo.set_models(replica_model_records(self._catalog), selected,
-                                    keep_missing=bool(selected))
+        self._set_model_choices(selected)
         self._model_changed()
         for combo, key in ((self.ratio_combo, 'ratio'), (self.duration_combo, 'duration'), (self.resolution_combo, 'resolution')):
             index = combo.findData(project.get(key))
@@ -1048,8 +1064,8 @@ class ReplicaPage(QWidget):
             preview.play_button.setText(tr('播放'))
             preview._update_metadata()
         selected = self.model_combo.currentText()
-        self.model_combo.retranslate_ui()
-        self.model_combo.setCurrentText(selected)
+        project = self.repository.get(self.current_project_id) if self.current_project_id else None
+        self._set_model_choices(selected or (project or {}).get('model', ''))
         self._model_changed()
         self._rebuild_images()
         self._prompt_changed()

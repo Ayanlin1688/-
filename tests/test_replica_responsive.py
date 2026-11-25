@@ -1,5 +1,6 @@
 """Replica cards and editor reflow at Windows interface scales."""
 import unittest
+from unittest.mock import patch
 
 from PyQt5.QtCore import QPoint
 from PyQt5.QtWidgets import QBoxLayout
@@ -132,6 +133,55 @@ class ReplicaResponsiveTests(unittest.TestCase):
                 preview = self.page.reference_preview.grab().toImage()
                 self.assertNotEqual(preview.pixelColor(8, preview.height() // 2).rgba(),
                                     preview.pixelColor(0, 0).rgba())
+
+    def test_plain_model_menu_and_long_id_tooltip_stay_inside_viewport(self):
+        self.fixture._new()
+        model = 'video-v2-480P（按秒计费）'
+        combo = self.page.model_combo
+        combo.setCurrentText(model)
+        for scale in ('1.0', '1.5', '1.75'):
+            reset_interface_scaling(self.app)
+            apply_interface_scale(self.app, FakeScreen(), scale)
+            self.page.refresh_interface_scale()
+            for size in ((1024, 768), (1366, 768), (1920, 1080)):
+                with self.subTest(scale=scale, size=size):
+                    self.page.resize(*size)
+                    flush_layout(self.app, self.page)
+                    scroll = self.page.body_scroll
+                    scroll.ensureWidgetVisible(combo, 0, 0)
+                    flush_layout(self.app, self.page)
+                    self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertLessEqual(combo.width(), scroll.viewport().width())
+                    self.assertEqual(combo.itemText(combo.currentIndex()), model)
+                    self.assertEqual(combo.toolTip(), model)
+                    with patch('qfluentwidgets.components.widgets.menu.getCurrentScreenGeometry',
+                               return_value=self.page.frameGeometry()):
+                        combo._showComboMenu()
+                    self.app.processEvents()
+                    try:
+                        menu = combo.dropMenu
+                        self.assertIsNotNone(menu)
+                        menu.aniManager.ani.setCurrentTime(menu.aniManager.ani.duration())
+                        window_left = self.page.mapToGlobal(QPoint()).x()
+                        window_right = window_left + self.page.width() - 1
+                        self.assertGreaterEqual(menu.geometry().left(), window_left)
+                        self.assertLessEqual(menu.geometry().right(), window_right)
+                        self.assertLessEqual(menu.width(), self.page.width())
+                        self.assertEqual(
+                            [action.text() for action in menu.actions()],
+                            [combo.itemData(index) for index in range(combo.count())],
+                        )
+                        self.assertTrue(all(action.toolTip() == action.text()
+                                            for action in menu.actions()))
+                    finally:
+                        combo._closeComboMenu()
+                        self.app.processEvents()
+        combo.setMaximumWidth(px(120))
+        flush_layout(self.app, self.page)
+        self.assertNotEqual(combo.text(), model)
+        self.assertEqual(combo.toolTip(), model)
+        self.assertEqual(combo.currentText(), model)
+        self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
 
 
 if __name__ == '__main__':

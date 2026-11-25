@@ -51,7 +51,18 @@ class _ModelMenu(ComboBoxMenu):
         description = owner.descriptions.get(action.text(), '')
         action.setToolTip(description)
         super().addAction(action)
-        self.view.item(self.view.count() - 1).setToolTip(description)
+        item = self.view.item(self.view.count() - 1)
+        item.setToolTip(description)
+        if owner._plain:
+            margins = self.layout().contentsMargins()
+            available = max(80, owner.window().width() - margins.left() - margins.right())
+            size = item.sizeHint()
+            size.setWidth(min(size.width(), available))
+            item.setSizeHint(size)
+            self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.view.setTextElideMode(Qt.ElideRight)
+            self.view.adjustSize()
+            self.adjustSize()
 
 
 class ModelComboBox(ComboBox):
@@ -59,6 +70,7 @@ class ModelComboBox(ComboBox):
         self.descriptions = {}
         self._display_text = ''
         self._compact = {}
+        self._plain = False
         super().__init__(parent)
         self.setMinimumWidth(0)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -95,11 +107,12 @@ class ModelComboBox(ComboBox):
 
     def _update_tooltip(self, *_):
         text = self.itemText(self.currentIndex())
-        self.setToolTip(text + '\n' + self.descriptions.get(text, ''))
+        self.setToolTip(text if self._plain else text + '\n' + self.descriptions.get(text, ''))
 
-    def set_models(self, records, selected=None, automatic=False, keep_missing=False):
+    def set_models(self, records, selected=None, automatic=False, keep_missing=False, plain=False):
         records = records if isinstance(records, dict) else {}
-        self._last_models = (records, selected, automatic, keep_missing)
+        self._last_models = (records, selected, automatic, keep_missing, plain)
+        self._plain = plain
         selected = self.currentText() if selected is None else selected
         selected = resolve_model_id(selected, records)
         blocker = QSignalBlocker(self)
@@ -110,15 +123,17 @@ class ModelComboBox(ComboBox):
         if automatic:
             self.addItem(tr('自动识别 / 工作台默认'), userData='')
         for model, record in records.items():
-            label = model_label(record)
-            self._compact[label] = compact_model_label(record)
+            label = model if plain else model_label(record)
+            self._compact[label] = model if plain else compact_model_label(record)
             self.addItem(label, userData=model)
             self.setItemEnabled(self.count()-1, usable(record))
-            self.descriptions[label] = translate_text(
+            self.descriptions[label] = model if plain else translate_text(
                 record.get('description') or record.get('display_name') or model)
         if selected and selected not in records and keep_missing:
-            self.addItem(selected + ' · ' + tr('已下架'), userData=selected)
+            self.addItem(selected if plain else selected + ' · ' + tr('已下架'), userData=selected)
             self.setItemEnabled(self.count()-1, False)
+            if plain:
+                self.descriptions[selected] = selected
         index = self.findData(selected)
         if index < 0 or (not keep_missing and not self.items[index].isEnabled):
             index = next((i for i, item in enumerate(self.items) if item.isEnabled), -1)
@@ -133,9 +148,9 @@ class ModelComboBox(ComboBox):
         cached = getattr(self, '_last_models', None)
         if not cached:
             return
-        records, selected, automatic, keep_missing = cached
+        records, selected, automatic, keep_missing, plain = cached
         try:
-            self.set_models(dict(records), selected, automatic=automatic, keep_missing=keep_missing)
+            self.set_models(dict(records), selected, automatic=automatic, keep_missing=keep_missing, plain=plain)
         except Exception:
             pass
 

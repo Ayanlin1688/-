@@ -44,6 +44,36 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         self.assertFalse(capabilities_for('MiniMax-H3', {})['enabled'])
         self.assertIn('协议待确认', capabilities_for('future-model')['reason'])
 
+    def test_removed_wan_30_never_enters_replica_lists_even_with_confirmed_metadata(self):
+        detail = dict(durations=[5, 10, 20], resolutions=['720p'], ratios=['9:16'],
+                      max_images=10, max_videos=5, max_audios=5)
+        confirmed = _record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})
+        for record in (directory('wan-3.0')['wan-3.0'], confirmed):
+            with self.subTest(record=record):
+                snapshot = directory('wan-3-480', 'video-v3')
+                snapshot['wan-3.0'] = record
+                self.assertNotIn('wan-3.0', replica_models(snapshot))
+                self.assertNotIn('wan-3.0', replica_model_records(snapshot))
+                result = capabilities_for('wan-3.0', snapshot)
+                self.assertFalse(result['enabled'])
+                self.assertFalse(result['visible'])
+                self.assertEqual(result['reason'], '该模型已不再支持，请重新选择模型')
+
+    def test_removed_wan_30_rejects_old_projects_and_payloads_without_mutation(self):
+        project = dict(model='wan-3.0', prompt='复刻商品镜头', duration=20, ratio='9:16',
+                       resolution='720p', reference_video_path='local-reference.mp4',
+                       product_images=['local-product.png'])
+        before = deepcopy(project)
+        for catalog in (None, {}, directory('wan-3.0')):
+            with self.subTest(catalog=catalog):
+                with self.assertRaisesRegex(ValueError, '^该模型已不再支持，请重新选择模型$'):
+                    validate_project(project, catalog, check_files=False)
+                with self.assertRaisesRegex(ValueError, '^该模型已不再支持，请重新选择模型$'):
+                    build_payload('wan-3.0', '复刻商品镜头', ['https://reference.invalid/image'],
+                                  ['https://reference.invalid/video'],
+                                  dict(duration=20, ratio='9:16', resolution='720p'), catalog)
+                self.assertEqual(project, before)
+
     def test_fixed_replica_whitelist_parameters(self):
         cases = (
             ('MiniMax-H3', tuple(range(4, 16)), ('768p', '1080p', '2K', '4K'), (9, 3, 3)),
@@ -70,7 +100,7 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
                 self.assertEqual(result['max_product_images'], 6)
 
     def test_conditional_models_remain_visible_until_real_capabilities_are_confirmed(self):
-        models = ('wan-3.0', 'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5')
+        models = ('seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5')
         snapshot = directory(*models)
         self.assertEqual(replica_models(snapshot), [])
         records = replica_model_records(snapshot)
@@ -79,11 +109,11 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
             self.assertFalse(records[model]['protocol_known'])
             self.assertIn('协议待确认', records[model]['description'])
             self.assertFalse(capabilities_for(model, snapshot)['enabled'])
-        partial = _record_from_upstream({'id': 'wan-3.0', 'capabilities': {'audio': True}})
+        partial = _record_from_upstream({'id': 'seedance-2.5', 'capabilities': {'audio': True}})
         self.assertEqual(partial['capability_source'], 'upstream')
-        self.assertFalse(capabilities_for('wan-3.0', {'wan-3.0': partial})['enabled'])
+        self.assertFalse(capabilities_for('seedance-2.5', {'seedance-2.5': partial})['enabled'])
         partial['max_videos'] = 0
-        self.assertEqual(replica_model_records({'wan-3.0': partial}), {})
+        self.assertEqual(replica_model_records({'seedance-2.5': partial}), {})
 
     def test_wan_480_v3_contract_has_fixed_parameters_and_reference_limits(self):
         snapshot = directory('wan-3-480')
@@ -165,7 +195,7 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
     def test_confirmed_conditional_models_use_actual_directory_values(self):
         detail = dict(durations=[5, 10, 20], resolutions=['1080p'], ratios=['9:16'],
                       max_images=9, max_videos=3, max_audios=3, audio=False, seed=False)
-        for model in ('wan-3.0', 'seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5'):
+        for model in ('seedance-2.5', 'seedance2.5', 'sd-2.5', 'sd2.5'):
             with self.subTest(model=model):
                 snapshot = {model: _record_from_upstream({'id': model, 'capabilities': detail})}
                 caps = capabilities_for(model, snapshot)
@@ -190,40 +220,40 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
     def test_confirmed_optional_audio_and_seed_keep_v3_field_validation(self):
         detail = dict(durations=[20], resolutions=['1080p'], ratios=['9:16'],
                       max_images=9, max_videos=3, max_audios=3, audio=True, seed=True)
-        snapshot = {'wan-3.0': _record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})}
+        snapshot = {'seedance-2.5': _record_from_upstream({'id': 'seedance-2.5', 'capabilities': detail})}
         images = ['https://reference.invalid/image']
         videos = ['https://reference.invalid/video']
         params = dict(duration=20, ratio='9:16', resolution='1080p', generate_audio=True, seed='4294967295')
-        _, payload = build_payload('wan-3.0', '复刻商品镜头', images, videos, params, snapshot)
+        _, payload = build_payload('seedance-2.5', '复刻商品镜头', images, videos, params, snapshot)
         self.assertEqual(payload['seed'], 4294967295)
         self.assertIs(payload['generate_audio'], True)
         for changes in ({'generate_audio': 'true'}, {'seed': True}, {'seed': -1}, {'seed': 4294967296}):
             with self.subTest(changes=changes):
                 with self.assertRaises(ValueError):
-                    build_payload('wan-3.0', '复刻商品镜头', images, videos, dict(params, **changes), snapshot)
+                    build_payload('seedance-2.5', '复刻商品镜头', images, videos, dict(params, **changes), snapshot)
         detail.update(audio=False, seed=False)
-        snapshot = {'wan-3.0': _record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})}
-        _, payload = build_payload('wan-3.0', '复刻商品镜头', images, videos, params, snapshot)
+        snapshot = {'seedance-2.5': _record_from_upstream({'id': 'seedance-2.5', 'capabilities': detail})}
+        _, payload = build_payload('seedance-2.5', '复刻商品镜头', images, videos, params, snapshot)
         self.assertNotIn('generate_audio', payload)
         self.assertNotIn('seed', payload)
 
     def test_conditional_optional_fields_require_explicit_evidence(self):
         detail = dict(durations=[20], resolutions=['1080p'], ratios=['9:16'],
                       max_images=9, max_videos=3, max_audios=3)
-        record = _record_from_upstream({'id': 'wan-3.0', 'capabilities': detail})
+        record = _record_from_upstream({'id': 'seedance-2.5', 'capabilities': detail})
         self.assertIs(record['audio'], True)
         self.assertIs(record['seed'], True)
         self.assertNotIn('audio', record['capability_fields'])
         self.assertNotIn('seed', record['capability_fields'])
-        for entry in (record, dict(id='wan-3.0', kind='video', family='video-v3',
+        for entry in (record, dict(id='seedance-2.5', kind='video', family='video-v3',
                                   capabilities=detail, audio=True, seed=True)):
             with self.subTest(entry=entry):
-                snapshot = {'wan-3.0': entry}
-                caps = capabilities_for('wan-3.0', snapshot)
+                snapshot = {'seedance-2.5': entry}
+                caps = capabilities_for('seedance-2.5', snapshot)
                 self.assertTrue(caps['enabled'])
                 self.assertFalse(caps['supports_audio'])
                 self.assertFalse(caps['supports_seed'])
-                _, payload = build_payload('wan-3.0', '复刻商品镜头',
+                _, payload = build_payload('seedance-2.5', '复刻商品镜头',
                     ['https://reference.invalid/image'], ['https://reference.invalid/video'],
                     dict(duration=20, ratio='9:16', resolution='1080p', generate_audio=True, seed=42), snapshot)
                 self.assertNotIn('generate_audio', payload)
@@ -232,11 +262,11 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
     def test_conditional_proof_can_use_nested_metadata_but_never_invent_directory_entries(self):
         detail = dict(durations=[5], resolutions=['720p'], ratios=['16:9'],
                       max_images=6, max_videos=1, max_audios=0)
-        record = dict(id='wan-3.0', kind='video', family='video-v3', available=True,
+        record = dict(id='seedance-2.5', kind='video', family='video-v3', available=True,
                       protocol_known=True, capabilities=detail)
-        self.assertTrue(capabilities_for('wan-3.0', {'wan-3.0': record})['enabled'])
-        self.assertFalse(capabilities_for('wan-3.0', {})['enabled'])
-        self.assertFalse(capabilities_for('wan-3.0')['enabled'])
+        self.assertTrue(capabilities_for('seedance-2.5', {'seedance-2.5': record})['enabled'])
+        self.assertFalse(capabilities_for('seedance-2.5', {})['enabled'])
+        self.assertFalse(capabilities_for('seedance-2.5')['enabled'])
 
     def test_flash_and_wan_reference_limits_are_enforced_before_schema_generation(self):
         image = ['https://reference.invalid/image']
