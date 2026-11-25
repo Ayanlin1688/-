@@ -790,8 +790,8 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
         self.assertGreater(image.pixelColor(1, 1).alpha(), 0)
         self.window._interactive_move_resize(False)
         self.assertEqual((self.window.windowOpacity(), self.window._window_margin, self.window._window_radius), before)
-        self.assertEqual(self.window.minimumWidth(), 960)
-        self.assertEqual(self.window.minimumHeight(), 600)
+        self.assertEqual(self.window.minimumWidth(), 800)
+        self.assertEqual(self.window.minimumHeight(), 560)
 
     def test_blur_off_still_paints_original_gradient(self):
         expensive, tint = PaintProbe(), PaintProbe()

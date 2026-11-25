@@ -127,14 +127,15 @@ class WindowResizeTests(unittest.TestCase):
         self.assertTrue(child is table or table.isAncestorOf(child))
         self.assertEqual(self.window._resize_hit_test(point), 17)
 
-    def test_minimum_size_remains_960_by_600_at_large_interface_scale(self):
+    def test_minimum_size_remains_800_by_560_at_large_interface_scale(self):
         self.config.config['appearance']['ui_scale'] = '1.6'
         self.window.apply_appearance()
         self.window.resize(800, 400)
         flush_layout(self.app, self.window)
-        self.assertEqual(self.window.minimumSize(), QSize(960, 600))
-        self.assertEqual(self.window.size(), QSize(960, 600))
-        self.assertEqual(self.window._resize_hit_test(QPoint(945, 585)), 17)
+        self.assertEqual(self.window.minimumSize(), QSize(800, 560))
+        self.assertEqual(self.window.size(), QSize(800, 560))
+        corner = QPoint(self.window.width() - 15, self.window.height() - 15)
+        self.assertEqual(self.window._resize_hit_test(corner), 17)
 
     def test_maximized_fullscreen_and_disabled_resize_have_no_hot_zones(self):
         for state in (Qt.WindowMaximized, Qt.WindowFullScreen, Qt.WindowMinimized):

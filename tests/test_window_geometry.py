@@ -26,7 +26,7 @@ class WindowGeometryTests(unittest.TestCase):
     def setUp(self):
         reset_interface_scaling(self.app)
         self.addCleanup(reset_interface_scaling, self.app)
-        # offscreen 的默认 800×600 屏幕不足最低布局尺寸；正常放置用明确工作区。
+        # 使用明确工作区，让正常窗口的居中和缩放结果保持稳定。
         self.available = QRect(0, 0, 1920, 1040)
         work_area = patch('PyQt5.QtGui.QScreen.availableGeometry', return_value=self.available)
         work_area.start()
@@ -83,21 +83,21 @@ class WindowGeometryTests(unittest.TestCase):
         for width, height in ((400, 300), (100, 100), (1, 1)):
             with self.subTest(size=(width, height)):
                 window = self.create_window(dict(x=available.left(), y=available.top(), w=width, h=height, maximized=0))
-                self.assertEqual(window.width(), min(960, available.width()))
-                self.assertEqual(window.height(), min(600, available.height()))
+                self.assertEqual(window.width(), min(800, available.width()))
+                self.assertEqual(window.height(), min(560, available.height()))
 
     def test_tiny_work_area_preserves_minimum_size_and_centers_overflow(self):
         available = QRect(-800, 40, 800, 500)
         with patch('PyQt5.QtGui.QScreen.availableGeometry', return_value=available):
             window = self.create_window()
-            self.assertEqual(window.minimumSize(), QSize(960, 600))
-            self.assertEqual(window.size(), QSize(960, 600))
+            self.assertEqual(window.minimumSize(), QSize(800, 560))
+            self.assertEqual(window.size(), QSize(800, 560))
             self.assertLessEqual((window.geometry().center() - available.center()).manhattanLength(), 2)
             window.show()
             self.app.processEvents()
             window.on_interface_scale_committed(1.0, 1.75)
-            self.assertEqual(window.minimumSize(), QSize(960, 600))
-            self.assertEqual(window.size(), QSize(960, 600))
+            self.assertEqual(window.minimumSize(), QSize(800, 560))
+            self.assertEqual(window.size(), QSize(800, 560))
             self.assertLessEqual((window.geometry().center() - available.center()).manhattanLength(), 2)
 
     def test_invalid_saved_geometry_has_a_safe_centered_fallback(self):

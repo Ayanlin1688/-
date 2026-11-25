@@ -31,6 +31,7 @@ from .line_routing import resolve_line
 from .model_catalog import family_for
 from .video_downloader import VideoDownloader, safe_filename
 from .video_capabilities import capabilities, validate_media_file
+from .video_prompt_limits import prompt_limit_for
 
 
 TASK_STATUSES = ('pending', 'running', 'downloading', 'succeeded', 'failed', 'cancelled')
@@ -382,11 +383,14 @@ class ManualVideoManager:
     def prepare_tasks(self, prompt, model, mode='text', ratio='9:16', output_size='',
                       duration=5, count=1, refs=None, reference_images=None,
                       reference_videos=None, reference_audios=None):
-        if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 5000:
-            raise ValueError('画面描述不能为空且不能超过 5000 个字符')
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError('画面描述不能为空')
         model = str(model or '').strip()
         if not model:
             raise ValueError('请选择视频生成模型')
+        prompt_limit = prompt_limit_for(model)
+        if len(prompt) > prompt_limit:
+            raise ValueError(f'{model} 提示词不能超过{prompt_limit}字')
         if mode not in ('text', 'reference'):
             raise ValueError('生成模式无效')
         catalog = self._video_catalog()

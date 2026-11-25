@@ -879,6 +879,65 @@ class ManualVideoTests(unittest.TestCase):
             result = self.manager.run_tasks([task], event)[0]
         self.assertEqual(result['status'], 'cancelled')
 
+    def test_h3_prompt_limit_boundaries(self):
+        for length in (6999, 7000):
+            with self.subTest(length=length):
+                prompt = '中' * length
+                task = self.manager.prepare_tasks(prompt, 'MiniMax-H3')[0]
+                self.assertEqual(task['prompt'], prompt)
+        count_before = self.store.count()
+        with mock.patch('core.manual_video.ApiClient') as api_client:
+            with self.assertRaises(ValueError) as caught:
+                self.manager.prepare_tasks('中' * 7001, 'MiniMax-H3')
+        self.assertEqual(str(caught.exception), 'MiniMax-H3 提示词不能超过7000字')
+        self.assertEqual(self.store.count(), count_before)
+        api_client.assert_not_called()
+
+    def test_other_video_families_prompt_limit_boundaries(self):
+        models = (
+            'video-v1', 'video-v2', 'video-v3', 'video-v3-flash-480p',
+            'video-v3-1080P（按条计费）', 'muse', 'muse（按秒计费）',
+            'wan-3.0', 'wan-3-480', 'grok-imagine-1.5-video',
+            'seedance-2.5',
+        )
+        for model in models:
+            duration = 10 if model == 'muse（按秒计费）' else 5
+            for length in (19999, 20000):
+                with self.subTest(model=model, length=length):
+                    prompt = '文' * length
+                    task = self.manager.prepare_tasks(prompt, model, duration=duration)[0]
+                    self.assertEqual(task['prompt'], prompt)
+            with self.subTest(model=model, length=20001):
+                count_before = self.store.count()
+                with mock.patch('core.manual_video.ApiClient') as api_client:
+                    with self.assertRaises(ValueError) as caught:
+                        self.manager.prepare_tasks('文' * 20001, model, duration=duration)
+                self.assertEqual(str(caught.exception), f'{model} 提示词不能超过20000字')
+                self.assertEqual(self.store.count(), count_before)
+                api_client.assert_not_called()
+
+    def test_prompt_unicode_count_preserves_whitespace_and_non_bmp_emoji(self):
+        for model, limit in (('MiniMax-H3', 7000), ('video-v3', 20000)):
+            with self.subTest(model=model):
+                prompt = '\n' + '中😀\n' * ((limit - 2) // 3)
+                prompt += ' ' * (limit - len(prompt))
+                self.assertEqual(len(prompt), limit)
+                task = self.manager.prepare_tasks(prompt, model)[0]
+                self.assertEqual(task['prompt'], prompt)
+                with self.assertRaisesRegex(ValueError, f'不能超过{limit}字'):
+                    self.manager.prepare_tasks(prompt + '😀', model)
+
+    def test_invalid_or_blank_prompt_creates_no_task(self):
+        with mock.patch('core.manual_video.ApiClient') as api_client:
+            for prompt in ('', ' \n\t ', None, 123):
+                with self.subTest(prompt=prompt):
+                    with self.assertRaises(ValueError) as caught:
+                        self.manager.prepare_tasks(prompt, 'video-v3')
+                    self.assertEqual(str(caught.exception), '画面描述不能为空')
+        self.assertEqual(self.store.count(), 0)
+        self.assertEqual(self.callbacks, [])
+        api_client.assert_not_called()
+
     def test_overlapping_batches_preserve_manager_cancellation(self):
         """A completed batch must not clear cancellation for a sibling batch."""
         first_task = self._tasks()[0]

@@ -91,7 +91,7 @@ class MainWindow(FluentWindow):
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(asset_path('app.ico'))))
         self.resize(1400, 900)
-        self.setMinimumSize(960, 600)
+        self.setMinimumSize(800, 560)
         self._setup_pages()
         self.stackedWidget.setAnimationEnabled(False)
         self.page_transition = PageTransition(self.stackedWidget)
@@ -228,8 +228,8 @@ class MainWindow(FluentWindow):
                     candidate = QRect(*values)
                     if not candidate.isValid():
                         raise ValueError('invalid geometry')
-                    candidate.setWidth(max(960, candidate.width()))
-                    candidate.setHeight(max(600, candidate.height()))
+                    candidate.setWidth(max(self.minimumWidth(), candidate.width()))
+                    candidate.setHeight(max(self.minimumHeight(), candidate.height()))
                     matches = [(screen, candidate.intersected(screen.availableGeometry())) for screen in screens]
                     matches = [(screen, intersection) for screen, intersection in matches
                                if intersection.width() >= 120 and intersection.height() >= 80]

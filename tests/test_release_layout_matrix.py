@@ -1,4 +1,4 @@
-"""Release geometry checks: preserve columns, font size and scroll access."""
+"""Release geometry checks for responsive layouts, fonts and scroll access."""
 import os
 import unittest
 from unittest.mock import patch
@@ -29,7 +29,7 @@ from ui.scaling import apply_interface_scale
 from ui.theme import apply_ui_mode
 from ui.tokens import px
 
-SIZES = ((1366, 768), (1280, 800), (1600, 900), (1920, 1080), (1024, 700))
+SIZES = ((1366, 768), (1280, 800), (1600, 900), (1920, 1080), (1024, 768), (1024, 700))
 SCALES = ('1.0', '1.25', '1.5', '1.75')
 
 
@@ -48,6 +48,8 @@ class ReleaseLayoutMatrixTests(unittest.TestCase):
             for scale in SCALES:
                 reset_interface_scaling(self.app)
                 apply_interface_scale(self.app, FakeScreen(), scale)
+                if kind == 'video':
+                    page.refresh_interface_scale()
                 for theme in ('light', 'dark'):
                     apply_ui_mode(theme)
                     (page._refresh_colors if kind == 'ecommerce' else page.refresh_colors)()
@@ -71,22 +73,39 @@ class ReleaseLayoutMatrixTests(unittest.TestCase):
                                 if kind == 'image':
                                     self.assertEqual(right.width(), px(480))
                                     self.assertGreaterEqual(left.width(), px(640))
-                                else:
+                                elif scroll.viewport().width() >= px(1280):
                                     self.assertEqual(left.width(), px(372))
                                     self.assertGreaterEqual(right.width(), px(640))
-                            self.assertEqual(layout.direction(), QBoxLayout.LeftToRight)
-                            self.assertLess(left.geometry().right(), right.x())
-                            self.assertAlmostEqual(left.y(), right.y(), delta=1)
+                            stacked = kind == 'video' and scroll.viewport().width() < px(1280)
+                            if stacked:
+                                self.assertEqual(layout.direction(), QBoxLayout.TopToBottom)
+                                self.assertLess(left.geometry().bottom(), right.y())
+                                self.assertAlmostEqual(left.x(), right.x(), delta=1)
+                                self.assertAlmostEqual(left.width(), right.width(), delta=1)
+                            else:
+                                self.assertEqual(layout.direction(), QBoxLayout.LeftToRight)
+                                self.assertLess(left.geometry().right(), right.x())
+                                self.assertAlmostEqual(left.y(), right.y(), delta=1)
                             self.assertTrue(left.isVisible())
                             self.assertTrue(right.isVisible())
-                            # Reach the right column without moving it below the form.
                             scroll.ensureWidgetVisible(target, 0, 0)
                             flush_layout(self.app, page)
                             center = target.mapTo(scroll.viewport(), target.rect().center())
                             self.assertGreaterEqual(center.x(), 0)
                             self.assertLess(center.x(), scroll.viewport().width())
-                            overflow = scroll.widget().width() - scroll.viewport().width()
-                            self.assertEqual(scroll.horizontalScrollBar().maximum(), max(0, overflow))
+                            if kind == 'video':
+                                self.assertLessEqual(scroll.widget().width(), scroll.viewport().width())
+                                self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
+                                self.assertTrue(page.body_content.rect().contains(left.geometry()))
+                                self.assertTrue(page.body_content.rect().contains(right.geometry()))
+                                scroll.ensureWidgetVisible(page.history_next_button, 0, 0)
+                                flush_layout(self.app, page)
+                                history_center = page.history_next_button.mapTo(
+                                    scroll.viewport(), page.history_next_button.rect().center())
+                                self.assertTrue(scroll.viewport().rect().contains(history_center))
+                            else:
+                                overflow = scroll.widget().width() - scroll.viewport().width()
+                                self.assertEqual(scroll.horizontalScrollBar().maximum(), max(0, overflow))
         finally:
             fixture.tearDown()
             reset_interface_scaling(self.app)

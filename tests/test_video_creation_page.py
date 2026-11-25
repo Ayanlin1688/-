@@ -12,7 +12,10 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtWidgets import QApplication, QBoxLayout, QFrame, QToolButton, QAbstractButton, QCheckBox
+from PyQt5.QtWidgets import (
+    QApplication, QBoxLayout, QFrame, QToolButton, QAbstractButton, QCheckBox,
+    QDialog, QLabel, QPlainTextEdit,
+)
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtTest import QTest
 from PyQt5.QtCore import QObject, Qt, pyqtSignal
@@ -761,10 +764,12 @@ class VideoCreationPageTests(unittest.TestCase):
                     flush_layout(self.app, self.page)
                     buttons = self.page.duration_buttons
                     self.assertEqual([button.text() for button in buttons], ['5秒', '10秒', '15秒'])
-                    self.assertEqual(self.page.settings_body.parentWidget().width(), px(372))
-                    self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
-                    self.assertGreaterEqual(self.page.body_content.width(), self.page.body_scroll.viewport().width())
-                    self.assertEqual(self.page.right_column.minimumWidth(), px(640))
+                    wide = self.page.body_scroll.viewport().width() >= px(1280)
+                    self.assertEqual(self.page.body_layout.direction(),
+                                     QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+                    self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertLessEqual(self.page.settings_body.parentWidget().width(),
+                                         self.page.body_scroll.viewport().width())
                     self.assertLess(self.page.duration_spin.geometry().bottom(), buttons[0].geometry().top())
                     self.assertLessEqual(max(button.width() for button in buttons) - min(button.width() for button in buttons), 1)
                     for index, button in enumerate(buttons):
@@ -913,6 +918,121 @@ class VideoCreationPageTests(unittest.TestCase):
         self.app.processEvents()
         self.assertFalse(self.page.generate_button.isEnabled())
 
+    def test_model_prompt_boundaries_preserve_text_and_reject_before_manager_creation(self):
+        self._use_models(['MiniMax-H3', 'video-v3'])
+        for model, limit in (('MiniMax-H3', 7000), ('video-v3', 20000)):
+            self.page.model_combo.setCurrentIndex(self.page.model_combo.findData(model))
+            for length in (limit - 1, limit, limit + 1):
+                with self.subTest(model=model, length=length):
+                    prompt = '中' * length
+                    self.page.prompt_edit.setPlainText(prompt)
+                    self.assertEqual(self.page.prompt_edit.toPlainText(), prompt)
+                    self.assertEqual(self.page.prompt_count_label.text(),
+                                     f'当前 {length} / {limit} 字')
+                    self.assertEqual(self.page.generate_button.isEnabled(), length <= limit)
+                    if length == limit:
+                        self.assertEqual(self.page.prompt_limit_hint.text(), '已达到该模型上限')
+                    if length > limit:
+                        message = f'{model} 提示词不能超过{limit}字'
+                        self.assertEqual(self.page.prompt_limit_hint.text(), message)
+                        with patch.object(self.page, '_warning') as warning, \
+                                patch.object(self.page, '_manager_instance') as manager:
+                            self.assertFalse(self.page.submit_generation())
+                        warning.assert_called_once_with(message)
+                        manager.assert_not_called()
+
+    def test_prompt_counter_tracks_unicode_paste_empty_and_model_changes(self):
+        self._use_models(['video-v3', 'MiniMax-H3'])
+        self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('video-v3'))
+        self.page.prompt_edit.clear()
+        self.assertEqual(self.page.prompt_count_label.text(), '当前 0 / 20000 字')
+        prompt = '中文🙂\n全角Ａ'
+        self.assertEqual(len(prompt), 7)
+        self.app.clipboard().setText(prompt)
+        self.page.prompt_edit.paste()
+        self.assertEqual(self.page.prompt_edit.toPlainText(), prompt)
+        self.assertEqual(self.page.prompt_count_label.text(), '当前 7 / 20000 字')
+        self.page.prompt_edit.setPlainText('字' * 8000)
+        self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('MiniMax-H3'))
+        self.assertEqual(self.page.prompt_edit.toPlainText(), '字' * 8000)
+        self.assertEqual(self.page.prompt_count_label.text(), '当前 8000 / 7000 字')
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('video-v3'))
+        self.assertEqual(self.page.prompt_count_label.text(), '当前 8000 / 20000 字')
+        self.assertTrue(self.page.generate_button.isEnabled())
+        self.page.prompt_edit.clear()
+        self.assertEqual(self.page.prompt_count_label.text(), '当前 0 / 20000 字')
+        self.assertFalse(self.page.generate_button.isEnabled())
+
+    def test_unknown_video_protocol_keeps_twenty_thousand_limit_and_blocks_submission(self):
+        self._use_models(['future-motion'])
+        self.page.prompt_edit.setPlainText('字' * 20000)
+        self.assertEqual(self.page.prompt_count_label.text(), '当前 20000 / 20000 字')
+        self.assertEqual(len(self.page.prompt_edit.toPlainText()), 20000)
+        self.assertIn('协议待确认', self.page.model_combo.currentText())
+        self.assertFalse(self.page.generate_button.isEnabled())
+        with patch.object(self.page, '_warning') as warning, \
+                patch.object(self.page, '_manager_instance') as manager:
+            self.assertFalse(self.page.submit_generation())
+        warning.assert_called_once_with('模型提交协议尚未确认，无法提交')
+        manager.assert_not_called()
+
+    def test_submit_preserves_original_unicode_prompt_including_whitespace(self):
+        prompt = ' \n中文🙂\n '
+        self.page.prompt_edit.setPlainText(prompt)
+        self.assertEqual(self.page.prompt_count_label.text(), f'当前 {len(prompt)} / 20000 字')
+        with patch('ui.pages.video_creation_page._SubmitWorker.start') as start, \
+                patch.object(self.page, '_manager_instance'):
+            self.assertTrue(self.page.submit_generation())
+        start.assert_called_once_with()
+        self.assertEqual(self.page._worker.kwargs['prompt'], prompt)
+
+    def test_expanded_prompt_uses_same_limit_counter_and_preserves_oversized_paste(self):
+        self._use_models(['MiniMax-H3', 'video-v3'])
+        for model, limit in (('MiniMax-H3', 7000), ('video-v3', 20000)):
+            with self.subTest(model=model):
+                self.page.model_combo.setCurrentIndex(self.page.model_combo.findData(model))
+                self.page.prompt_edit.setPlainText('原始画面描述')
+                visited = []
+
+                def edit_dialog(dialog):
+                    visited.append(dialog)
+                    self.assertEqual(dialog.objectName(), 'videoPromptDialog')
+                    editor = dialog.findChild(QPlainTextEdit, 'videoExpandedPromptEdit')
+                    counter = dialog.findChild(QLabel, 'videoExpandedPromptCount')
+                    hint = dialog.findChild(QLabel, 'videoExpandedPromptHint')
+                    save = dialog.findChild(QAbstractButton, 'videoExpandedPromptSave')
+                    self.assertIsNotNone(editor)
+                    self.assertIsNotNone(counter)
+                    self.assertIsNotNone(hint)
+                    self.assertIsNotNone(save)
+                    self.assertEqual(counter.text(), f'当前 6 / {limit} 字')
+                    editor.clear()
+                    self.assertEqual(counter.text(), f'当前 0 / {limit} 字')
+                    oversized = '🙂' * (limit + 1)
+                    self.app.clipboard().setText(oversized)
+                    editor.paste()
+                    self.assertEqual(editor.toPlainText(), oversized)
+                    self.assertEqual(counter.text(), f'当前 {limit + 1} / {limit} 字')
+                    self.assertEqual(hint.text(), f'{model} 提示词不能超过{limit}字')
+                    self.assertFalse(save.isEnabled())
+                    save.click()
+                    self.assertEqual(self.page.prompt_edit.toPlainText(), '原始画面描述')
+                    editor.setPlainText('字' * limit)
+                    self.assertEqual(counter.text(), f'当前 {limit} / {limit} 字')
+                    self.assertEqual(hint.text(), '已达到该模型上限')
+                    self.assertTrue(save.isEnabled())
+                    save.click()
+                    return QDialog.Accepted
+
+                with patch('ui.pages.video_creation_page.QDialog.exec_', new=edit_dialog), \
+                        patch.object(self.page, '_manager_instance') as manager:
+                    self.page._expand_prompt()
+                self.assertEqual(len(visited), 1)
+                self.assertEqual(self.page.prompt_edit.toPlainText(), '字' * limit)
+                self.assertEqual(self.page.prompt_count_label.text(), f'当前 {limit} / {limit} 字')
+                manager.assert_not_called()
+
     def test_prompt_copy_and_preview_state_rendering(self):
         self.page.prompt_edit.setPlainText('A moving camera')
         self.page._copy_prompt()
@@ -966,13 +1086,15 @@ class VideoCreationPageTests(unittest.TestCase):
         self.page._load_history_record({'local_id': 'running-1', 'status': 'running',
                                         'progress': 35, 'prompt': 'running prompt'})
         self.assertEqual(self.page.preview_stack.currentIndex(), 1)
+        prompt = '  重试提示词🙂\n镜头缓缓推进\n '
         self.page._load_history_record({'local_id': 'failed-1', 'status': 'failed',
-                                        'prompt': 'retry this prompt', 'error': '请求失败'})
+                                        'prompt': prompt, 'error': '请求失败'})
         self.assertEqual(self.page.preview_stack.currentIndex(), 3)
         self.assertEqual(self.page.preview_failed.text(), '请求失败')
         with patch.object(self.page, 'submit_generation', return_value=True) as submit:
             self.page._retry_current()
-        self.assertEqual(self.page.prompt_edit.toPlainText(), 'retry this prompt')
+        self.assertEqual(self.page.prompt_edit.toPlainText(), prompt)
+        self.assertEqual(self.page.prompt_count_label.text(), f'当前 {len(prompt)} / 20000 字')
         submit.assert_called_once_with()
 
     def test_text_mode_does_not_submit_reference_assets(self):
@@ -1132,34 +1254,151 @@ class VideoCreationPageTests(unittest.TestCase):
         return sum(isinstance(self.page.history_layout.itemAt(index).widget(), _HistoryRow)
                    for index in range(self.page.history_layout.count()))
 
-    def test_narrow_layout_keeps_columns_with_horizontal_scroll(self):
-        self.page.resize(1000, 900)
-        self.app.processEvents()
-        self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
-        self.assertGreater(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
-        self.page.resize(1440, 900)
-        self.app.processEvents()
-        self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
-
-    def test_wide_layout_keeps_settings_column_visible_and_stable_across_scales(self):
+    def test_narrow_layout_stacks_settings_preview_and_history_without_horizontal_scroll(self):
+        for width in (800, 1024):
+            with self.subTest(width=width):
+                self.page.resize(width, 768)
+                flush_layout(self.app, self.page)
+                self.assertEqual(self.page.body_layout.direction(), QBoxLayout.TopToBottom)
+                self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+                self.assertGreaterEqual(self.page.right_column.geometry().top(),
+                                        self.page.left_column.geometry().bottom())
+                self.assertAlmostEqual(self.page.left_column.width(),
+                                       self.page.right_column.width(), delta=2)
+                self.assertGreater(self.page.body_scroll.verticalScrollBar().maximum(), 0)
+                self.page.body_scroll.ensureWidgetVisible(self.page.generate_button)
+                flush_layout(self.app, self.page)
+                center = self.page.generate_button.mapTo(
+                    self.page.body_scroll.viewport(), self.page.generate_button.rect().center())
+                self.assertTrue(self.page.body_scroll.viewport().rect().contains(center))
         self.page.resize(1440, 900)
         flush_layout(self.app, self.page)
         self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
-        self.assertGreater(self.page.left_column.width(), 0)
-        self.assertEqual(self.page.left_column.width(), px(372))
-        self.assertGreater(self.page.right_column.width(), self.page.left_column.width())
-        self.assertLessEqual(self.page.left_column.geometry().right(), self.page.right_column.geometry().left())
+        self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
 
+    def test_responsive_window_matrix_keeps_controls_and_preview_inside_cards_at_all_scales(self):
         for scale in ('1.0', '1.25', '1.5', '1.75'):
-            with self.subTest(scale=scale):
-                apply_interface_scale(self.app, FakeScreen(), scale)
-                self.page.resize(1000, 900) if scale == '1.75' else self.page.resize(px(1440), px(900))
-                flush_layout(self.app, self.page)
-                if scale == '1.75':
-                    self.assertGreater(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
-                    self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
+            apply_interface_scale(self.app, FakeScreen(), scale)
+            for size in ((1024, 768), (1366, 768), (1920, 1080)):
+                with self.subTest(scale=scale, size=size):
+                    self.page.resize(*size)
+                    flush_layout(self.app, self.page)
+                    wide = self.page.body_scroll.viewport().width() >= px(1280)
+                    self.assertEqual(self.page.body_layout.direction(),
+                                     QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+                    self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
                     self.assertGreater(self.page.left_column.width(), 0)
                     self.assertLessEqual(self.page.left_column.width(), self.page.body_content.width())
+                    if wide:
+                        self.assertLessEqual(self.page.left_column.geometry().right(),
+                                             self.page.right_column.geometry().left())
+                    else:
+                        self.assertGreaterEqual(self.page.right_column.geometry().top(),
+                                                self.page.left_column.geometry().bottom())
+                    for control in (self.page.model_combo, self.page.prompt_edit,
+                                    self.page.generate_button, self.page.history_page_label,
+                                    self.page.history_prev_button, self.page.history_next_button):
+                        self.assertTrue(control.parentWidget().rect().contains(control.geometry()),
+                                        control.objectName() or type(control).__name__)
+                    self.assertGreaterEqual(self.page.generate_button.width(),
+                                            self.page.generate_button.fontMetrics().horizontalAdvance(
+                                                self.page.generate_button.text()) + px(16))
+                    for ratio in ('9:16', '16:9', '1:1'):
+                        self.page.ratio_combo.setCurrentText(ratio)
+                        flush_layout(self.app, self.page)
+                        area = self.page.preview_area
+                        self.assertTrue(area.parentWidget().rect().contains(area.geometry()))
+                        width, height = map(int, ratio.split(':'))
+                        self.assertAlmostEqual(area.width() / area.height(), width / height, delta=.02)
+
+    def test_narrow_high_scale_layout_with_long_sku_history_and_reference_media(self):
+        model = 'video-v3-1080P（按条计费）'
+        self._use_models([model, 'video-v3（限时低价渠道）'])
+        self.page.model_combo.setCurrentIndex(self.page.model_combo.findData(model))
+        self.page.prompt_edit.setPlainText(('中文长提示词，镜头平稳推进，保留🙂与换行。\n' * 200).strip())
+        self.page._set_mode('reference')
+        with patch('ui.pages.video_creation_page.QMediaPlayer', _ReferencePlayerFixture):
+            self._add_media('videos', '很长的参考视频名称用于检查小屏缩放后播放与删除按钮仍完整可见.mp4')
+            self._add_media('audios', '中文旁白与背景音乐参考素材名称用于验证省略提示.wav')
+        self.page._media_rows['videos'][0].set_transcode_status('已压缩至 199.8 MB')
+        records = [
+            dict(local_id=f'long-history-{index}',
+                 prompt=('很长的历史画面描述，包含中文、全角字符Ａ与🙂，检查历史文本换行。\n' * 40),
+                 prompt_name=f'历史记录{index} ' + '很长的画面描述用于检查历史内容与操作按钮之间没有重叠' * 4,
+                 model=model if index % 2 else 'video-v3（限时低价渠道）',
+                 status=status, duration=30, output_size='1080p', created_at=1700000000 + index)
+            for index, status in enumerate(
+                ('succeeded', 'failed', 'running', 'downloading', 'pending', 'succeeded', 'failed'))
+        ]
+        store = Mock()
+        store.list.return_value = records
+        self.page._history_store = lambda: store
+        self.page.refresh_history()
+        self.assertEqual(self._rendered_history_rows(), 5)
+
+        for scale in ('1.5', '1.75'):
+            apply_interface_scale(self.app, FakeScreen(), scale)
+            for width in (800, 1024, 1366):
+                with self.subTest(scale=scale, width=width):
+                    self.page.resize(width, 768)
+                    flush_layout(self.app, self.page)
+                    self.assertEqual(self.page.width(), width)
+                    self.assertEqual(self.page.body_layout.direction(), QBoxLayout.TopToBottom)
+                    self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+                    self.assertEqual(self.page.model_combo.currentData(), model)
+                    self.assertEqual(self.page.prompt_edit.toPlainText().count('🙂'), 200)
+                    self.assertTrue(self.page.model_combo.parentWidget().rect().contains(
+                        self.page.model_combo.geometry()))
+                    self.assertTrue(self.page.history_caption.parentWidget().rect().contains(
+                        self.page.history_caption.geometry()))
+
+                    rows = [self.page.history_layout.itemAt(index).widget()
+                            for index in range(self.page.history_layout.count())
+                            if isinstance(self.page.history_layout.itemAt(index).widget(), _HistoryRow)]
+                    self.assertEqual(len(rows), 5)
+                    for row in rows:
+                        prompt = row.findChild(QLabel, 'videoHistoryPrompt')
+                        meta = row.findChild(QLabel, 'videoHistoryMeta')
+                        actions = [row.findChild(ToolButton, name) for name in
+                                   ('videoHistoryRegenerate', 'videoHistoryFolder', 'videoHistoryDelete')]
+                        self.assertIn(row.record['model'], meta.text())
+                        self.assertTrue(self.page.history_list.rect().contains(row.geometry()))
+                        for control in (prompt, meta, row.status, *actions):
+                            self.assertTrue(row.rect().contains(control.geometry()), control.objectName())
+                        self.assertLess(prompt.geometry().right(), row.status.x())
+                        self.assertLess(meta.geometry().right(), row.status.x())
+                        for left, right in zip((row.status, *actions), actions):
+                            self.assertLess(left.geometry().right(), right.x())
+                        self.assertGreaterEqual(row.status.width(),
+                                                row.status.fontMetrics().horizontalAdvance(row.status.text()))
+
+                    for kind in ('videos', 'audios'):
+                        row = self.page._media_rows[kind][0]
+                        controls = (row.name_label, row.meta_label, row.play_button, row.remove_button)
+                        self.assertEqual(row.name_label.toolTip(), Path(row.path).name)
+                        for control in controls:
+                            self.assertTrue(row.rect().contains(control.geometry()), control.objectName())
+                        for left, right in zip(controls, controls[1:]):
+                            self.assertLess(left.geometry().right(), right.x())
+                        self.page.body_scroll.ensureWidgetVisible(row)
+                        flush_layout(self.app, self.page)
+                        center = row.play_button.mapTo(self.page.body_scroll.viewport(),
+                                                       row.play_button.rect().center())
+                        self.assertTrue(self.page.body_scroll.viewport().rect().contains(center))
+
+                    self.page.body_scroll.ensureWidgetVisible(self.page.history_next_button)
+                    flush_layout(self.app, self.page)
+                    center = self.page.history_next_button.mapTo(
+                        self.page.body_scroll.viewport(), self.page.history_next_button.rect().center())
+                    self.assertTrue(self.page.body_scroll.viewport().rect().contains(center))
+                    self.assertTrue(self.page.history_next_button.isEnabled())
+                    self.page.history_next_button.click()
+                    flush_layout(self.app, self.page)
+                    self.assertEqual(self._rendered_history_rows(), 2)
+                    self.assertEqual(self.page.history_page_label.text(), '第 6-7 条，共 7 条')
+                    self.page.history_prev_button.click()
+                    flush_layout(self.app, self.page)
+                    self.assertEqual(self._rendered_history_rows(), 5)
 
 
     def test_reference_uses_shared_lightbox_and_preview_is_balanced(self):

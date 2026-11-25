@@ -48,6 +48,7 @@ from core.media_transcode import (MAX_REFERENCE_BYTES, TranscodeCancelled,
                                   ffmpeg_binary)
 from core.model_catalog import builtin_models, classify_model, normalize_model_id, family_for
 from core.model_parameters import model_options
+from core.video_prompt_limits import prompt_limit_for
 from .. import materials
 from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import catalog_snapshot
@@ -572,6 +573,9 @@ class _HistoryRow(QFrame):
 
     def __init__(self, record, parent=None):
         super().__init__(parent); self.record = dict(record or {}); self.setObjectName('videoHistoryRow')
+        # Pagination creates rows at the active scale, so keep their px geometry
+        # under one owner when the interface scale changes again.
+        self.setProperty('studioManagedScale', True)
         self.setCursor(Qt.PointingHandCursor); self.setMinimumHeight(px(64))
         layout = QHBoxLayout(self); layout.setContentsMargins(px(8), px(6), px(8), px(6)); layout.setSpacing(px(8))
         thumb = QLabel(self); thumb.setObjectName('videoHistoryThumb'); thumb.setFixedSize(px(64), px(40)); thumb.setAlignment(Qt.AlignCenter); thumb.setText(tr('视频')); layout.addWidget(thumb)
@@ -584,6 +588,9 @@ class _HistoryRow(QFrame):
             stamp = str(created or '').replace('T', ' ')[:16]
         meta = QLabel(' · '.join(filter(None, [stamp, f"{self.record.get('duration', '')}s" if self.record.get('duration') else '', str(self.record.get('output_size') or ''), str(self.record.get('model') or '')])), self); meta.setObjectName('videoHistoryMeta'); text_box.addWidget(meta)
         layout.addLayout(text_box, 1)
+        meta.setWordWrap(True)
+        meta.setMinimumWidth(0)
+        meta.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         status_text = {'pending': tr('等待中'), 'running': tr('生成中'), 'processing': tr('生成中'), 'downloading': tr('下载中'), 'succeeded': tr('已完成'), 'completed': tr('已完成'), 'failed': tr('失败'), 'cancelled': tr('已取消')}
         self.status = QLabel(status_text.get(str(self.record.get('status') or '').lower(), tr('等待中')), self); self.status.setObjectName('videoHistoryStatus'); layout.addWidget(self.status)
         actions = (
@@ -593,6 +600,18 @@ class _HistoryRow(QFrame):
         )
         for icon, signal, name, tooltip in actions:
             button = ToolButton(icon, self); button.setObjectName(name); button.setIconSize(QSize(px(16), px(16))); button.setFixedSize(px(30), px(30)); button.setToolTip(tooltip); button.clicked.connect(lambda _=False, s=signal: s.emit(self.record)); layout.addWidget(button)
+        self._refresh_style()
+
+    def refresh_interface_scale(self):
+        self.setMinimumHeight(px(64))
+        self.layout().setContentsMargins(px(8), px(6), px(8), px(6))
+        self.layout().setSpacing(px(8))
+        self.layout().itemAt(1).layout().setSpacing(px(2))
+        self.findChild(QLabel, 'videoHistoryThumb').setFixedSize(px(64), px(40))
+        self.findChild(QLabel, 'videoHistoryPrompt').setMaximumHeight(px(34))
+        for button in self.findChildren(ToolButton):
+            button.setFixedSize(px(30), px(30))
+            button.setIconSize(QSize(px(16), px(16)))
         self._refresh_style()
 
     def retranslate_ui(self):
@@ -791,16 +810,30 @@ class VideoCreationPage(QWidget):
     def busy(self): return self.has_running_workers()
 
     def _build_ui(self):
-        self.setMinimumWidth(0); root = scrollable_body(self); self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded); self.body_content.setMinimumWidth(0); self.body_content.installEventFilter(self)
+        self.setMinimumWidth(0)
+        root = scrollable_body(self)
+        self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.body_content.setMinimumWidth(0)
+        self.body_content.installEventFilter(self)
+        self.body_scroll.viewport().installEventFilter(self)
         root.setContentsMargins(px(26), px(16), px(26), px(20)); root.setSpacing(px(16))
-        header = QHBoxLayout(); title_box = QVBoxLayout(); title_box.setSpacing(px(4)); self.title_label = TitleLabel(tr('视频创作'), self); self.title_label.setProperty('studioTitleSize', 20); self.caption_label = QLabel(tr('把想法写成画面，从这里开始。'), self); self.caption_label.setObjectName('videoCreationCaption'); title_box.addWidget(self.title_label); title_box.addWidget(self.caption_label); header.addLayout(title_box); header.addStretch(1)
+        header = self.header_layout = QBoxLayout(QBoxLayout.LeftToRight); title_box = QVBoxLayout(); title_box.setSpacing(px(4)); self.title_label = TitleLabel(tr('视频创作'), self); self.title_label.setProperty('studioTitleSize', 20); self.caption_label = QLabel(tr('把想法写成画面，从这里开始。'), self); self.caption_label.setWordWrap(True); self.caption_label.setObjectName('videoCreationCaption'); title_box.addWidget(self.title_label); title_box.addWidget(self.caption_label); header.addLayout(title_box, 1)
         self.workspace_link = PushButton(FIF.DOCUMENT, tr('AI 视频工作台'), self); self.workspace_link.setObjectName('videoWorkspaceLink'); self.workspace_link.clicked.connect(self.navigate_workspace.emit); header.addWidget(self.workspace_link); root.addLayout(header)
         self.body_layout = QBoxLayout(QBoxLayout.LeftToRight); self.body_layout.setSpacing(px(24));
         self.left_column = QWidget(self); self.left_column.setMinimumWidth(0); self.left_column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); left = QVBoxLayout(self.left_column); left.setContentsMargins(0, 0, 0, 0); left.setSpacing(px(12)); left.addWidget(self._build_settings_card(), 1); self.body_layout.addWidget(self.left_column, 0)
-        self.right_column = QWidget(self); self.right_column.setMinimumWidth(0); self.right_column.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred); right = QVBoxLayout(self.right_column); right.setContentsMargins(0, 0, 0, 0); right.setSpacing(px(12)); right.addWidget(self._build_preview_card(), 2); right.addWidget(self._build_history_card(), 1); self.body_layout.addWidget(self.right_column, 1); root.addLayout(self.body_layout, 1); self._fit_columns()
+        self.right_column = QWidget(self); self.right_column.setMinimumWidth(0); self.right_column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); right = QVBoxLayout(self.right_column); right.setContentsMargins(0, 0, 0, 0); right.setSpacing(px(12)); right.addWidget(self._build_preview_card(), 2); right.addWidget(self._build_history_card(), 1); self.body_layout.addWidget(self.right_column, 1); root.addLayout(self.body_layout)
+        for combo in (self.model_combo, self.ratio_combo, self.output_size_combo):
+            combo.setMinimumWidth(0)
+            combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        for label in (self.settings_caption, self.preview_caption, self.history_caption,
+                      self.history_detail_hint, self.progress_label, self.progress_model_label):
+            label.setWordWrap(True)
+            label.setMinimumWidth(0)
+        root.addStretch(1)
+        self._fit_columns()
 
     def _build_settings_card(self):
-        card = _VideoCard('videoCreationSettingsCard', self.left_column); card.setMinimumWidth(0); card.setMaximumWidth(px(372)); card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); layout = QVBoxLayout(card); layout.setContentsMargins(px(16), px(16), px(16), px(16)); layout.setSpacing(px(12))
+        card = self.settings_card = _VideoCard('videoCreationSettingsCard', self.left_column); card.setMinimumWidth(0); card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); layout = QVBoxLayout(card); layout.setContentsMargins(px(16), px(16), px(16), px(16)); layout.setSpacing(px(12))
         head = QHBoxLayout(); text = QVBoxLayout(); self.settings_title = StrongBodyLabel(tr('🎬 创作设置'), card); self.settings_caption = QLabel(tr('选择模型，描述你的画面'), card); text.addWidget(self.settings_title); text.addWidget(self.settings_caption); head.addLayout(text, 1); self.settings_toggle = QToolButton(card); self.settings_toggle.setText('⌃'); self.settings_toggle.setCheckable(True); self.settings_toggle.setChecked(True); self.settings_toggle.clicked.connect(self._toggle_settings); head.addWidget(self.settings_toggle); layout.addLayout(head)
         self.settings_body = QWidget(card); body = QVBoxLayout(self.settings_body); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(px(12));
         layout.setAlignment(Qt.AlignTop); body.setAlignment(Qt.AlignTop)
@@ -809,6 +842,15 @@ class VideoCreationPage(QWidget):
         self.mode_label = QLabel(tr('⚙ 生成模式'), self.settings_body); body.addWidget(self.mode_label); mode_row = QHBoxLayout(); self.text_mode_button = PushButton(tr('文生视频'), self.settings_body); self.text_mode_button.setCheckable(True); self.text_mode_button.setChecked(True); self.reference_mode_button = PushButton(tr('参考素材'), self.settings_body); self.reference_mode_button.setCheckable(True); mode_row.addWidget(self.text_mode_button); mode_row.addWidget(self.reference_mode_button); self.text_mode_button.clicked.connect(lambda: self._set_mode('text')); self.reference_mode_button.clicked.connect(lambda: self._set_mode('reference')); body.addLayout(mode_row)
         desc_row = QHBoxLayout(); self.prompt_label = QLabel(tr('📝 画面描述'), self.settings_body); desc_row.addWidget(self.prompt_label); desc_row.addStretch(1); self.expand_prompt_button = QToolButton(self.settings_body); self.expand_prompt_button.setText('⤢'); self.expand_prompt_button.setToolTip(tr('放大')); self.copy_prompt_button = QToolButton(self.settings_body); self.copy_prompt_button.setText('⧉'); self.copy_prompt_button.setToolTip(tr('复制')); desc_row.addWidget(self.expand_prompt_button); desc_row.addWidget(self.copy_prompt_button); body.addLayout(desc_row)
         self.prompt_edit = QPlainTextEdit(self.settings_body); self.prompt_edit.setObjectName('videoPromptEdit'); self.description_edit = self.prompt_edit; self.prompt_edit.setPlaceholderText(tr('描述你要生成的视频画面（例如：光束掠过湿润的赛博朋克街道，镜头平稳推进，雨水从黑色风衣滴落...）')); self.prompt_edit.setFixedHeight(px(150)); self.prompt_edit.textChanged.connect(self._prompt_text_changed); body.addWidget(self.prompt_edit); self.expand_prompt_button.clicked.connect(self._expand_prompt); self.copy_prompt_button.clicked.connect(self._copy_prompt)
+        self.prompt_count_label = QLabel(self.settings_body)
+        self.prompt_count_label.setObjectName('videoPromptCount')
+        self.prompt_count_label.setWordWrap(True)
+        body.addWidget(self.prompt_count_label)
+        self.prompt_limit_hint = QLabel(self.settings_body)
+        self.prompt_limit_hint.setObjectName('videoPromptLimitHint')
+        self.prompt_limit_hint.setWordWrap(True)
+        self.prompt_limit_hint.hide()
+        body.addWidget(self.prompt_limit_hint)
         self.reference_panel = self._build_reference_panel(self.settings_body); body.addWidget(self.reference_panel)
         self.parameters_panel = self._build_parameters_panel(self.settings_body); body.addWidget(self.parameters_panel)
         self.generate_button = PrimaryPushButton(FIF.PLAY, tr('▶ 生成视频 ×1'), self.settings_body); self.generate_button.setObjectName('videoGenerateButton'); self.generate_button.setFixedHeight(px(44)); self.generate_button.clicked.connect(self.submit_generation); body.addWidget(self.generate_button); body.addStretch(1); layout.addWidget(self.settings_body); self._set_mode('text'); return card
@@ -856,7 +898,10 @@ class VideoCreationPage(QWidget):
         panel = QFrame(parent); panel.setObjectName('videoGenerationParameters'); layout = QVBoxLayout(panel); layout.setContentsMargins(px(12), px(10), px(12), px(10)); layout.setSpacing(px(8))
         title_row = QHBoxLayout(); self.parameters_title = StrongBodyLabel(tr('生成参数'), panel); title_row.addWidget(self.parameters_title); title_row.addStretch(1); self.parameters_toggle = QToolButton(panel); self.parameters_toggle.setObjectName('videoParametersToggle'); self.parameters_toggle.setText('⌃'); self.parameters_toggle.setToolTip(tr('收起')); self.parameters_toggle.setCheckable(True); self.parameters_toggle.setChecked(True); self.parameters_toggle.clicked.connect(self._toggle_parameters); title_row.addWidget(self.parameters_toggle); layout.addLayout(title_row)
         self.parameters_content = QWidget(panel); content = QVBoxLayout(self.parameters_content); content.setContentsMargins(0, 0, 0, 0); content.setSpacing(px(8))
-        duration_row = QHBoxLayout(); self.duration_label = QLabel(tr('⏱ 渲染时长'), self.parameters_content); duration_row.addWidget(self.duration_label); self.duration_spin = QSpinBox(self.parameters_content); self.duration_spin.setObjectName('videoDurationSpin'); self.duration_spin.setRange(4, 15); self.duration_spin.setValue(5); self.duration_spin.valueChanged.connect(self._duration_changed); duration_row.addWidget(self.duration_spin); self.duration_range_label = QLabel('', self.parameters_content); duration_row.addWidget(self.duration_range_label); duration_row.addStretch(1); content.addLayout(duration_row)
+        duration_row = QHBoxLayout(); self.duration_label = QLabel(tr('⏱ 渲染时长'), self.parameters_content); duration_row.addWidget(self.duration_label); self.duration_spin = QSpinBox(self.parameters_content); self.duration_spin.setObjectName('videoDurationSpin'); self.duration_spin.setRange(4, 15); self.duration_spin.setValue(5); self.duration_spin.valueChanged.connect(self._duration_changed); duration_row.addWidget(self.duration_spin); duration_row.addStretch(1); content.addLayout(duration_row)
+        self.duration_range_label = QLabel('', self.parameters_content)
+        self.duration_range_label.setWordWrap(True)
+        content.addWidget(self.duration_range_label)
         # 快捷按钮只由 _rebuild_duration_buttons 创建。初始化时不要先放一套
         # 默认按钮，否则模型首次刷新时 deleteLater 可能在 Windows 上留下残影。
         duration_shortcuts = self.duration_shortcuts = QGridLayout()
@@ -942,18 +987,34 @@ class VideoCreationPage(QWidget):
 
     def resizeEvent(self, event): super().resizeEvent(event); self._fit_columns()
     def eventFilter(self, watched, event):
-        if watched is getattr(self, 'body_content', None) and event.type() == QEvent.Resize: self._fit_columns()
+        if event.type() == QEvent.Resize and watched in (
+                getattr(self, 'body_content', None), self.body_scroll.viewport()):
+            self._fit_columns()
         return super().eventFilter(watched, event)
 
     def _fit_columns(self):
-        self.body_content.setMinimumWidth(px(372 + 640 + 24 + 52))
-        self.body_layout.setSpacing(px(24))
-        self.body_layout.setDirection(QBoxLayout.LeftToRight)
-        self.left_column.setFixedWidth(px(372))
-        self.left_column.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
-        self.right_column.setMinimumWidth(px(640))
-        self.right_column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.body_layout.invalidate(); self.updateGeometry(); QTimer.singleShot(0, self._update_preview_geometry)
+        if not hasattr(self, 'body_layout') or getattr(self, '_fitting_columns', False):
+            return
+        self._fitting_columns = True
+        try:
+            width = self.body_scroll.viewport().width()
+            wide = width >= px(1280)
+            self.body_content.setMinimumWidth(0)
+            self.body_layout.setSpacing(px(24) if wide else px(16))
+            self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+            self.header_layout.setDirection(QBoxLayout.TopToBottom if width < px(600) else QBoxLayout.LeftToRight)
+            self.left_column.setMinimumWidth(px(372) if wide else 0)
+            self.left_column.setMaximumWidth(px(372) if wide else 16777215)
+            self.left_column.setSizePolicy(QSizePolicy.Fixed if wide else QSizePolicy.Expanding, QSizePolicy.Preferred)
+            self.right_column.setMinimumWidth(0)
+            self.right_column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            self.body_layout.setStretch(0, 0)
+            self.body_layout.setStretch(1, 1 if wide else 0)
+            self.body_layout.invalidate()
+            self.updateGeometry()
+            QTimer.singleShot(0, self._update_preview_geometry)
+        finally:
+            self._fitting_columns = False
 
     def _update_preview_geometry(self):
         if not hasattr(self, 'preview_area') or not self.preview_area.parentWidget():
@@ -970,7 +1031,11 @@ class VideoCreationPage(QWidget):
         if self.preview_stack.currentIndex() == 2 and self.video_widget is not None and not self.video_widget._image.isNull():
             ratio = self.video_widget._image.width() / self.video_widget._image.height()
         card = self.preview_area.parentWidget()
-        available_width = max(px(1), card.contentsRect().width() - px(32))
+        margins = self.body_content.layout().contentsMargins()
+        column_width = self.body_scroll.viewport().width() - margins.left() - margins.right()
+        if self.body_layout.direction() == QBoxLayout.LeftToRight:
+            column_width -= self.left_column.width() + self.body_layout.spacing()
+        available_width = max(1, min(card.contentsRect().width(), column_width) - px(32))
         # Base the budget on the viewport, not the card's previous height:
         # the card includes this fixed-size preview and would feed back into
         # its own next measurement. Extra form content remains scrollable.
@@ -1494,22 +1559,37 @@ class VideoCreationPage(QWidget):
 
     def _count_changed(self, value): self.generate_button.setText(tr('▶ 生成视频 ×{n}').format(n=int(value))); self._update_form_state()
     def _prompt_text_changed(self):
-        text = self.prompt_edit.toPlainText()
-        if len(text) > 5000:
-            blocker = QSignalBlocker(self.prompt_edit)
-            self.prompt_edit.setPlainText(text[:5000])
-            cursor = self.prompt_edit.textCursor()
-            cursor.movePosition(cursor.End)
-            self.prompt_edit.setTextCursor(cursor)
-            del blocker
         self._update_form_state()
+
+    def _prompt_limit_message(self, model):
+        return tr('{model} 提示词不能超过{limit}字').format(
+            model=model or tr('当前模型'), limit=prompt_limit_for(model))
+
+    def _refresh_prompt_feedback(self, editor, count_label, hint):
+        model = str(self.model_combo.currentData() or '')
+        count = len(editor.toPlainText())
+        limit = prompt_limit_for(model)
+        count_label.setText(tr('当前 {count} / {limit} 字').format(count=count, limit=limit))
+        message = ''
+        if count > limit:
+            message = self._prompt_limit_message(model)
+        elif count == limit:
+            message = tr('已达到该模型上限')
+        hint.setText(message)
+        hint.setVisible(bool(message))
+        color = _color('video_creation_error') if count > limit else _color('video_creation_muted')
+        count_label.setStyleSheet('color:%s;' % color)
+        hint.setStyleSheet('color:%s;' % color)
+        return count <= limit
+
     def _update_form_state(self):
         uploading = self._upload_worker is not None or self._compress_worker is not None
         failed_upload = self.mode == 'reference' and self._retry_upload is not None
-        valid = bool(self.prompt_edit.toPlainText().strip()) and len(self.prompt_edit.toPlainText()) <= 5000 and bool(self.model_combo.currentData())
+        within_limit = self._refresh_prompt_feedback(self.prompt_edit, self.prompt_count_label, self.prompt_limit_hint)
+        valid = bool(self.prompt_edit.toPlainText().strip()) and within_limit and bool(self.model_combo.currentData())
         supported = self._model_supported()
         self.generate_button.setEnabled(valid and supported and not uploading and not failed_upload)
-        self.generate_button.setToolTip('' if supported else self._unsupported_model_message())
+        self.generate_button.setToolTip(self.prompt_limit_hint.text() if not within_limit else ('' if supported else self._unsupported_model_message()))
         self.model_combo.setEnabled(not uploading)
         for kind, button in (('videos', self.reference_videos_button), ('audios', self.reference_audios_button)):
             limit = (self._capabilities or {}).get('max_' + kind, 0)
@@ -1541,7 +1621,41 @@ class VideoCreationPage(QWidget):
         return tr('当前模型不支持视频提交，请同步模型或更换模型')
 
     def _expand_prompt(self):
-        dialog = QDialog(self); dialog.setWindowTitle(tr('放大画面描述')); dialog.resize(px(640), px(420)); layout = QVBoxLayout(dialog); editor = QPlainTextEdit(dialog); editor.setPlainText(self.prompt_edit.toPlainText()); layout.addWidget(editor); save = PrimaryPushButton(tr('保存'), dialog); save.clicked.connect(lambda: (self.prompt_edit.setPlainText(editor.toPlainText()), dialog.accept())); layout.addWidget(save); dialog.exec_()
+        dialog = QDialog(self)
+        dialog.setObjectName('videoPromptDialog')
+        dialog.setWindowTitle(tr('放大画面描述'))
+        available = self.screen().availableGeometry().size()
+        dialog.resize(min(px(640), available.width()), min(px(420), available.height()))
+        layout = QVBoxLayout(dialog)
+        editor = QPlainTextEdit(dialog)
+        editor.setObjectName('videoExpandedPromptEdit')
+        editor.setPlainText(self.prompt_edit.toPlainText())
+        layout.addWidget(editor)
+        count_label = QLabel(dialog)
+        count_label.setObjectName('videoExpandedPromptCount')
+        count_label.setWordWrap(True)
+        layout.addWidget(count_label)
+        hint = QLabel(dialog)
+        hint.setObjectName('videoExpandedPromptHint')
+        hint.setWordWrap(True)
+        layout.addWidget(hint)
+        save = PrimaryPushButton(tr('保存'), dialog)
+        save.setObjectName('videoExpandedPromptSave')
+        layout.addWidget(save)
+
+        def update_feedback():
+            save.setEnabled(self._refresh_prompt_feedback(editor, count_label, hint))
+
+        def save_prompt():
+            if self._refresh_prompt_feedback(editor, count_label, hint):
+                self.prompt_edit.setPlainText(editor.toPlainText())
+                dialog.accept()
+
+        editor.textChanged.connect(update_feedback)
+        save.clicked.connect(save_prompt)
+        update_feedback()
+        dialog.exec_()
+        dialog.deleteLater()
     def _copy_prompt(self):
         app = QApplication.instance()
         if app is not None:
@@ -1562,9 +1676,9 @@ class VideoCreationPage(QWidget):
         except Exception: self._manager = None
         return self._manager
     def submit_generation(self):
-        prompt = self.prompt_edit.toPlainText().strip(); model = str(self.model_combo.currentData() or '').strip()
-        if not prompt: self._warning(tr('请输入画面描述')); return False
-        if len(prompt) > 5000: self._warning(tr('画面描述不能超过5000字')); return False
+        prompt = self.prompt_edit.toPlainText(); model = str(self.model_combo.currentData() or '').strip()
+        if not prompt.strip(): self._warning(tr('请输入画面描述')); return False
+        if len(prompt) > prompt_limit_for(model): self._warning(self._prompt_limit_message(model)); return False
         if not model: self._warning(tr('请选择视频模型')); return False
         if not self._model_supported():
             self._warning(self._unsupported_model_message()); return False
@@ -1761,8 +1875,8 @@ class VideoCreationPage(QWidget):
     def _retry_current(self):
         """Create a new task using the current record's prompt."""
         record = getattr(self, '_current_record', None) or {}
-        prompt = str(record.get('prompt') or '').strip()
-        if prompt:
+        prompt = str(record.get('prompt') or '')
+        if prompt.strip():
             self.prompt_edit.setPlainText(prompt)
         return self.submit_generation()
     def _history_store(self):
@@ -1860,6 +1974,7 @@ class VideoCreationPage(QWidget):
         self._fit_columns(); self.body_layout.invalidate(); self.body_layout.activate(); self.body_content.updateGeometry(); self._update_preview_geometry()
     def refresh_colors(self):
         self._style_duration_buttons()
+        self._refresh_prompt_feedback(self.prompt_edit, self.prompt_count_label, self.prompt_limit_hint)
         for rows in self._media_rows.values():
             for row in rows:
                 row.refresh_colors()

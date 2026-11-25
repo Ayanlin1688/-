@@ -1099,4 +1099,8 @@ EN.update({
     '内置上传凭据缺失，请联系维护者': 'Built-in upload credentials are missing; contact the maintainer',
     '参考素材上传鉴权失败，请联系维护者': 'Upload authentication failed; contact the maintainer',
     '暂无可用模型，请重新同步：{lines}': 'No available models; sync again: {lines}',
+    '当前 {count} / {limit} 字': 'Current {count} / {limit} characters',
+    '已达到该模型上限': 'This model’s prompt limit has been reached',
+    '{model} 提示词不能超过{limit}字': '{model} prompts cannot exceed {limit} characters',
+    '当前模型': 'Current model',
 })
