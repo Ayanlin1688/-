@@ -35,10 +35,22 @@ _MODEL_RULES = {
     'video-v3-flash-480p': 'flash',
     'video-v3-flash-720p': 'flash',
     'wan-3-480': 'v3-wan480',
+    'video-v3-特价版': 'v3-special',
+    'muse(按条计费)': 'muse-clip',
     'seedance-2.5': 'conditional',
     'seedance2.5': 'conditional',
     'sd-2.5': 'conditional',
     'sd2.5': 'conditional',
+}
+
+
+# Docs-confirmed replica matrix: durations and image/video/audio limits.
+_REPLICA_MATRIX = {
+    'v2': dict(durations=tuple(range(4, 16))),
+    'v2-special': dict(durations=tuple(range(2, 16))),
+    'v3': dict(durations=tuple(range(5, 31))),
+    'v3-special': dict(durations=tuple(range(2, 31)), max_images=10, max_videos=5, max_audios=5),
+    'muse-clip': dict(durations=(10,), max_images=10, max_videos=10, max_audios=10),
 }
 
 
@@ -102,6 +114,18 @@ def capabilities_for(model, catalog=None):
                    for flag in ('supports_video_reference', 'supports_reference_video', 'video_reference'))
     if any(item.get('max_videos') == 0 for item in (record, detail)):
         no_video = True
+    pending_reference = (record.get('video_reference_status') == 'pending'
+                         and record.get('video_reference') is None and not no_video)
+    matrix_key = rule
+    if rule == 'v2' and '特价版' in model:
+        matrix_key = 'v2-special'
+    override = _REPLICA_MATRIX.get(matrix_key)
+    if override:
+        result.update(override)
+        durations = result['durations']
+        result['default_duration'] = durations[0] if len(durations) == 1 else min(
+            (value for value in durations if value >= 5), default=durations[0])
+        result['quick_presets'] = tuple(value for value in (5, 10, 15, 30) if value in durations) or durations[:1]
     if rule in ('flash', 'v3-wan480'):
         result.update(max_images=10, max_videos=5, max_audios=5)
     if rule == 'v3-wan480':
@@ -125,6 +149,8 @@ def capabilities_for(model, catalog=None):
     elif no_video:
         result.update(visible=False, max_videos=0,
                       reason='该模型仅支持参考图，不能用于视频复刻')
+    elif pending_reference:
+        result['reason'] = '该模型视频参考能力待确认，暂不能用于爆款复刻'
     elif not rule or family not in _FAMILIES or record.get('protocol_known') is False:
         result['reason'] = '该模型协议待确认，暂不能用于爆款复刻'
     elif record.get('kind', 'video') != 'video':

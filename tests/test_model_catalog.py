@@ -246,6 +246,30 @@ class ModelClassificationTests(unittest.TestCase):
                 self.assertEqual(record['available'], not model.endswith('-pack'))
                 self.assertTrue(model_catalog._valid_record(record))
 
+    def test_live_catalog_endpoint_shapes_classify_in_fixed_order(self):
+        cases = [
+            ('wan3-720', ['openai-video'], 'video'), ('wan-3-480', ['openai-video'], 'video'),
+            ('wan3.0-720（按条计费）', ['openai-video'], 'video'), ('muse（按条计费）', ['openai-video'], 'video'),
+            ('video-v2-480P（按秒计费）', ['openai-video'], 'video'),
+            ('gpt-image-2.6', ['image-generation', 'openai'], 'image'),
+            ('Nano Banana 2.1', ['gemini', 'openai'], 'image'), ('gemini-3.9-flash-image', ['gemini', 'openai'], 'image'),
+            ('Seedream 5.5', ['openai'], 'image'), ('grok-imagine-image-edit', ['openai'], 'image'),
+            ('gemini-4-neon', ['gemini', 'openai'], 'chat'), ('grok-4.7', ['openai'], 'chat'),
+            ('claude-opus-5', ['openai', 'anthropic'], 'chat'), ('mystery-1', ['openai'], 'unknown'),
+        ]
+        for model, endpoints, kind in cases:
+            with self.subTest(model=model):
+                self.assertEqual(model_catalog.classify_model(model, endpoints), kind)
+                self.assertEqual(model_catalog._record_from_upstream(
+                    {'id': model, 'supported_endpoint_types': endpoints})['kind'], kind)
+        for model in ('wan3-720', 'wan3.0-480（按条计费）', 'muse（按条计费）'):
+            self.assertEqual(model_catalog.family_for(model), 'video-v3')
+        self.assertEqual(model_catalog.image_protocol('Nano Banana Pro'), 'gemini')
+        self.assertEqual(model_catalog.image_protocol('gemini-3.9-flash-image'), 'gemini')
+        self.assertEqual(model_catalog.image_protocol('Seedream 5.5'), 'openai')
+        self.assertEqual(model_catalog.image_protocol('gpt-image-2'), 'openai')
+        self.assertEqual(model_catalog.image_protocol('grok-4.7'), '')
+
     def test_regex_fallbacks_cover_chat_image_and_video_families(self):
         cases = {
             'chat': ['deepseek-v4-pro', 'claude-sonnet-5', 'qwen-max', 'grok-4.9',
@@ -268,10 +292,15 @@ class ModelClassificationTests(unittest.TestCase):
     def test_id_rules_precede_endpoint_fallbacks_and_endpoint_order_is_stable(self):
         cases = [
             ('video-v3', ['chat'], 'video'),
-            ('gpt-image-2', ['chat', 'openai-video'], 'image'),
+            ('gpt-image-2', ['chat', 'image-generation'], 'image'),
             ('gemini-3.8-flash', ['images'], 'chat'),
-            ('unknown-model', ['chat/completions', 'images', 'video'], 'chat'),
-            ('unknown-model', ['images', 'video'], 'image'),
+            ('unknown-model', ['chat/completions', 'images', 'video'], 'video'),
+            ('unknown-model', ['chat/completions', 'images'], 'chat'),
+            ('unknown-model', ['images', 'video'], 'video'),
+            ('unknown-model', ['images'], 'image'),
+            ('unknown-model', ['image-generation', 'openai'], 'image'),
+            ('unknown-model', ['openai'], 'unknown'),
+            ('unknown-model', ['gemini', 'openai'], 'unknown'),
             ('unknown-model', ['openai-video'], 'video'),
             ('unknown-model', 'CHAT', 'chat'),
             ('unknown-model', ['llm'], 'chat'),
@@ -491,7 +520,7 @@ class ModelCatalogTests(unittest.TestCase):
         records = [{'id': f'video-{n}', 'object': 'model', 'created': 1, 'owned_by': 'fixture',
                     'supported_endpoint_types': ['openai-video']} for n in range(11)]
         records += [{'id': f'image-{n}', 'object': 'model', 'created': 1, 'owned_by': 'fixture',
-                     'supported_endpoint_types': ['gemini' if n % 2 else 'openai']} for n in range(10)]
+                     'supported_endpoint_types': ['image-generation', 'gemini' if n % 2 else 'openai']} for n in range(10)]
         catalog, snapshot = self.refresh(self.catalog(), records)
         self.assertEqual(len(snapshot), 21)
         self.assertEqual(sum(row['kind'] == 'video' for row in snapshot.values()), 11)

@@ -298,7 +298,7 @@ class ReplicaSubmissionTests(unittest.TestCase):
 
     def test_missing_inputs_and_unsupported_models_never_upload_or_create(self):
         for changes in ({'product_images': []}, {'reference_video_path': ''}, {'prompt': ''},
-                        {'model': 'video-v3-特价版'}, {'model': 'unknown-video'}):
+                        {'model': 'unknown-video'}):
             with self.subTest(changes=changes):
                 project = self.project(**changes)
                 with self.assertRaises(ReplicaError):

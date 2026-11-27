@@ -123,7 +123,7 @@ class ReplicaPageTests(unittest.TestCase):
         models = {self.page.model_combo.itemData(i) for i in range(self.page.model_combo.count())}
         self.assertEqual(models, {'MiniMax-H3', 'video-v2', 'video-v2-480P（按秒计费）',
                                   'video-v3', 'video-v3-480p', 'video-v3-flash-480p',
-                                  'video-v3-flash-720p', 'wan-3-480', 'seedance-2.5'})
+                                  'video-v3-flash-720p', 'wan-3-480', 'video-v3-特价版', 'seedance-2.5'})
         self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
         self.page.model_combo.setCurrentText('seedance-2.5')
         self.assertIn('协议待确认', self.page.model_hint.text())

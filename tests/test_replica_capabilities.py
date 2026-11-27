@@ -23,7 +23,7 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         snapshot['video-v3-disabled']['available'] = False
         snapshot['video-v3-image-only']['max_videos'] = 0
         self.assertEqual(replica_models(snapshot),
-                         ['MiniMax-H3', 'video-v2', 'video-v3', 'wan-3-480'])
+                         ['MiniMax-H3', 'video-v2', 'video-v3', 'wan-3-480', 'video-v3-特价版'])
         self.assertEqual(list(replica_model_records(snapshot)), replica_models(snapshot))
         self.assertEqual(replica_models({}), [])
         self.assertEqual(replica_models(None), [])
@@ -77,15 +77,15 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
     def test_fixed_replica_whitelist_parameters(self):
         cases = (
             ('MiniMax-H3', tuple(range(4, 16)), ('768p', '1080p', '2K', '4K'), (9, 3, 3)),
-            ('video-v2', (5, 10, 15), ('480p', '720p', '1080p'), (9, 3, 3)),
-            ('video-v2-480P（按秒计费）', (5, 10, 15), ('480p',), (9, 3, 3)),
-            ('video-v2-480P（按条计费）', (5, 10, 15), ('480p',), (9, 3, 3)),
-            ('video-v2-720P', (5, 10, 15), ('720p',), (9, 3, 3)),
-            ('video-v2-特价版', (5, 10, 15), ('720p',), (9, 3, 3)),
-            ('video-v2-fast', (5, 10, 15), ('720p',), (9, 3, 3)),
-            ('video-v3', tuple(range(4, 31)), ('720p',), (30, 10, 10)),
-            ('video-v3-480p', tuple(range(4, 31)), ('480p',), (30, 10, 10)),
-            ('video-v3-720P（按条计费）', tuple(range(4, 31)), ('720p',), (30, 10, 10)),
+            ('video-v2', tuple(range(4, 16)), ('480p', '720p', '1080p'), (9, 3, 3)),
+            ('video-v2-480P（按秒计费）', tuple(range(4, 16)), ('480p',), (9, 3, 3)),
+            ('video-v2-480P（按条计费）', tuple(range(4, 16)), ('480p',), (9, 3, 3)),
+            ('video-v2-720P', tuple(range(4, 16)), ('720p',), (9, 3, 3)),
+            ('video-v2-特价版', tuple(range(2, 16)), ('720p',), (9, 3, 3)),
+            ('video-v2-fast', tuple(range(4, 16)), ('720p',), (9, 3, 3)),
+            ('video-v3', tuple(range(5, 31)), ('720p',), (30, 10, 10)),
+            ('video-v3-480p', tuple(range(5, 31)), ('480p',), (30, 10, 10)),
+            ('video-v3-720P（按条计费）', tuple(range(5, 31)), ('720p',), (30, 10, 10)),
             ('video-v3-flash-480p', tuple(range(4, 31)), ('480p',), (10, 5, 5)),
             ('video-v3-flash-720p', tuple(range(4, 31)), ('720p',), (10, 5, 5)),
             ('wan-3-480', tuple(range(5, 31)), ('480p',), (10, 5, 5)),
@@ -336,8 +336,6 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
             with self.subTest(images=images, videos=videos):
                 with self.assertRaisesRegex(ValueError, message):
                     build_payload('video-v3', '商品复刻', images, videos, params)
-        with self.assertRaisesRegex(ValueError, '仅支持参考图'):
-            build_payload('video-v3-特价版', '商品复刻', image, video, params)
 
     def test_local_validation_checks_inputs_prompt_parameters_and_image(self):
         with tempfile.TemporaryDirectory() as directory_path:

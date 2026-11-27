@@ -18,13 +18,13 @@ _FIELDS = (
 )
 _CAPABILITY_FIELDS = {'resolutions', 'ratios', 'durations', 'audio', 'seed',
                       'max_images', 'max_videos', 'max_audios'}
-_CACHE_FIELDS = set(_FIELDS) | {'capability_fields'}
+_CACHE_FIELDS = set(_FIELDS) | {'capability_fields', 'video_reference', 'video_reference_status'}
 _VIDEO_ENDPOINTS = {'openai-video', 'video', 'videos', 'video-generation'}
 _IMAGE_ENDPOINTS = {'openai', 'openai-image', 'gemini', 'image', 'images'}
 _IMAGE_MODEL_RE = re.compile(
     r'(?<![a-z0-9])(?:gpt[-_]?image|dall-?e|nano[\s_-]+banana|'
     r'grok[-_]?imagine[-_]?image|flux|midjourney|stable[-_]?diffusion|'
-    r'seedream|jimeng|ideogram|qwen[-_]?image|wanx|cogview|imagen)(?![a-z0-9])',
+    r'gemini[-_.a-z0-9]*?[-_]image|seedream|jimeng|ideogram|qwen[-_]?image|wanx|cogview|imagen)(?![a-z0-9])',
     re.I,
 )
 _CHAT_MODEL_RE = re.compile(
@@ -55,7 +55,9 @@ def _base_family(model):
         return normalized
     if re.match(r'^seedance(?:$|[-_.0-9])', normalized) or normalized in {'sd-2.5', 'sd2.5'}:
         return 'video-v3'
-    if normalized in {'muse', 'muse(按秒计费)', 'wan-3.0', 'wan-3-480'}:
+    if normalized in {'wan-3.0', 'wan-3-480'} or re.match(r'^wan-?3(?:\.0)?(?:$|[-_(])', normalized):
+        return 'video-v3'
+    if re.match(r'^muse(?:$|\()', normalized):
         return 'video-v3'
     if re.match(r'^video-v1(?:$|[-(])', normalized):
         return 'video-v1'
@@ -66,31 +68,50 @@ def _base_family(model):
     return ''
 
 
+def _endpoint_set(endpoint_types):
+    if isinstance(endpoint_types, str):
+        endpoint_types = [endpoint_types]
+    try:
+        return {str(item).strip().lower() for item in endpoint_types or []}
+    except TypeError:
+        return set()
+
+
 def classify_model(model_id, endpoint_types=()):
-    """Classify a provider model without relying on provider-specific metadata."""
+    """Single classifier shared by video/image/chat/workbench/replication pages.
+
+    Order: video endpoint or known video family -> image-generation endpoint ->
+    image names (Gemini / OpenAI protocols) -> chat names -> legacy endpoint
+    hints -> unknown (protocol to be confirmed).
+    """
     value = str(model_id or '').strip()
     if not value:
         return 'unknown'
     candidate = re.sub(r'-pack$', '', value, flags=re.I)
-    if _base_family(candidate):
+    endpoints = _endpoint_set(endpoint_types)
+    if _base_family(candidate) or endpoints & _VIDEO_ENDPOINTS:
         return 'video'
+    if 'image-generation' in endpoints:
+        return 'image'
     if _IMAGE_MODEL_RE.search(candidate):
         return 'image'
     if _CHAT_MODEL_RE.search(candidate):
         return 'chat'
-    if isinstance(endpoint_types, str):
-        endpoint_types = [endpoint_types]
-    endpoints = {str(item).strip().lower() for item in endpoint_types or []}
     if endpoints & {'chat', 'chat/completions', 'llm'}:
         return 'chat'
-    if endpoints & {'images', 'image'}:
-        return 'image'
-    if endpoints & _VIDEO_ENDPOINTS:
-        return 'video'
-    # Older KKOne responses used provider names for image routes.
-    if endpoints & _IMAGE_ENDPOINTS:
+    if endpoints & {'images', 'image', 'openai-image'}:
         return 'image'
     return 'unknown'
+
+
+_GEMINI_IMAGE_RE = re.compile(r'(?:nano[\s_-]+banana|gemini[-_.a-z0-9]*?[-_]image)', re.I)
+
+
+def image_protocol(model_id):
+    """Return 'gemini' or 'openai' for image models, '' otherwise."""
+    if classify_model(model_id) != 'image' and not _GEMINI_IMAGE_RE.search(str(model_id or '')):
+        return ''
+    return 'gemini' if _GEMINI_IMAGE_RE.search(str(model_id or '')) else 'openai'
 
 
 def family_for(model, catalog=None):
@@ -163,11 +184,13 @@ def _defaults(family, model=''):
             durations = tuple(range(4, 11))
         elif normalized == 'muse(按秒计费)':
             durations = (10, 20, 30, 40, 50)
-        elif normalized == 'wan-3-480':
+        elif normalized.startswith('muse('):
+            durations = tuple(range(4, 11))
+        elif normalized.startswith('wan') and '480' in normalized:
             durations = tuple(range(5, 31))
         else:
             durations = tuple(range(4, 31))
-        if normalized == 'wan-3-480' or re.search(r'(?:^|[-_(])480p(?:$|[-_(])', normalized):
+        if (normalized.startswith('wan') and '480' in normalized) or re.search(r'(?:^|[-_(])480p(?:$|[-_(])', normalized):
             resolutions = ('480p',)
         elif re.search(r'(?:^|[-_(])1080p(?:$|[-_(])', normalized):
             resolutions = ('1080p',)
@@ -245,6 +268,34 @@ def _description_capabilities(description):
                 pricing_text=' '.join(_unique(prices)))
 
 
+def _video_reference(row):
+    """Read modes.video_reference first; fall back to reference_limits.videos.max.
+
+    Returns (value, status) where status is 'confirmed' or 'pending'. A missing
+    or contradictory signal stays pending and never receives a default.
+    """
+    if 'modes' not in row and 'reference_limits' not in row:
+        # Rows without docs metadata (plain /v1/models) carry no signal.
+        return None, 'absent'
+    modes = row.get('modes')
+    mode_value = None
+    if isinstance(modes, dict) and isinstance(modes.get('video_reference'), bool):
+        mode_value = modes['video_reference']
+    limit_value = None
+    limits = row.get('reference_limits')
+    videos = limits.get('videos') if isinstance(limits, dict) else None
+    maximum = videos.get('max') if isinstance(videos, dict) else None
+    if type(maximum) is int and maximum >= 0:
+        limit_value = maximum > 0
+    if mode_value is not None:
+        if limit_value is not None and limit_value != mode_value:
+            return None, 'pending'
+        return mode_value, 'confirmed'
+    if limit_value is not None:
+        return limit_value, 'confirmed'
+    return None, 'pending'
+
+
 def _record_from_upstream(row):
     if not isinstance(row, dict) or not isinstance(row.get('id'), str) or not row['id'].strip():
         raise ValueError('上游模型条目缺少有效 id')
@@ -312,6 +363,7 @@ def _record_from_upstream(row):
     pricing = row.get('pricing_text') or row.get('price') or row.get('pricing') or row.get('cost')
     if not isinstance(pricing, str) or not pricing.strip():
         pricing = described['pricing_text'] or '计费未提供'
+    video_reference, video_reference_status = _video_reference(row)
     aliases = row.get('aliases') if isinstance(row.get('aliases'), list) else []
     aliases = [str(item) for item in aliases if isinstance(item, (str, int, float))]
     return dict(id=model, name=model, display_name=str(row.get('display_name') or row.get('name') or model),
@@ -320,7 +372,8 @@ def _record_from_upstream(row):
                 max_videos=max_videos, max_audios=max_audios, pricing_text=pricing,
                 aliases=aliases, available=not model.lower().endswith('-pack'),
                 protocol_known=bool(defaults['protocol_known']), capability_source=source_name,
-                supported_endpoint_types=endpoint_types, capability_fields=sorted(confirmed_fields))
+                supported_endpoint_types=endpoint_types, capability_fields=sorted(confirmed_fields),
+                video_reference=video_reference, video_reference_status=video_reference_status)
 
 
 def options_for(model, catalog=None):
@@ -562,5 +615,5 @@ def _valid_record(record):
             and isinstance(record['max_audios'], int) and not isinstance(record['max_audios'], bool))
 
 
-__all__ = ['ModelCatalog', 'builtin_models', 'options_for', 'family_for', 'classify_model',
+__all__ = ['ModelCatalog', 'builtin_models', 'options_for', 'family_for', 'classify_model', 'image_protocol',
            'normalize_model_id']
