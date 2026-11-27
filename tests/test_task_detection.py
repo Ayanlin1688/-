@@ -28,7 +28,7 @@ N/A'''
 
 
 def is_video_submit_path(path):
-    return str(path).rstrip('/').endswith('/videos')
+    return str(path).rstrip('/').endswith(('/videos', '/video/generations'))
 
 
 def catalog_fixture():

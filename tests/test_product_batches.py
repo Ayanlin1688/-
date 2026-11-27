@@ -255,7 +255,7 @@ class ProductWorkerTests(unittest.TestCase):
                 manager.resume_tasks()
                 wait_until(lambda: not manager.is_running)
                 self.assertEqual(manager.tasks[0]['status'], 'completed')
-                self.assertEqual(sum(path.rstrip('/').endswith('/videos') for path, *_ in server.calls), 1)
+                self.assertEqual(sum(path.rstrip('/').endswith(('/videos', '/video/generations')) for path, *_ in server.calls), 1)
             finally:
                 manager.cancel_all()
                 wait_until(lambda: not manager.is_running)

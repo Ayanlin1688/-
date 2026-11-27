@@ -1036,7 +1036,7 @@ class ReplicaPage(QWidget):
 
     def _prompt_changed(self):
         count = len(self.prompt_edit.toPlainText())
-        limit = prompt_limit_for(self.model_combo.currentText())
+        limit = prompt_limit_for(self.model_combo.currentText(), self._catalog)
         self.prompt_count_label.setText(tr('当前 {count} / {limit} 字').format(count=count, limit=limit))
         if count > limit:
             self.prompt_limit_hint.setText(tr('已超过该模型上限，请缩短复刻要求'))

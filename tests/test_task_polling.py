@@ -222,7 +222,10 @@ class ExecutionPollingTests(unittest.TestCase):
 
 class QueryFreshnessTests(unittest.TestCase):
     def test_query_headers_are_forwarded_for_both_endpoint_families(self):
-        for model, endpoint in (('video-v3', '/videos/'), ('video-v1', '/video/generations/')):
+        for model, endpoint in (('video-v1', '/video/generations/'), ('video-v2', '/video/generations/'),
+                                ('video-v3', '/video/generations/'), ('wan3.0-720p', '/video/generations/'),
+                                ('muse', '/video/generations/'), ('vidu', '/video/generations/'),
+                                ('MiniMax-H3', '/videos/')):
             with self.subTest(model=model):
                 session = Mock()
                 response = session.request.return_value

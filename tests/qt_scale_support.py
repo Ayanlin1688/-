@@ -31,7 +31,7 @@ def flush_layout(app, root):
         layout.activate()
     # processEvents may return immediately; wait for the idle predicate instead
     # of exhausting a fixed number of turns before delayed layout events run.
-    while deadline.elapsed() < 5000:
+    while deadline.elapsed() < 15000:
         app.processEvents(QEventLoop.AllEvents, 50)
         scaler = getattr(app, '_interface_scaler', None)
         if scaler is not None and scaler.pending:

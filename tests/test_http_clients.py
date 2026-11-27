@@ -407,7 +407,7 @@ class HttpTests(unittest.TestCase):
                 endpoint, headers, body = server.calls[-1]
                 self.assertEqual(headers['Authorization'], 'Bearer secret-test')
                 self.assertEqual(headers['Accept'], 'application/json')
-                self.assertEqual(endpoint, '/video/generations' if model == 'video-v1' else '/videos')
+                self.assertEqual(endpoint, '/videos' if model in ('MiniMax-H3', GROK) else '/video/generations')
                 if model == GROK:
                     self.assertIn('multipart/form-data', headers['Content-Type'])
                     self.assertIn(b'name="input_reference"', body)

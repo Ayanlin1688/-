@@ -2,6 +2,7 @@
 import copy
 from urllib.parse import urlparse
 
+from core.kkone_docs import fetch_docs_live
 from PyQt5.QtCore import QObject, QTimer, pyqtSignal
 
 from core.api_client import ApiClient
@@ -48,6 +49,19 @@ class ModelCatalogController(QObject):
         self.debounce.setSingleShot(True)
         self.debounce.setInterval(700)
         self.debounce.timeout.connect(self.refresh)
+        self.periodic = QTimer(self)
+        self.periodic.setInterval(6 * 60 * 60 * 1000)
+        self.periodic.timeout.connect(self.refresh)
+        if auto_sync:
+            self.periodic.start()
+
+    def _docs_fetcher_for(self, identity):
+        # Live docs only for the built-in kkone line and only when automatic
+        # sync is allowed; otherwise use the on-disk docs cache.
+        host = (urlparse(identity[0]).hostname or '').lower()
+        if self.auto_sync and host.endswith('kkone.vip'):
+            return fetch_docs_live
+        return None
 
     @staticmethod
     def _identity_for(line):
@@ -193,6 +207,7 @@ class ModelCatalogController(QObject):
             results = []
             for identity in identities:
                 candidate = self._new_catalog(identity)
+                candidate.docs_fetcher = self._docs_fetcher_for(identity)
                 if not identity[1]:
                     results.append((identity, candidate, tr('未配置 API Key')))
                     continue
@@ -225,6 +240,11 @@ class ModelCatalogController(QObject):
                     failures.append((identity, error))
                     self._catalogs[identity] = candidate
                 else:
+                    previous = self._catalogs.get(identity)
+                    if previous is not None and previous.source in ('upstream', 'cache'):
+                        added = sorted(set(candidate.snapshot()) - set(previous.snapshot()))
+                        if added:
+                            self.log(tr('发现新模型：{models}').format(models='、'.join(added)), 'info')
                     self._catalogs[identity] = candidate
                     count = len(candidate.snapshot())
                     total += count
@@ -278,6 +298,7 @@ class ModelCatalogController(QObject):
 
     def shutdown(self):
         self._closing = True
+        self.periodic.stop()
         self._version += 1
         self.debounce.stop()
         self.jobs.request_stop()

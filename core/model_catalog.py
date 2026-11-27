@@ -18,7 +18,7 @@ _FIELDS = (
 )
 _CAPABILITY_FIELDS = {'resolutions', 'ratios', 'durations', 'audio', 'seed',
                       'max_images', 'max_videos', 'max_audios'}
-_CACHE_FIELDS = set(_FIELDS) | {'capability_fields', 'video_reference', 'video_reference_status'}
+_CACHE_FIELDS = set(_FIELDS) | {'capability_fields', 'video_reference', 'video_reference_status', 'prompt_limit'}
 _VIDEO_ENDPOINTS = {'openai-video', 'video', 'videos', 'video-generation'}
 _IMAGE_ENDPOINTS = {'openai', 'openai-image', 'gemini', 'image', 'images'}
 _IMAGE_MODEL_RE = re.compile(
@@ -399,6 +399,7 @@ def options_for(model, catalog=None):
 class ModelCatalog:
     CACHE_NAME = 'models_cache.json'
     CACHE_TTL = 24 * 60 * 60
+    docs_fetcher = None
 
     def __init__(self, config_path, base_url, api_key, log=None):
         self.config_path = Path(config_path)
@@ -526,6 +527,8 @@ class ModelCatalog:
                 record = _record_from_upstream(_scrub(row, self.api_key))
                 models[record['id']] = record
             self._with_line_defaults(models)
+            from .kkone_docs import load_docs, merge_docs
+            merge_docs(models, load_docs(self.config_path.parent, self.docs_fetcher, self.log))
             if not all(_valid_record(item) for item in models.values()):
                 raise ValueError('上游模型记录无效')
             fetched_at = time.time()
@@ -617,3 +620,18 @@ def _valid_record(record):
 
 __all__ = ['ModelCatalog', 'builtin_models', 'options_for', 'family_for', 'classify_model', 'image_protocol',
            'normalize_model_id']
+
+
+def is_wan3(model):
+    name = unicodedata.normalize('NFKC', str(model or '')).strip().casefold()
+    return bool(re.match(r'^wan-?3(?:\.0)?(?:$|[-_(])', name))
+
+
+def submission_block_reason(model, catalog=None):
+    snapshot = catalog.snapshot() if hasattr(catalog, 'snapshot') else catalog
+    record = snapshot.get(model) if isinstance(snapshot, dict) else None
+    if isinstance(record, dict) and record.get('protocol_known') is False:
+        return f'{model}：协议待确认，暂不能提交'
+    if not family_for(model, catalog):
+        return f'{model}：协议待确认，暂不能提交'
+    return ''

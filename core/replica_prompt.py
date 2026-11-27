@@ -3,11 +3,11 @@
 from .video_prompt_limits import prompt_limit_for
 
 
-def validate_prompt(prompt, model):
+def validate_prompt(prompt, model, catalog=None):
     """Preserve the user's Unicode text and reject an invalid prompt."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError('复刻要求不能为空')
-    limit = prompt_limit_for(model)
+    limit = prompt_limit_for(model, catalog)
     if len(prompt) > limit:
         raise ValueError(f'{model} 提示词不能超过{limit}字')
     return prompt

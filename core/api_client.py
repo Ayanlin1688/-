@@ -6,7 +6,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 from .builtin_relay import BUILTIN_RELAY
 from .http_client import HttpClient, RequestError, extract, objects
-from .model_catalog import family_for
+from .model_catalog import submission_block_reason, family_for
 from .model_parameters import GROK, H3, V3_MODELS, validate_task_parameters, model_prompt
 from .log_redaction import redact_text, redact_structure
 
@@ -182,7 +182,10 @@ class ApiClient(HttpClient):
 
     def create_task(self, model, prompt, image_urls, params, catalog=None, idempotency_key=None):
         family = family_for(model, catalog)
-        endpoint = '/video/generations' if family == 'video-v1' else '/videos'
+        blocked = submission_block_reason(model, catalog)
+        if blocked:
+            raise ValueError(blocked)
+        endpoint = '/videos' if family in ('MiniMax-H3', GROK) else '/video/generations'
         idempotency_key = (idempotency_key or '').strip() or None
         try:
             references = params.get('image_paths', image_urls) if family == GROK else image_urls
@@ -250,7 +253,8 @@ class ApiClient(HttpClient):
             raise SubmissionUncertain(str(error), error.status_code, error.body) from None
 
     def query_task(self, task_id, model, catalog=None):
-        endpoint = '/video/generations/' if family_for(model, catalog) == 'video-v1' else '/videos/'
+        family = family_for(model, catalog)
+        endpoint = '/videos/' if family in ('MiniMax-H3', GROK) else '/video/generations/'
         with self.request('GET', self.base_url + endpoint + quote(str(task_id), safe=''),
                           headers={'Cache-Control': 'no-cache', 'Pragma': 'no-cache'}) as response:
             raw = self.json(response)

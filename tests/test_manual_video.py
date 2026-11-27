@@ -812,12 +812,12 @@ class ManualVideoTests(unittest.TestCase):
         # The manager intentionally runs independent tasks concurrently; the
         # endpoint request order is scheduler-dependent while both routes must
         # be exercised exactly once.
-        self.assertCountEqual(posts, ['/v1/video/generations', '/v1/videos'])
+        self.assertCountEqual(posts, ['/v1/video/generations', '/v1/video/generations'])
         queries = [path for method, path, _ in _OpenAIHandler.requests_seen if method == 'GET'
                    and path.endswith('fixture-task')]
         self.assertCountEqual(
             queries,
-            ['/v1/video/generations/fixture-task', '/v1/videos/fixture-task'],
+            ['/v1/video/generations/fixture-task', '/v1/video/generations/fixture-task'],
         )
 
     def test_veo_helpers_send_expected_request_and_parse_operation(self):

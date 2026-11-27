@@ -269,4 +269,4 @@ class WorkspaceDashboardTests(unittest.TestCase):
             self.page.task_action(0, 'retry')
             wait_until(lambda: not self.page.task_manager.is_running)
             self.assertEqual(self.page.task_manager.tasks[0]['status'], 'duplicate')
-            self.assertEqual(sum(path.rstrip('/').endswith('/videos') for path, _, _ in server.calls), 1)
+            self.assertEqual(sum(path.rstrip('/').endswith(('/videos', '/video/generations')) for path, _, _ in server.calls), 1)

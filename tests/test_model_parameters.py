@@ -154,7 +154,7 @@ class ModelContractTests(unittest.TestCase):
                                audios=['https://fixture.test/ref.wav']))
                     path, _headers, raw = server.calls[-1]
                     body = json.loads(raw)
-                    self.assertEqual(path, '/v1/videos')
+                    self.assertEqual(path, '/v1/video/generations')
                     self.assertEqual((body['model'], body['prompt']), (model, 'fixture prompt'))
                     self.assertEqual((body['duration'], body['ratio'], body['resolution']),
                                      (duration, '9:16', resolution))
@@ -172,7 +172,7 @@ class ModelContractTests(unittest.TestCase):
 
             result = client.query_task('fixture-task', 'muse')
 
-            self.assertEqual(server.gets[-1], '/v1/videos/fixture-task')
+            self.assertEqual(server.gets[-1], '/v1/video/generations/fixture-task')
             self.assertEqual(result['status'], 'processing')
             self.assertEqual(result['progress'], 45)
 
@@ -229,7 +229,7 @@ class ModelContractTests(unittest.TestCase):
         with LocalServer() as server:
             client = ApiClient(server.base + '/v1', 'fixture-only')
             self.addCleanup(client.close)
-            with self.assertRaisesRegex(ValueError, '提交协议尚未确认'):
+            with self.assertRaisesRegex(ValueError, '协议待确认，暂不能提交'):
                 client.create_task(model, 'fixture prompt', [], params(resolution='720p'), catalog)
             self.assertEqual(server.calls, [])
 

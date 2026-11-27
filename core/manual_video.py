@@ -388,7 +388,7 @@ class ManualVideoManager:
         model = str(model or '').strip()
         if not model:
             raise ValueError('请选择视频生成模型')
-        prompt_limit = prompt_limit_for(model)
+        prompt_limit = prompt_limit_for(model, self._video_catalog())
         if len(prompt) > prompt_limit:
             raise ValueError(f'{model} 提示词不能超过{prompt_limit}字')
         if mode not in ('text', 'reference'):
