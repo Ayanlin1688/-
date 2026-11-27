@@ -7,7 +7,7 @@ from PyQt5 import sip
 from PyQt5.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PyQt5.QtGui import QFont
 from PyQt5.QtWidgets import QAbstractButton, QHeaderView, QLayout, QBoxLayout, QGridLayout, QWidget
-from qfluentwidgets import CardWidget, ImageLabel
+from qfluentwidgets import CardWidget, ImageLabel, RoundMenu
 
 from . import tokens
 
@@ -16,6 +16,10 @@ SCALE_CHOICES = ('auto', '1.0', '1.1', '1.25', '1.3', '1.4', '1.5', '1.6', '1.75
 # 再与系统 DPI 取较大者；自动补偿的总倍率上限 1.75（系统 DPI 更高时跟随系统）。
 AUTO_MAX_TOTAL = 1.75
 REFERENCE_HEIGHT = 1080.0
+AUTO_MIN_WINDOW_SCALE = tokens.MIN_INTERFACE_SCALE
+# 段40收尾：仅限制由窗口宽度推导的倍率；显式 extra_scale 不受影响。
+WINDOW_SCALE_FLOOR = 1.0
+AUTO_REFERENCE_WINDOW_WIDTH = tokens.REFERENCE_WINDOW_WIDTH
 
 
 def screen_factors(screen) -> dict[str, float | int]:
@@ -58,7 +62,8 @@ def interface_factors(screen, ui_scale='auto'):
 
     ``auto`` follows the system DPI and only adds damped compensation for logical
     screens taller than 1080p (1080p/100% is exactly 1.0); manual choices stay
-    pure extra multipliers as the user picked them.
+    extra multiplier caps as the user picked them. The main window applies
+    its available-width constraint to either setting.
     """
     factors = screen_factors(screen)
     dpi = factors['dpi']
@@ -76,6 +81,28 @@ def interface_factors(screen, ui_scale='auto'):
         extra = _clamp(extra, 1.0, 1.75)
     extra = _clamp(extra, 1.0, 2.0)
     return dict(factors, dpi=dpi, z=extra, total=dpi * extra)
+
+
+def auto_window_scale(width, height, screen_scale=1.0):
+    """Fit the shared desktop structure to a window under the chosen scale cap.
+
+    Height is validated with the geometry, while vertical page scrolling
+    handles shorter windows. Using only width keeps the same design width
+    across window aspect ratios and automatic or manual settings.
+    """
+    try:
+        width = float(width)
+        height = float(height)
+        screen_scale = float(screen_scale)
+    except (TypeError, ValueError):
+        return 1.0
+    if not all(math.isfinite(value) and value > 0 for value in (width, height, screen_scale)):
+        return 1.0
+    # 段40收尾：窗口变窄时不再整体缩小（下限 1.0，且不低于用户选择的倍率），
+    # 小窗改由页面断点切换为上下堆叠。最小可读倍率与真实宽度断点另段实现。
+    # 窗口宽度推导的倍率下限为 WINDOW_SCALE_FLOOR，且不低于所选倍率：窄窗不再整体缩小。
+    fit = max(screen_scale, min(screen_scale, width / AUTO_REFERENCE_WINDOW_WIDTH), min(WINDOW_SCALE_FLOOR, screen_scale))
+    return _clamp(fit, AUTO_MIN_WINDOW_SCALE, 2.0)
 
 
 def _alive(widget):
@@ -194,7 +221,11 @@ class InterfaceScaler(QObject):
                 scaled_font.setPointSizeF(state['font'].pointSizeF() * self.scale)
             if widget.font() != scaled_font:
                 widget.setFont(scaled_font)
-        if (not widget.isWindow() and not widget.property('studioManagedGeometry')
+        popup = widget.window()
+        menu_view = isinstance(popup, RoundMenu) and widget is getattr(popup, 'view', None)
+        # RoundMenu sizes its view from menu items, the screen and its already
+        # scaled anchor. Re-scaling those constraints clips its animated mask.
+        if (not widget.isWindow() and not menu_view and not widget.property('studioManagedGeometry')
                 and state['applied_scale'] != self.scale):
             minimum = state['minimum']
             maximum = state['maximum']
@@ -235,7 +266,8 @@ class InterfaceScaler(QObject):
         state = self.layouts.get(layout)
         if state is None:
             margins = layout.contentsMargins()
-            scale = self.scale or 1.0
+            # Layouts built from logical (100%) values, e.g. _base_px cards.
+            scale = 1.0 if layout.property('logicalBaseline') else (self.scale or 1.0)
             state = dict(margins=tuple(round(value / scale) for value in (
                              margins.left(), margins.top(), margins.right(), margins.bottom())),
                          spacing=round(layout.spacing() / scale) if layout.spacing() >= 0 else layout.spacing(),
@@ -308,6 +340,12 @@ class InterfaceScaler(QObject):
             for widget in widgets:
                 if _alive(widget) and widget not in self.widgets:
                     self._capture(widget)
+            # New layouts and spacers use the current px() scale when created.
+            # Capture their baselines before switching to the next scale.
+            layouts = {layout for root in roots for layout in root.findChildren(QLayout)}
+            for layout in layouts:
+                if _alive(layout):
+                    self._refresh_layout(layout)
             self.scale = scale
             tokens.set_interface_scale(scale)
             font = QFont(self.base_font)
@@ -357,9 +395,17 @@ class InterfaceScaler(QObject):
         self.deleteLater()
 
 
-def apply_interface_scale(app, screen, ui_scale='auto'):
+def apply_interface_scale(app, screen, ui_scale='auto', *, extra_scale=None):
     screen = screen or app.primaryScreen()
     factors = interface_factors(screen, ui_scale)
+    if extra_scale is not None:
+        try:
+            extra_scale = float(extra_scale)
+        except (TypeError, ValueError):
+            extra_scale = factors['z']
+        if math.isfinite(extra_scale):
+            factors['z'] = _clamp(extra_scale, AUTO_MIN_WINDOW_SCALE, 2.0)
+            factors['total'] = factors['dpi'] * factors['z']
     scaler = getattr(app, '_interface_scaler', None)
     if not _alive(scaler) or scaler.disposed:
         scaler = InterfaceScaler(app)

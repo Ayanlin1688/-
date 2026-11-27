@@ -29,16 +29,21 @@ class DesignTokenTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def test_token_scales_are_sane(self):
-        self.assertEqual(sorted(tokens.SPACE.values()), [4, 8, 12, 16, 24])
-        self.assertEqual(tokens.RADIUS['control'], 8)
-        self.assertEqual(tokens.RADIUS['container'], 12)
-        self.assertEqual((tokens.ICON['sm'], tokens.ICON['md'], tokens.ICON['lg']), (16, 20, 24))
-        self.assertEqual(tokens.NAV_COLLAPSED_WIDTH, 64)
-        self.assertEqual(tokens.NAV_EXPAND_WIDTH, 240)
-        for value in tokens.MOTION.values():
-            self.assertGreater(value, 0)
-        for value in tokens.FONT.values():
-            self.assertGreaterEqual(value, 10)
+        previous_scale = tokens.interface_scale()
+        try:
+            tokens.set_interface_scale(1.0)
+            self.assertEqual(sorted(tokens.SPACE.values()), [4, 8, 12, 16, 24])
+            self.assertEqual(tokens.RADIUS['control'], 8)
+            self.assertEqual(tokens.RADIUS['container'], 12)
+            self.assertEqual((tokens.ICON['sm'], tokens.ICON['md'], tokens.ICON['lg']), (16, 20, 24))
+            self.assertEqual(tokens.NAV_COLLAPSED_WIDTH, 64)
+            self.assertEqual(tokens.NAV_EXPAND_WIDTH, 240)
+            for value in tokens.MOTION.values():
+                self.assertGreater(value, 0)
+            for value in tokens.FONT.values():
+                self.assertGreaterEqual(value, 10)
+        finally:
+            tokens.set_interface_scale(previous_scale)
 
     def test_theme_text_contrast_meets_baselines(self):
         # 亮 / 暗全部主题：正文 ≥ 7、次要 ≥ 4.5、弱化 ≥ 3.5（对两端背景取最差值）。

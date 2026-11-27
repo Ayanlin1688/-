@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 
 PROJECT_STATUSES = (
     'draft', 'uploading', 'submitting', 'queued', 'processing', 'saving',
-    'succeeded', 'failed', 'uncertain',
+    'succeeded', 'failed', 'cancelled', 'uncertain',
 )
 ACTIVE_STATUSES = ('uploading', 'submitting', 'queued', 'processing', 'saving')
 

@@ -50,7 +50,7 @@ from .ecommerce_batch_page import EcommerceBatchPage
 from ..file_actions import open_local
 from ..responsive import CoalescedCall, WrapLayout
 from ..theme import style_controls, style_page
-from ..tokens import px
+from ..tokens import logical_width, px
 from ..widgets.status_dot import Dot
 
 
@@ -864,7 +864,8 @@ class EcommercePage(QWidget):
         if QApplication.instance().property('interactiveWindowResize'):
             return
         width = self.single_view.width()
-        mode = 'wide' if width >= px(1280) else 'stacked' if width >= px(900) else 'compact'
+        layout_width = logical_width(width)
+        mode = 'wide' if layout_width >= 1280 else 'stacked' if layout_width >= 900 else 'compact'
         wide = mode == 'wide'
         if mode != self._single_layout_mode:
             self._single_layout_mode = mode
@@ -1395,7 +1396,8 @@ class EcommercePage(QWidget):
         if QApplication.instance().property('interactiveWindowResize'):
             return
         width = self.model_card_container.width()
-        mode = 'wide' if width >= px(650) else 'stacked' if width >= px(330) else 'compact'
+        layout_width = logical_width(width)
+        mode = 'wide' if layout_width >= 650 else 'stacked' if layout_width >= 330 else 'compact'
         for picker in (self.analysis_model_picker, self.image_model_picker):
             picker.setToolTip(picker.currentText())
         if mode == self._model_layout_mode:

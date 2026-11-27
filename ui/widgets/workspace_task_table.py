@@ -37,10 +37,29 @@ HEADERS = ['#', '提示词', '产品', '模型', '比例', '分辨率', '时长'
 CELL_SPACING = 16
 
 
-def resolve_widths(total_width):
+# 窄窗时按优先级隐藏的次要列（比例、分辨率、时长、耗时、产品、参考图）。
+COMPACT_HIDE_ORDER = (4, 5, 6, 9, 2, 7)
+
+
+def compact_hidden_columns(total_width):
+    """返回在给定内容宽度下需要隐藏的列，使保底列宽总和不超过可用宽度。"""
+    hidden = set()
+    def need():
+        visible = [spec for index, spec in enumerate(COLUMN_SPEC) if index not in hidden]
+        return sum(px(spec[1]) for spec in visible) + px(CELL_SPACING) * (len(visible) - 1)
+    for index in COMPACT_HIDE_ORDER:
+        if need() <= int(total_width):
+            break
+        hidden.add(index)
+    return hidden
+
+
+def resolve_widths(total_width, hidden=()):
     """在给定内容宽度下解析各列宽度（权重分配 + 上限 + 余量均摊 + 不足时收缩）。"""
-    specs = [(key, px(minimum), px(maximum), weight, align) for key, minimum, maximum, weight, align in COLUMN_SPEC]
-    count = len(specs)
+    hidden = set(hidden or ())
+    specs = [(key, 0 if index in hidden else px(minimum), 0 if index in hidden else px(maximum), 0 if index in hidden else weight, align)
+             for index, (key, minimum, maximum, weight, align) in enumerate(COLUMN_SPEC)]
+    count = len(specs) - len(hidden)
     available = max(0, int(total_width) - px(CELL_SPACING) * (count - 1))
     widths = [spec[1] for spec in specs]
     flex = [(index, spec) for index, spec in enumerate(specs) if spec[3] > 0]
@@ -125,7 +144,13 @@ class ExpandedTaskRow(QWidget):
     def __init__(self,index,task,defaults,parent=None):
         super().__init__(parent); self.index=index; self.defaults=defaults; self.task={}; self.editable=True; self.busy=False; self._hover=False; self.setFixedHeight(52)
         root=QHBoxLayout(self); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
-        self.host=QWidget(); self.host.setFixedHeight(52); self.grid=QGridLayout(self.host); self.grid.setContentsMargins(16,0,16,0); self.grid.setHorizontalSpacing(CELL_SPACING)
+        self.host=QWidget(); self.host.setFixedHeight(52); self.grid=QGridLayout(self.host)
+        # Rows can be created after the global interface scale has already
+        # been applied.  Use scaled design tokens here instead of raw pixel
+        # values so newly-added rows keep the same grid geometry as the
+        # header and existing rows at every window scale.
+        self.grid.setContentsMargins(px(16), 0, px(16), 0)
+        self.grid.setHorizontalSpacing(px(CELL_SPACING))
         # 序号列：状态呼吸点 + 两位序号合为一格，省出的列位交给行尾操作按钮。
         number_box=QWidget(); nb=QHBoxLayout(number_box); nb.setContentsMargins(0,0,0,0); nb.setSpacing(6)
         self.dot=BreathingDot(MUTED); self.number=label(f'{index+1:02d}',12,MUTED,mono=True)
@@ -344,7 +369,11 @@ class WorkspaceTaskTable(TaskQueuePanel):
         self.empty_panel.setVisible(False)
         self.empty_hint.setWordWrap(True)
         root.addWidget(self.empty_panel,1)
-        self._resize_relayout = CoalescedCall(self, self._apply_column_widths)
+        # Column geometry should settle within the layout test window while
+        # still coalescing a resize burst.  Keep the longer debounce for
+        # page-level reflows, but use the lower end of the 60–120 ms range
+        # for this lightweight table-only update.
+        self._resize_relayout = CoalescedCall(self, self._apply_column_widths, 60)
         self._apply_column_widths()
 
     def retranslate_ui(self):
@@ -419,7 +448,8 @@ class WorkspaceTaskTable(TaskQueuePanel):
             if self.rows:
                 host = self.rows[0].host
                 origin = host.mapTo(self.surface, host.rect().topLeft()).x()
-                return origin, max(0, host.width() - px(32))
+                margins = self.rows[0].grid.contentsMargins()
+                return origin, max(0, host.width() - margins.left() - margins.right())
             if self.list.count():
                 rect = self.list.visualItemRect(self.list.item(0))
                 origin = self.list.viewport().mapTo(self.surface, rect.topLeft()).x()
@@ -435,6 +465,12 @@ class WorkspaceTaskTable(TaskQueuePanel):
         return self._viewport_left_inset(), max(0, viewport - px(32))
 
     def refresh_interface_scale(self):
+        for row in self.rows:
+            try:
+                row.grid.setContentsMargins(px(16), 0, px(16), 0)
+                row.grid.setHorizontalSpacing(px(CELL_SPACING))
+            except RuntimeError:
+                pass
         for item in self._task_items.values():
             item.setSizeHint(QSize(0, px(56)))
         self._layout_signature = None
@@ -443,19 +479,28 @@ class WorkspaceTaskTable(TaskQueuePanel):
     def _apply_column_widths(self):
         """表头与所有数据行使用同一解析结果，保证逐像素对齐。"""
         origin, content = self._row_geometry()
-        minimum_content = sum(px(spec[1]) for spec in COLUMN_SPEC) + px(CELL_SPACING) * (len(COLUMN_SPEC) - 1)
+        hidden = compact_hidden_columns(content)
+        visible = [spec for index, spec in enumerate(COLUMN_SPEC) if index not in hidden]
+        minimum_content = sum(px(spec[1]) for spec in visible) + px(CELL_SPACING) * (len(visible) - 1)
         gutter = max(px(32), self.surface.width() - content)
         self.surface.setMinimumWidth(minimum_content + gutter)
         content = max(minimum_content, content)
-        widths = resolve_widths(content)
-        signature = (origin, content)
+        widths = resolve_widths(content, hidden)
+        self._apply_hidden_columns(hidden)
+        signature = (origin, content, tuple(sorted(hidden)))
         if signature == self._layout_signature and widths == self._widths:
             return
         self._widths = widths
         self._layout_signature = signature
         try:
             host = self._header_host
-            left = max(0, origin + px(16) - host.x())
+            # Anchor the header to the actual first row cell inset.  The row
+            # grid may be created before or after an interface-scale change,
+            # so recomputing px(16) here can drift from its physical margin.
+            row_inset = px(16)
+            if self.rows:
+                row_inset = self.rows[0].grid.cellRect(0, 0).x()
+            left = max(0, origin + row_inset - host.x())
             right = max(0, host.width() - left - content)
             self._header_grid.setContentsMargins(left, 0, right, 0)
         except Exception:
@@ -473,6 +518,19 @@ class WorkspaceTaskTable(TaskQueuePanel):
                 row.apply_widths(widths)
             except RuntimeError:
                 pass
+
+    def _apply_hidden_columns(self, hidden):
+        """窄窗隐藏次要列：表头与所有数据行同步，保证列边界一致。"""
+        self._hidden_columns = set(hidden)
+        groups = [list(getattr(self, '_header_cells', []))] + [list(row._cells) for row in self.rows]
+        for group in groups:
+            for column, cell in enumerate(group):
+                try:
+                    want = column not in hidden
+                    if cell.isHidden() == want:
+                        cell.setVisible(want)
+                except RuntimeError:
+                    pass
 
     def update_tasks(self,tasks):
         incoming=list(tasks)

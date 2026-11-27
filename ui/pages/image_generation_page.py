@@ -31,7 +31,7 @@ from ..components.image_upload_grid import ImageUploadGrid
 from ..components.model_selector import catalog_snapshot
 from ..responsive import CoalescedCall, WrapLayout, scrollable_body
 from ..theme import style_controls, style_page
-from ..tokens import px
+from ..tokens import logical_width, px
 
 _ORPHAN_WORKERS = set()
 _ORPHAN_WORKERS_LOCK = threading.Lock()
@@ -567,7 +567,8 @@ class ImageGenerationPage(QWidget):
         if app is not None and app.property('interactiveWindowResize'):
             return
         width = self.body_scroll.viewport().width()
-        mode = 'wide' if width >= px(1280) else 'compact' if width < px(900) else 'stacked'
+        layout_width = logical_width(width)
+        mode = 'wide' if layout_width >= 1280 else 'compact' if layout_width < 900 else 'stacked'
         if mode == self._layout_mode:
             return
         self._layout_mode = mode

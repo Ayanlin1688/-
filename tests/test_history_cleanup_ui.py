@@ -60,12 +60,16 @@ class LocalCacheCleanupTests(unittest.TestCase):
                      self.make_file(self.output / 'current.part'),
                      self.make_file(self.scratch / 'storyboard-reference-current.jpg'),
                      self.make_file(self.scratch / 'storyboard-reference-other.mp4', old=True),
+                     self.make_file(self.scratch / 'bendihua-reference-video-current.mp4'),
+                     self.make_file(self.scratch / 'replica_projects' / 'project' / 'result.mp4', old=True),
                      self.make_file(self.scratch / 'unrelated.jpg', old=True)]
         stale = self.make_file(self.scratch / 'storyboard-reference-stale.jpg', old=True)
+        stale_video = self.make_file(self.scratch / 'bendihua-reference-video-stale.mp4', old=True)
         report = cleanup_local_cache(dict(output=str(self.output), images=str(self.images)), lambda *_: None,
                                      self.scratch)
-        self.assertEqual(report, dict(removed=1, freed_bytes=7))
+        self.assertEqual(report, dict(removed=2, freed_bytes=7 + len(b'fixture')))
         self.assertFalse(stale.exists())
+        self.assertFalse(stale_video.exists())
         self.assertTrue(all(path.exists() for path in preserved))
 
     def test_repeated_roots_are_not_cleaned_twice(self):

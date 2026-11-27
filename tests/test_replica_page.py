@@ -18,9 +18,12 @@ from core.config_manager import ConfigManager
 from core.i18n import set_language
 from core.model_catalog import _record_from_upstream
 from core.replica_repository import ReplicaRepository
+from core.version import APP_VERSION
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from ui.pages.replica_page import ReplicaPage
 from ui.pages import replica_page
+from ui.scaling import apply_interface_scale
+from ui.tokens import px
 
 
 def replica_catalog():
@@ -145,6 +148,9 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertEqual(self.page.model_combo.currentText(), 'wan-3-480')
         self.assertNotIn('协议待确认', self.page.model_combo.itemText(wan_index))
         self.assertNotIn('协议待确认', self.page.model_hint.text())
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self._materials()
+        self.page.prompt_edit.setPlainText('按照参考视频复刻商品展示')
         self.assertTrue(self.page.generate_button.isEnabled())
         self.assertEqual(
             [self.page.duration_combo.itemData(i) for i in range(self.page.duration_combo.count())],
@@ -170,6 +176,34 @@ class ReplicaPageTests(unittest.TestCase):
 
         self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
         self.service.submit.assert_not_called()
+
+    def test_generation_readiness_explains_missing_inputs_and_keeps_version_read_only(self):
+        self._new()
+        self.assertEqual(self.page.version_label.text(), f'v{APP_VERSION}')
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertIn('商品图', self.page.generate_hint.text())
+        self.assertEqual(self.page.generate_button.toolTip(), self.page.generate_hint.text())
+        self._materials()
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertIn('复刻要求', self.page.generate_hint.text())
+        self.page.prompt_edit.setPlainText('复刻镜头节奏和商品展示动作')
+        self.assertTrue(self.page.generate_button.isEnabled())
+        self.assertFalse(self.page.generate_hint.isVisible())
+        self.page.reference_video_path = ''
+        self.page._update_editable()
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertIn('参考视频', self.page.generate_hint.text())
+        self.service.submit.assert_not_called()
+
+    def test_history_entry_saves_current_project_before_navigation(self):
+        identity = self._new()
+        self.page.prompt_edit.setPlainText('从编辑器进入统一任务历史')
+        navigated = Mock()
+        self.page.navigate_history.connect(navigated)
+        self.page.history_button.click()
+        navigated.assert_called_once_with()
+        self.assertEqual(self.repository.get(identity)['prompt'], '从编辑器进入统一任务历史')
+        self.assertEqual(self.page.current_project_id, identity)
 
     def test_model_labels_and_tooltips_are_exact_ids_after_catalog_refresh(self):
         self._new()
@@ -274,6 +308,8 @@ class ReplicaPageTests(unittest.TestCase):
         self.page.prompt_edit.setPlainText(text)
         self.assertEqual(self.page.prompt_edit.toPlainText(), text)
         self.assertIn('已超过', self.page.prompt_limit_hint.text())
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertIn('7000', self.page.generate_hint.text())
         self.page.submit_generation()
         self.assertIn('7000', self.page.message_label.text())
         self.service.submit.assert_not_called()
@@ -294,6 +330,47 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertIn('1920 × 1080', self.page.reference_preview.metadata.text())
         self.assertTrue(video.is_file())
         self.assertTrue(all(Path(path).is_file() for path in sources))
+
+    def test_dynamic_materials_and_project_cards_keep_single_scale_after_rebuild(self):
+        identity = self._new()
+        apply_interface_scale(self.app, self.app.primaryScreen(), extra_scale=0.75)
+        self._materials()
+        paths = list(self.page.product_images)
+
+        def assert_material_sizes():
+            flush_layout(self.app, self.page)
+            for frame in self.page._image_widgets:
+                preview = frame.layout().itemAt(0).widget()
+                self.assertEqual(preview.minimumHeight(), px(105))
+                self.assertEqual(preview.maximumHeight(), px(105))
+                self.assertEqual(preview.iconSize(), QSize(px(70), px(70)))
+                arrows = [button for button in frame.findChildren(QAbstractButton)
+                          if button.text() in ('←', '→')]
+                self.assertEqual(len(arrows), 2)
+                for button in arrows:
+                    self.assertEqual(button.minimumWidth(), px(34))
+                    self.assertEqual(button.maximumWidth(), px(34))
+
+        assert_material_sizes()
+        self.page.move_product_image(0, 1)
+        self.assertEqual(self.page.product_images, [paths[1], paths[0], paths[2]])
+        assert_material_sizes()
+
+        for scale in (1.25, 0.75):
+            with self.subTest(scale=scale):
+                apply_interface_scale(self.app, self.app.primaryScreen(), extra_scale=scale)
+                self.page.open_project(identity)
+                assert_material_sizes()
+                self.page.show_projects()
+                flush_layout(self.app, self.page)
+                card = self.page._card_widgets[0]
+                self.assertEqual(card.minimumHeight(), px(210))
+                self.assertEqual(card.maximumHeight(), px(240))
+                self.assertEqual(card.prompt_summary.maximumHeight(), px(42))
+                self.assertFalse(self.page.empty_label.isVisible())
+        self.assertEqual(self.repository.get(identity)['product_images'],
+                         [paths[1], paths[0], paths[2]])
+        self.service.submit.assert_not_called()
 
     def test_missing_materials_and_upload_preparation_failure_do_not_submit(self):
         self._new()
@@ -378,6 +455,32 @@ class ReplicaPageTests(unittest.TestCase):
         edits = self.page.findChildren(QLineEdit)
         self.assertFalse(any(edit.echoMode() == QLineEdit.Password for edit in edits))
         self.assertFalse(any('URL' in edit.placeholderText() or 'Token' in edit.placeholderText() for edit in edits))
+
+    def test_visual_replication_guide_and_reference_result_previews_match(self):
+        self.page.set_catalog({})
+        self.assertEqual(self.page.model_combo.count(), 0)
+        self.assertIn('同步模型目录', self.page.model_hint.text())
+
+        self.page.new_project()
+        flush_layout(self.app, self.page)
+
+        self.assertEqual(self.page.replica_goal_title.text(), '一比一复刻目标')
+        guide = self.page.replica_goal_hint.text()
+        for phrase in ('商品外观参考商品图', '镜头、动作与节奏参考视频', '一致性',
+                       '一致程度以实际预览为准', '无参考素材时显示占位画面',
+                       '仍需参考视频与至少1张商品图'):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, guide)
+
+        self.assertEqual(self.page.reference_preview.objectName(), 'replicaPreview')
+        self.assertEqual(self.page.result_preview.objectName(), 'replicaPreview')
+        for width in (320, 480, 720, 960):
+            with self.subTest(width=width):
+                self.assertEqual(
+                    self.page.reference_preview.heightForWidth(width),
+                    self.page.result_preview.heightForWidth(width),
+                )
+
 
     def test_empty_catalog_draft_can_save_without_zero_duration(self):
         self.page.set_catalog({})

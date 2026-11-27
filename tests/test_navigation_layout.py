@@ -103,7 +103,10 @@ class NavigationLayoutTests(unittest.TestCase):
                 self.assertAlmostEqual(inner.iconRect().center().y(), inner.height() / 2)
             else:
                 self.assertEqual(inner.iconRect().left(), px(12))
-                self.assertEqual(inner.textRect().left() - inner.iconRect().right(), px(38) - px(28))
+                drawn_icon = self.window._rail_icon_rect(inner)
+                self.assertEqual(inner.textRect().left(), max(
+                    px(38), drawn_icon.right() + max(1, px(2))))
+                self.assertGreaterEqual(inner.textRect().left() - drawn_icon.right(), max(1, px(2)))
                 self.assertGreaterEqual(inner.textRect().width(), inner.fontMetrics().horizontalAdvance(inner.text()))
         self.assertEqual(self.window._nav_group_line.height(), px(1))
         settings_bottom = items[-1].mapTo(panel, QPoint(0, items[-1].height())).y()
@@ -164,8 +167,34 @@ class NavigationLayoutTests(unittest.TestCase):
                 inner = getattr(item, 'itemWidget', item)
                 self.assertTrue(inner.isSelected, (collapsed, route))
                 image = inner.grab().toImage()
-                color = image.pixelColor(image.width() // 2, 6).name().upper()
+                color = image.pixelColor(1, image.height() // 2).name().upper()
                 self.assertEqual(color, materials.ecommerce_color('navigation_selected').upper())
+
+    def test_drawn_icons_and_labels_do_not_overlap_at_window_widths(self):
+        for width in (800, 1024, 1200, 1920):
+            self.window.resize(width, 900)
+            flush_layout(self.app, self.window)
+            for language in ('简体中文', 'English'):
+                i18n.set_language(language)
+                flush_layout(self.app, self.window)
+                for collapsed in (True, False):
+                    self._set_collapsed(collapsed)
+                    for route in self.ROUTES:
+                        with self.subTest(width=width, language=language,
+                                          collapsed=collapsed, route=route):
+                            inner = self.window.navigationInterface.widget(route).itemWidget
+                            icon = self.window._rail_icon_rect(inner)
+                            self.assertGreaterEqual(icon.width(), 16)
+                            self.assertGreaterEqual(icon.height(), 16)
+                            self.assertGreaterEqual(icon.left(), 0)
+                            self.assertGreaterEqual(icon.top(), 0)
+                            self.assertLessEqual(icon.right(), inner.width())
+                            self.assertLessEqual(icon.bottom(), inner.height())
+                            if not collapsed:
+                                text = inner.textRect()
+                                self.assertGreaterEqual(text.left() - icon.right(), max(1, px(2)))
+                                self.assertLessEqual(text.right(), inner.width())
+                                self.assertGreater(text.width(), 0)
 
     def test_ecommerce_uses_a_shopping_bag_outline(self):
         from ui.components.navigation_icons import ShoppingBagIcon

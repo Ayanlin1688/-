@@ -28,7 +28,10 @@ class DeleteHistoryDialog(StudioDialog):
         self.hint_label = hint
         self.body_layout.addWidget(hint)
         self.uncertain_confirm = CheckBox(tr('我确认待确认任务未在服务商后台创建，同意作废后删除记录'))
-        self.has_uncertain = any(record.get('status') == 'submission_unknown' for record in records)
+        self.has_uncertain = any(
+            record.get('status') == 'submission_unknown' and record.get('kind') != 'replica'
+            for record in records
+        )
         self.uncertain_confirm.setVisible(self.has_uncertain)
         self.body_layout.addWidget(self.uncertain_confirm, 0, Qt.AlignLeft)
         self.reason = CaptionLabel()

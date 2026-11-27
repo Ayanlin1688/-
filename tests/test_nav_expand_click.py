@@ -6,6 +6,7 @@
 选中态按段10改为蓝色实心圆角条、白色图标/文字；像素回归同时守住单一选中项，
 展开/折叠和四档缩放不得叠加旧竖线或丢失选中背景。
 """
+import math
 import os
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ from PyQt5.QtGui import QColor
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
-from tests.qt_scale_support import reset_interface_scaling
+from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from ui import materials
 from ui.tokens import px
 
@@ -27,16 +28,21 @@ class NavExpandClickTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def setUp(self):
+        reset_interface_scaling(self.app)
+        self.addCleanup(reset_interface_scaling, self.app)
+
     def _window(self):
         from core.config_manager import ConfigManager
         from ui.main_window import MainWindow
         temp = tempfile.TemporaryDirectory()
         manager = ConfigManager(Path(temp.name) / 'config.json')
         manager.load_config()
-        window = MainWindow(manager, network_time=False)
+        window = MainWindow(manager, network_time=False, model_sync=False)
         window.resize(1200, 800)
         window.show()
         QTest.qWait(400)
+        flush_layout(self.app, window)
         return temp, window
 
     def test_click_in_expand_mode_keeps_item_width(self):
@@ -72,8 +78,9 @@ class NavExpandClickTests(unittest.TestCase):
                     inner.itemClicked.emit(True, False)
                     QTest.qWait(250)
             for route in ('historyPage', 'settingsPage', 'workspacePage'):
-                self.assertGreater(nav.widget(route).width(), 40,
-                                   f'{route} 宽度异常：{nav.widget(route).width()}')
+                item = nav.widget(route)
+                self.assertEqual(item.width(), px(48),
+                                 f'{route} 折叠宽度异常：{item.width()}')
         finally:
             window.close()
             window.deleteLater()
@@ -97,10 +104,11 @@ class NavSelectionSingletonTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.manager = ConfigManager(Path(self.temp.name) / 'config.json')
         self.manager.load_config()
-        self.window = MainWindow(self.manager, network_time=False)
+        self.window = MainWindow(self.manager, network_time=False, model_sync=False)
         self.window.resize(1200, 800)
         self.window.show()
         QTest.qWait(300)
+        flush_layout(self.app, self.window)
         # 滑动指示条动画只影响面板层叠加，关闭后选中态同步落位，便于稳定做像素统计。
         self.window.navigationInterface.setIndicatorAnimationEnabled(False)
 
@@ -122,15 +130,24 @@ class NavSelectionSingletonTests(unittest.TestCase):
                 self.assertEqual(image.pixelColor(x, y), blue, (route, x, y))
         self.assertNotEqual(image.pixelColor(0, 0), blue, 'selection must have rounded corners')
 
-        def white_pixels(left, right):
-            return sum(1 for x in range(left, right)
-                       for y in range(px(10), image.height() - px(10))
-                       if min(image.pixelColor(x, y).getRgb()[:3]) >= 235)
+        foreground = QColor(materials.ecommerce_color('navigation_selected_text'))
+        halfway = tuple((base + text) / 2 for base, text in zip(
+            blue.getRgb()[:3], foreground.getRgb()[:3]))
 
-        icon_left = (inner.width() - px(16)) // 2 if inner.isCompacted else px(12)
-        self.assertGreater(white_pixels(icon_left, icon_left + px(16)), px(5), route)
+        def foreground_pixels(left, right):
+            # Small scaled fonts blend their strokes with the selected blue.
+            # Count pixels reaching half the foreground contrast, including
+            # antialiasing, instead of requiring opaque white font interiors.
+            return sum(1 for x in range(max(0, math.floor(left)), min(image.width(), math.ceil(right)))
+                       for y in range(px(10), image.height() - px(10))
+                       if all(value >= threshold for value, threshold in zip(
+                           image.pixelColor(x, y).getRgb()[:3], halfway)))
+
+        icon_rect = self.window._rail_icon_rect(inner)
+        self.assertGreater(foreground_pixels(icon_rect.left(), icon_rect.right()), px(5), route)
         if not inner.isCompacted:
-            self.assertGreater(white_pixels(px(38), image.width() - px(12)), px(10), route)
+            text_rect = inner.textRect()
+            self.assertGreater(foreground_pixels(text_rect.left(), text_rect.right()), px(10), route)
         selected = []
         for page in (self.window.workspace_page, self.window.image_generation_page,
                      self.window.video_creation_page, self.window.replica_page, self.window.ecommerce_page,
@@ -190,7 +207,8 @@ class NavSelectionSingletonTests(unittest.TestCase):
                 self.window.switchTo(self.window.workspace_page)
                 QTest.qWait(80)
                 self._assert_single_selection('workspacePage')
-                self.assertEqual(px(44), round(44 * float(choice)))
+                expected_scale = float(choice)
+                self.assertEqual(px(44), round(44 * expected_scale))
         self.manager.config['appearance']['ui_scale'] = '1.0'
         self.window._apply_interface_scale()
         self.window._sync_nav_pane(True)

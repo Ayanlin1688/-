@@ -21,7 +21,7 @@ import re
 from PyQt5.QtCore import QEvent, QRectF, Qt, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import (
-    QBoxLayout, QFrame, QHBoxLayout, QLabel, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
+    QBoxLayout, QFrame, QHBoxLayout, QLabel, QLayout, QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 from qfluentwidgets import (
     Action, CardWidget, CheckBox, FluentIcon as FIF, PrimaryPushButton,
@@ -32,7 +32,7 @@ from core.i18n import tr
 from .. import materials
 from ..responsive import WrapLayout
 from ..theme import style_controls
-from ..tokens import px
+from ..tokens import logical_width, px
 from . import image_async
 from .studio_dialog import StudioDialog, safe_delete_dialog
 
@@ -432,6 +432,9 @@ class EcommerceTaskCard(CardWidget):
             button.setFixedSize(_base_px(88), _base_px(30))
             self.actions_layout.addWidget(button)
         self.actions_host.setFixedSize(_base_px(88), self.actions_host.sizeHint().height())
+        for layout in [self.layout()] + self.findChildren(QLayout):
+            if layout is not None:
+                layout.setProperty('logicalBaseline', True)
         self.content_layout.addWidget(self.actions_host, 0, Qt.AlignRight)
         root.addWidget(self.content_host, 1)
 
@@ -640,7 +643,7 @@ class EcommerceTaskCard(CardWidget):
     def resizeEvent(self, event):
         host = self.panel.window()
         width = host.width() if host is not None else self.panel.width()
-        narrow = width < px(1080)
+        narrow = logical_width(width) < 1080
         if narrow != self._narrow_actions:
             self._narrow_actions = narrow
             if narrow:

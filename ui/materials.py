@@ -565,6 +565,8 @@ ECOMMERCE_UI = {
     'video_creation_muted': ('#64748B', '#A9B1C1'),
     'history_type_bg': ('rgba(47,124,246,0.12)', '#213B65'),
     'history_type_fg': ('#1677FF', '#8ABBFF'),
+    'history_replica_type_bg': ('rgba(124,58,237,0.12)', '#35264F'),
+    'history_replica_type_fg': ('#7C3AED', '#C4B5FD'),
     'navigation_selected': ('#1677FF', '#1677FF'),
     'navigation_selected_text': ('#FFFFFF', '#FFFFFF'),
     'navigation_hover': ('#EAF2FF', '#213B65'),

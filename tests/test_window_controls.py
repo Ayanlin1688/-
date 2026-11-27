@@ -11,6 +11,7 @@ from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
+from ui.tokens import px
 
 
 class WindowControlTests(unittest.TestCase):
@@ -82,8 +83,9 @@ class WindowControlTests(unittest.TestCase):
         self.window.showNormal()
         QTest.qWait(120)
         self.assertFalse(self.window.isFullScreen())
-        self.assertEqual(self.window._frame_margin, self.window._window_margin)
-        self.assertEqual(self.window.titleBar.geometry().x(), self.window._window_margin)
+        expected_margin = px(self.window._window_margin)
+        self.assertEqual(self.window._frame_margin, expected_margin)
+        self.assertEqual(self.window.titleBar.geometry().x(), expected_margin)
         self.assertFalse(self.window.titleBar.maxBtn._isMax)
 
     def test_titlebar_double_click_uses_studio_toggle(self):

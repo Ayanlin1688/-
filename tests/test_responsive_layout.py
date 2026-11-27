@@ -17,7 +17,7 @@ from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
 from ui.motion import set_reduced_motion
 from ui.responsive import CoalescedCall, WrapLayout
-from ui.scaling import apply_interface_scale
+from ui.scaling import apply_interface_scale, auto_window_scale
 from ui.tokens import px
 from tests.test_interface_scaling import FakeScreen
 from tests.test_task_manager import wait_until
@@ -78,8 +78,12 @@ class ResponsiveLayoutTests(unittest.TestCase):
 
     def assert_reachable(self, area, widget):
         area.ensureWidgetVisible(widget, 0, 0)
-        QTest.qWait(30)
-        point = widget.mapTo(area.viewport(), widget.rect().center())
+        # Fluent scroll areas may animate ensureWidgetVisible; poll briefly.
+        for _ in range(20):
+            QTest.qWait(30)
+            point = widget.mapTo(area.viewport(), widget.rect().center())
+            if area.viewport().rect().contains(point):
+                break
         self.assertTrue(area.viewport().rect().contains(point), (widget.objectName(), point, area.viewport().size()))
 
     def task(self, status='waiting'):
@@ -121,7 +125,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.config.config['appearance']['ui_scale'] = '1.6'
         self.window.apply_appearance()
         self.resize(960)
-        self.assertEqual(icon.size(), QSize(77, 77))
+        self.assertEqual(icon.size(), QSize(px(48), px(48)))
         host = self.page.queue_panel.empty_panel
         self.assertLessEqual(abs(icon.geometry().center().x() - host.rect().center().x()), 1)
         self.assertTrue(host.rect().contains(self.page.queue_panel.empty_button.geometry()))
@@ -155,7 +159,10 @@ class ResponsiveLayoutTests(unittest.TestCase):
                 patch('ui.pages.workspace_page.StoryboardMatcher.scan_and_match') as scan:
             for width in (1280, 1400, 1500, 1600, 1920):
                 self.window.resize(width, 800)
-            QTest.qWait(100)
+            # Table-only reflow is debounced within the shared 60–120 ms
+            # settling window. Allow a small scheduling margin under the
+            # full Qt suite before asserting that the coalesced callback ran.
+            QTest.qWait(180)
             self.assertGreater(reflow.call_count, 0)
             self.assertLessEqual(reflow.call_count, 2)
             rebuild.assert_not_called()
@@ -287,7 +294,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.page.current_task.update_task(0, task)
         self.page.open_controls()
         dialog = self.page.controls_dialog
-        dialog.resize(700, 600)
+        dialog.resize(px(700), px(600))
         QTest.qWait(120)
         area = self.page.center_scroll
         content = area.widget()
@@ -320,13 +327,18 @@ class ResponsiveLayoutTests(unittest.TestCase):
         screen = FakeScreen(96, 3840, 2160)
         self.window._on_screen_changed(screen)
         QTest.qWait(100)
-        self.assertAlmostEqual(self.window._interface_factors['z'], 2 ** 0.5)
+        # Auto mode keeps the full interface structure and fits it to the
+        # current window, so a 1280x900 window receives the adaptive factor
+        # even when the screen itself can support a larger resolution factor.
+        expected_scale = auto_window_scale(self.window.width(), self.window.height(), 2 ** 0.5)
+        self.assertAlmostEqual(self.window._interface_factors['z'], expected_scale)
         self.assert_layout_inside(self.page.summary.metrics_row)
         screen.dpi = 192
         screen.screen_size = QSize(1920, 1080)
         screen.logicalDotsPerInchChanged.emit(192)
         QTest.qWait(100)
-        self.assertEqual(self.window._interface_factors['z'], 1)
+        self.assertAlmostEqual(self.window._interface_factors['z'],
+                               auto_window_scale(self.window.width(), self.window.height(), 1.0))
         self.assertEqual(self.window.windowOpacity(), opacity)
         self.assert_layout_inside(self.page.summary.metrics_row)
 

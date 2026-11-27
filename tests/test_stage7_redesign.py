@@ -14,6 +14,8 @@ from core.builtin_relay import BUILTIN_RELAY
 from core.config_manager import ConfigManager
 from core.line_routing import resolve_line
 from ui.main_window import MainWindow
+from ui.tokens import px
+from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from test_task_manager import wait_until
 
 
@@ -23,18 +25,21 @@ class RedesignLayoutTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        reset_interface_scaling(self.app)
         self.temp = tempfile.TemporaryDirectory()
         self.config = ConfigManager(Path(self.temp.name) / 'config.json')
         self.config.load_config()
         self.window = MainWindow(self.config, network_time=False)
         self.window.resize(1600, 1020)
         self.window.show()
-        QTest.qWait(120)
+        flush_layout(self.app, self.window)
 
     def tearDown(self):
         self.window.close()
         wait_until(lambda: not self.window._background_busy())
-        self.window.deleteLater(); QTest.qWait(30)
+        self.window.deleteLater()
+        QTest.qWait(30)
+        reset_interface_scaling(self.app)
         self.temp.cleanup()
 
     def test_table_columns_share_one_width_source_and_chips_stay_compact(self):
@@ -60,12 +65,12 @@ class RedesignLayoutTests(unittest.TestCase):
     def test_rounded_window_frame_and_navigation_spacing(self):
         self.assertTrue(self.window.testAttribute(Qt.WA_TranslucentBackground))
         margin = self.window._window_margins_px()
-        self.assertEqual(margin, 8)
-        self.assertEqual(self.window.hBoxLayout.contentsMargins().left(), 8)
-        self.assertEqual(self.window.titleBar.x(), 8)
+        self.assertEqual(margin, px(8))
+        self.assertEqual(self.window.hBoxLayout.contentsMargins().left(), px(8))
+        self.assertEqual(self.window.titleBar.x(), px(8))
         self.assertEqual(len(self.window.workspace_page.queue_panel.rows), 0)
         item = self.window.navigationInterface.widget(self.window.workspace_page.objectName())
-        self.assertGreaterEqual(item.height(), 40)
+        self.assertEqual(item.height(), px(44))
 
 
 class RelayStationTests(unittest.TestCase):

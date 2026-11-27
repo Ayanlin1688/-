@@ -15,6 +15,8 @@ from ui.main_window import MainWindow
 from ui.components.studio_dialog import StudioDialog
 from ui.components.match_dialog import MatchDialog
 from ui.components.model_selector import ModelComboBox
+from ui.tokens import px
+from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from test_task_manager import wait_until
 
 
@@ -24,6 +26,7 @@ class Round2RefineTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        reset_interface_scaling(self.app)
         self.temp = tempfile.TemporaryDirectory()
         self.config = ConfigManager(Path(self.temp.name) / 'config.json')
         self.config.load_config()
@@ -32,22 +35,34 @@ class Round2RefineTests(unittest.TestCase):
         self.window = MainWindow(self.config, network_time=False)
         self.window.resize(1467, 951)
         self.window.show()
-        QTest.qWait(200)
+        flush_layout(self.app, self.window)
 
     def tearDown(self):
         self.window.close()
         wait_until(lambda: not self.window._background_busy())
-        self.window.deleteLater(); QTest.qWait(30)
+        self.window.deleteLater()
+        QTest.qWait(30)
+        reset_interface_scaling(self.app)
         self.temp.cleanup()
 
     def test_toolbar_controls_share_one_height_and_empty_state(self):
         panel = self.window.workspace_page.queue_panel
         heights = {name: getattr(panel, name).height() for name in
-                   ('filter_box', 'reset_models_button', 'params_button', 'match_button', 'cancel_button')}
-        self.assertEqual(set(heights.values()), {32}, heights)
+                   ('filter_box', 'match_button', 'more_button')}
+        self.assertEqual(set(heights.values()), {px(32)}, heights)
+        for name in heights:
+            self.assertTrue(getattr(panel, name).isVisible(), name)
+        for name in ('reset_models_button', 'params_button', 'cancel_button'):
+            self.assertFalse(getattr(panel, name).isVisible(), name)
+        menu = panel.build_more_menu()
+        try:
+            self.assertEqual([action.text() for action in menu.actions()],
+                             ['重置模型识别', '生成参数', '取消全部'])
+        finally:
+            menu.deleteLater()
         self.assertTrue(panel.empty_panel.isVisible())
         self.assertFalse(panel.list.isVisible())
-        self.assertEqual(panel.empty_button.height(), 32)
+        self.assertEqual(panel.empty_button.height(), px(32))
         self.assertIn('选择目录', panel.empty_button.text())
 
     def test_titlebar_gap_and_dialog_chrome(self):

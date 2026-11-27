@@ -105,6 +105,33 @@ class ModelComboBox(ComboBox):
     def _createComboMenu(self):
         return _ModelMenu(self)
 
+    def _showComboMenu(self):
+        super()._showComboMenu()
+        menu = getattr(self, 'dropMenu', None)
+        if menu is None:
+            return
+        window = self.window()
+        left = window.mapToGlobal(window.rect().topLeft()).x() + 2
+        right = left + window.width() - 4
+        geo = menu.geometry()
+        if geo.width() > right - left:
+            menu.setFixedWidth(max(80, right - left))
+            geo = menu.geometry()
+        dx = 0
+        if geo.left() < left:
+            dx = left - geo.left()
+        elif geo.right() > right:
+            dx = right - geo.right()
+        if not dx:
+            return
+        ani = getattr(getattr(menu, 'aniManager', None), 'ani', None)
+        if ani is not None:
+            for getter, setter in ((ani.startValue, ani.setStartValue), (ani.endValue, ani.setEndValue)):
+                value = getter()
+                if hasattr(value, 'x'):
+                    setter(type(value)(value.x() + dx, value.y()))
+        menu.move(menu.x() + dx, menu.y())
+
     def _update_tooltip(self, *_):
         text = self.itemText(self.currentIndex())
         self.setToolTip(text if self._plain else text + '\n' + self.descriptions.get(text, ''))

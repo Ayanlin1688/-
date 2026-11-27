@@ -1,6 +1,8 @@
 """Persisted task records and manual download recovery in a Fluent table."""
 from datetime import datetime
+import logging
 import os
+from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize
 from PyQt5.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem
@@ -71,6 +73,14 @@ class SelectionHeader(QHeaderView):
         self.sectionMoved.connect(self._position)
         self.geometriesChanged.connect(self._position)
 
+    def setDefaultSectionSize(self, size):
+        """Scale the default without resetting the fixed selection column."""
+        selection_width = self.sectionSize(0) if self.count() else None
+        super().setDefaultSectionSize(size)
+        if (selection_width is not None
+                and self.sectionResizeMode(0) == QHeaderView.Fixed):
+            self.resizeSection(0, selection_width)
+
     def _position(self, *_):
         visible = self.count() > 0 and not self.isSectionHidden(0)
         self.checkBox.setVisible(visible)
@@ -102,6 +112,7 @@ class HistoryPage(QWidget):
     create_requested = pyqtSignal()
     delete_requested = pyqtSignal(object, bool)
     view_ecommerce_group = pyqtSignal(str)
+    view_replica_project = pyqtSignal(str)
     ecommerce_delete_requested = pyqtSignal(list)
     clean_cache_requested = pyqtSignal()
 
@@ -113,6 +124,10 @@ class HistoryPage(QWidget):
         self._recovery_busy = False
         self._maintenance_busy = False
         self._selected_ids = set()
+        hidden_replica_ids = config_manager.config.get('history_hidden_replica_ids', [])
+        if not isinstance(hidden_replica_ids, (list, tuple, set)):
+            hidden_replica_ids = []
+        self._hidden_replica_ids = {str(value) for value in hidden_replica_ids if value}
         self._all_records = []
         self.jobs = BackgroundJobs(self)
         root = scrollable_body(self); root.setContentsMargins(26, 16, 26, 20); root.setSpacing(16)
@@ -122,7 +137,7 @@ class HistoryPage(QWidget):
         title_box.addWidget(caption)
         header.addLayout(title_box); header.addStretch(1)
         self.filter_box = ComboBox(); self.filter_box.addItems([tr('全部状态'), tr('等待中'), tr('生成中'), tr('上传中'), tr('提交中'), tr('下载中'), tr('重试中'), tr('等待冷却'), tr('已暂停'), tr('已完成'), tr('失败'), tr('重复'), tr('提交待确认'), tr('已取消'), tr('已跳过'), tr('部分完成')]); self.filter_box.setFixedHeight(32); self.filter_box.setMaximumWidth(180); header.addWidget(self.filter_box)
-        self.type_filter_box = ComboBox(); self.type_filter_box.addItems([tr('全部类型'), tr('自动化视频'), tr('图片生成'), tr('视频制作'), tr('电商图制作')]); self.type_filter_box.setFixedHeight(32); self.type_filter_box.setMaximumWidth(150); header.addWidget(self.type_filter_box)
+        self.type_filter_box = ComboBox(); self.type_filter_box.addItems([tr('全部类型'), tr('自动化视频'), tr('图片生成'), tr('视频制作'), tr('电商图制作'), tr('爆款复刻')]); self.type_filter_box.setFixedHeight(32); self.type_filter_box.setMaximumWidth(150); header.addWidget(self.type_filter_box)
         self.open_button = PushButton(FIF.FOLDER, tr('打开输出文件夹'))
         self.open_button.clicked.connect(self.open_output)
         self.batch_resolve_button = PushButton(FIF.INFO, tr('批量处理待确认提交'))
@@ -163,9 +178,9 @@ class HistoryPage(QWidget):
         self.table.setWordWrap(False)  # 单行显示：长内容截断而不折行（行高恒定 54）
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
-        header.setMinimumSectionSize(44)
+        header.setMinimumSectionSize(px(44))
         self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.table.verticalHeader().setDefaultSectionSize(54)
+        self.table.verticalHeader().setDefaultSectionSize(px(54))
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         self._selection_scale = interface_scale()
         self.table.setColumnWidth(0, px(92))
@@ -193,15 +208,27 @@ class HistoryPage(QWidget):
         scale = interface_scale()
         if self._selection_scale != scale:
             self._selection_scale = scale
-            self.table.setColumnWidth(0, px(92))
+        self.table.horizontalHeader().setMinimumSectionSize(px(44))
+        self.table.verticalHeader().setDefaultSectionSize(px(54))
         self._column_relayout.schedule()
 
     def _fit_columns(self):
         widths = [px(value) for value in (92, 72, 76, 120, 180, 120, 110, 166, 166, 100, 160)]
         widths[0] = self.table.columnWidth(0)
-        extra = max(0, self.table.viewport().width() - sum(widths))
-        widths[4] += extra // 2
-        widths[3] += extra - extra // 2
+        extra = self.table.viewport().width() - sum(widths)
+        if extra >= 0:
+            widths[4] += extra // 2
+            widths[3] += extra - extra // 2
+        else:
+            # 窄窗：按实际视口宽度收缩文本/时间列，操作列保持完整，避免横向滚动。
+            floors = {1: px(44), 2: px(44), 3: px(56), 4: px(72), 5: px(56), 6: px(56), 7: px(80), 8: px(80), 9: px(52)}
+            deficit = -extra
+            for index in (4, 3, 5, 8, 7, 6, 9, 2, 1):
+                if deficit <= 0:
+                    break
+                take = min(deficit, max(0, widths[index] - floors[index]))
+                widths[index] -= take
+                deficit -= take
         for index, width in enumerate(widths):
             if self.table.columnWidth(index) != width:
                 self.table.setColumnWidth(index, width)
@@ -413,6 +440,157 @@ class HistoryPage(QWidget):
         return result
 
     @staticmethod
+    def _replica_size(path):
+        if not path:
+            return 0
+        try:
+            return max(0, os.path.getsize(path))
+        except OSError:
+            return 0
+
+    @staticmethod
+    def _replica_directory_size(path):
+        if not path:
+            return 0
+
+        def is_link_or_junction(candidate):
+            candidate = Path(candidate)
+            is_junction = getattr(candidate, 'is_junction', lambda: False)
+            return candidate.is_symlink() or is_junction()
+
+        directory = Path(path)
+        if is_link_or_junction(directory) or not directory.is_dir():
+            return 0
+        total = 0
+        for root, directories, files in os.walk(path, followlinks=False):
+            directories[:] = [name for name in directories
+                              if not is_link_or_junction(os.path.join(root, name))]
+            for name in files:
+                file_path = os.path.join(root, name)
+                try:
+                    if not is_link_or_junction(file_path):
+                        total += os.path.getsize(file_path)
+                except OSError:
+                    continue
+        return total
+
+    @staticmethod
+    def _record_storage_bytes(task):
+        return task.get('storage_bytes', task.get('size_bytes') or 0) or 0
+
+    def _replica_storage_total(self):
+        """Count every replica project's owned files, including hidden history rows."""
+        try:
+            from core.replica_repository import get_replica_repository
+            repository = get_replica_repository(self.config_manager)
+            projects = repository.list_projects()
+        except Exception:
+            logging.getLogger(__name__).warning('复刻项目容量统计失败，已跳过复刻占用')
+            return 0
+
+        total = 0
+        for project in projects or []:
+            if not isinstance(project, dict):
+                continue
+            project_id = str(project.get('id') or '').strip()
+            if not project_id:
+                continue
+            try:
+                output_dir = repository.project_dir(project_id)
+            except (ValueError, OSError):
+                output_dir = ''
+            project_size = self._replica_directory_size(output_dir)
+            result_path = str(project.get('result_path') or '')
+            result_size = self._replica_size(result_path)
+            if result_size and output_dir:
+                try:
+                    result_in_project = Path(result_path).resolve().is_relative_to(
+                        Path(output_dir).resolve())
+                except (OSError, RuntimeError, ValueError):
+                    result_in_project = False
+                if result_in_project:
+                    result_size = 0
+            total += project_size + result_size
+        return total
+
+    def _history_storage_bytes(self, records):
+        visible_storage = sum(self._record_storage_bytes(record) for record in records
+                              if not self._is_replica(record))
+        return visible_storage + self._replica_storage_total()
+
+    def _replica_records(self):
+        """Read replica project state as a single, stable history row per project."""
+        try:
+            from core.replica_repository import get_replica_repository
+            repository = get_replica_repository(self.config_manager)
+            projects = repository.list_projects()
+        except Exception:
+            # Replica history is optional for this view. A damaged or unavailable
+            # replica database must not prevent the other history sources loading.
+            logging.getLogger(__name__).warning('复刻历史读取失败，已跳过复刻记录')
+            return []
+
+        status_map = {
+            'draft': 'waiting', 'uploading': 'uploading', 'submitting': 'submitting',
+            'queued': 'queued', 'processing': 'processing', 'saving': 'downloading',
+            'succeeded': 'completed', 'failed': 'failed', 'cancelled': 'cancelled',
+            'uncertain': 'submission_unknown',
+        }
+        terminal = {'succeeded', 'failed', 'cancelled'}
+        result = []
+        for project in projects or []:
+            if not isinstance(project, dict):
+                continue
+            project_id = str(project.get('id') or '').strip()
+            if not project_id or project_id in self._hidden_replica_ids:
+                continue
+            task_history = project.get('task_history')
+            latest_job = task_history[-1] if isinstance(task_history, list) and task_history else {}
+            if not isinstance(latest_job, dict):
+                latest_job = {}
+            task_id = str(project.get('task_id') or latest_job.get('task_id') or '')
+            raw_status = str(project.get('status') or 'draft')
+            result_path = str(project.get('result_path') or '')
+            try:
+                output_dir = str(repository.project_dir(project_id))
+            except (ValueError, OSError):
+                output_dir = os.path.dirname(result_path) if result_path else ''
+            prompt = str(project.get('prompt') or '')
+            result_size = self._replica_size(result_path)
+            project_size = self._replica_directory_size(output_dir) or result_size
+            result.append(dict(
+                kind='replica', local_id='replica:' + project_id,
+                project_id=project_id,
+                job_id=str(latest_job.get('job_id') or task_id), task_id=task_id,
+                product=str(project.get('title') or ''),
+                prompt_name=prompt[:60], model=str(project.get('model') or ''),
+                status=status_map.get(raw_status, raw_status), replica_status=raw_status,
+                created_at=self._iso_timestamp(
+                    latest_job.get('created_at') or project.get('created_at')),
+                finished_at=self._iso_timestamp(project.get('updated_at')) if raw_status in terminal else '',
+                result_path=result_path, output_dir=output_dir,
+                size_bytes=result_size, storage_bytes=project_size,
+                error=str(project.get('error') or ''),
+                ratio=str(project.get('ratio') or ''), duration=project.get('duration'),
+                resolution=str(project.get('resolution') or ''),
+            ))
+        return result
+
+    def _hide_replica_history(self, records):
+        ids = {str(record.get('project_id') or '') for record in records if record.get('project_id')}
+        if not ids:
+            return True
+        hidden = self._hidden_replica_ids | ids
+        try:
+            saved = self.config_manager.update(('history_hidden_replica_ids',), sorted(hidden))
+        except Exception:
+            return False
+        if saved is False:
+            return False
+        self._hidden_replica_ids = hidden
+        return True
+
+    @staticmethod
     def _iso_timestamp(value):
         try:
             return datetime.fromtimestamp(float(value)).isoformat(timespec='seconds')
@@ -447,7 +625,7 @@ class HistoryPage(QWidget):
                 wrapper = self.table.cellWidget(row, column)
                 if wrapper is not None:
                     wrapper.findChild(QLabel).setText(text)
-        gb = sum((task.get('size_bytes') or 0) for task in self._all_records) / 1024**3
+        gb = self._history_storage_bytes(self._all_records) / 1024**3
         self.footer_left.setText(tr('共 {n} 条记录 · 存储占用 {gb:.1f} GB').format(n=len(self._all_records), gb=gb))
         try:
             self._filter(self.filter_box.currentText())
@@ -457,7 +635,8 @@ class HistoryPage(QWidget):
     def update_history(self, records):
         # 只渲染最近 100 条（页脚已承诺）；数据未变化时短路，避免整表重建与控件重挂。
         videos = list(reversed(records))
-        combined = videos + self._ecommerce_records() + self._manual_records() + self._manual_video_records()
+        combined = (videos + self._ecommerce_records() + self._manual_records()
+                    + self._manual_video_records() + self._replica_records())
         combined.sort(key=self._sort_timestamp, reverse=True)
         total = len(combined)
         self._all_records = combined
@@ -465,9 +644,11 @@ class HistoryPage(QWidget):
         keys = [(r.get('local_id'), r.get('product'), r.get('prompt_name'), r.get('model'),
                  r.get('status'), r.get('created_at'), r.get('finished_at'), r.get('result_path'),
                  r.get('task_id'), r.get('error'), r.get('size_bytes') or 0, r.get('kind'),
-                 r.get('group_id'), r.get('model_tooltip'), r.get('output_dir')) for r in display]
+                 r.get('group_id'), r.get('model_tooltip'), r.get('output_dir'),
+                 r.get('project_id'), r.get('job_id'), r.get('ratio'), r.get('duration'),
+                 r.get('resolution'), r.get('storage_bytes')) for r in display]
         if keys == getattr(self, '_display_keys', None) and total == getattr(self, '_total', -1):
-            gb = sum((task.get('size_bytes') or 0) for task in combined) / 1024**3
+            gb = self._history_storage_bytes(combined) / 1024**3
             self.footer_left.setText(tr('共 {n} 条记录 · 存储占用 {gb:.1f} GB').format(n=total, gb=gb))
             self._sync_selection()
             return
@@ -476,7 +657,7 @@ class HistoryPage(QWidget):
         has_records = bool(display)
         self.table.setVisible(has_records)
         self.empty_view.setVisible(not has_records)
-        gb = sum((t.get('size_bytes') or 0) for t in combined) / 1024**3
+        gb = self._history_storage_bytes(combined) / 1024**3
         self.footer_left.setText(tr('共 {n} 条记录 · 存储占用 {gb:.1f} GB').format(n=total, gb=gb))
         self.footer.setVisible(has_records)
         has_pending = any(t.get('status') == 'submission_unknown' for t in records)
@@ -545,12 +726,22 @@ class HistoryPage(QWidget):
     def _is_manual_video(task):
         return task.get('kind') == 'manual_video'
 
+    @staticmethod
+    def _is_replica(task):
+        return task.get('kind') == 'replica'
+
+    @classmethod
+    def _is_resolvable_submission(cls, task):
+        return not cls._is_replica(task) and task.get('status') == 'submission_unknown'
+
     @classmethod
     def _status_text(cls, task):
         if cls._is_manual_image(task):
             return tr(STATUS_TEXT.get(task.get('status'), task.get('status', '—')))
         if cls._is_manual_video(task):
             return tr(STATUS_TEXT.get(task.get('status'), task.get('status', '—')))
+        if cls._is_replica(task) and task.get('status') == 'waiting':
+            return tr('等待中')
         if cls._is_ecommerce(task):
             if task.get('status') == 'ec_partial':
                 return tr('部分完成')
@@ -566,10 +757,15 @@ class HistoryPage(QWidget):
             return tr('图片生成')
         if cls._is_manual_video(task):
             return tr('视频制作')
+        if cls._is_replica(task):
+            return tr('爆款复刻')
         return tr('自动化视频')
 
     @staticmethod
     def _type_colors(task):
+        if HistoryPage._is_replica(task):
+            return (materials.ecommerce_color('history_replica_type_bg'),
+                    materials.ecommerce_color('history_replica_type_fg'))
         return (materials.ecommerce_color('history_type_bg'),
                 materials.ecommerce_color('history_type_fg'))
 
@@ -584,12 +780,50 @@ class HistoryPage(QWidget):
 
     @staticmethod
     def _cell_tooltip(task, column):
+        if HistoryPage._is_replica(task):
+            details = []
+            if task.get('ratio'):
+                details.append(tr('画幅：{value}').format(value=task['ratio']))
+            if task.get('duration') not in (None, ''):
+                details.append(tr('时长：{value}秒').format(value=task['duration']))
+            if task.get('resolution'):
+                details.append(tr('分辨率：{value}').format(value=task['resolution']))
+            if task.get('task_id'):
+                details.append(tr('任务 ID：{value}').format(value=task['task_id']))
+            if task.get('error'):
+                details.append(str(task['error']))
+            return '\n'.join(details)
         if column == 5 and task.get('kind') == 'ec':
             return task.get('model_tooltip', '')
         return task.get('error', '') or task.get('task_id', '')
 
     def _build_actions(self, task):
         action = QWidget(); layout = QHBoxLayout(action); layout.setContentsMargins(4, 2, 4, 2)
+        if self._is_replica(task):
+            open_file = TransparentToolButton(FIF.VIDEO)
+            open_file.setObjectName('replicaOpenFile')
+            open_file.setToolTip(tr('打开文件') if task.get('result_path') else tr('暂无生成结果'))
+            open_file.setEnabled(bool(task.get('result_path')))
+            open_file.clicked.connect(lambda _, t=task: open_local(t.get('result_path'), self.log_callback))
+            open_folder = TransparentToolButton(FIF.FOLDER)
+            open_folder.setObjectName('replicaOpenFolder')
+            open_folder.setToolTip(tr('打开文件夹'))
+            open_folder.setEnabled(bool(task.get('output_dir')))
+            open_folder.clicked.connect(lambda _, t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
+            view = TransparentToolButton(FIF.VIEW)
+            view.setObjectName('replicaViewProject')
+            view.setToolTip(tr('查看复刻项目'))
+            view.clicked.connect(lambda _, project_id=task.get('project_id', ''):
+                                  self.view_replica_project.emit(project_id))
+            delete = TransparentToolButton(FIF.DELETE)
+            delete.setObjectName('replicaHistoryDelete')
+            delete.setToolTip(tr('从历史中删除'))
+            delete.setEnabled(self._is_deletable(task))
+            delete.clicked.connect(lambda _, t=task: self._request_replica_history_delete(t))
+            layout.setSpacing(4)
+            layout.addWidget(open_file); layout.addWidget(open_folder)
+            layout.addWidget(view); layout.addWidget(delete)
+            return action
         if self._is_ecommerce(task):
             open_folder = TransparentToolButton(FIF.FOLDER)
             open_folder.setObjectName('ecommerceOpenFolder')
@@ -683,7 +917,7 @@ class HistoryPage(QWidget):
         self.records = records
         self._row_status = []
         for row, task in enumerate(records):
-            if self._is_manual_image(task) or self._is_manual_video(task):
+            if self._is_manual_image(task) or self._is_manual_video(task) or self._is_replica(task):
                 return False
             status = self._status_text(task)
             self._row_status.append(status)
@@ -781,7 +1015,7 @@ class HistoryPage(QWidget):
         for row, task in enumerate(getattr(self, 'records', [])):
             self._update_selection(row, task)
         self._sync_selection()
-        has_pending = any(t.get('status') == 'submission_unknown'
+        has_pending = any(self._is_resolvable_submission(t)
                           for t in self._all_records)
         self.batch_resolve_button.setEnabled(has_pending and not self._recovery_busy)
         self.batch_resolve_button.setToolTip(
@@ -801,7 +1035,8 @@ class HistoryPage(QWidget):
                         tr('处理待确认提交'))
 
     def _request_batch_resolve(self):
-        pending = [task for task in self._all_records if task.get('status') == 'submission_unknown']
+        pending = [task for task in self._all_records
+                   if self._is_resolvable_submission(task)]
         if not pending:
             self.batch_resolve_button.setToolTip(tr('当前没有待确认提交；队列结束并产生待确认记录后可使用'))
             InfoBar.info(tr('没有待确认提交'), tr('当前无需核对；可继续创建新任务'), parent=self, duration=3500)
@@ -846,6 +1081,8 @@ class HistoryPage(QWidget):
 
     @classmethod
     def _is_deletable(cls, task):
+        if cls._is_replica(task):
+            return bool(task.get('project_id') and task.get('local_id'))
         if cls._is_ecommerce(task):
             return bool(task.get('local_id')) and task.get('status') in {
                 'completed', 'ec_partial', 'failed', 'cancelled'}
@@ -880,7 +1117,7 @@ class HistoryPage(QWidget):
                                      tr('请先勾选可删除的历史记录') if not count else tr('确认删除已选择的记录'))
         self.clean_cache_button.setEnabled(not busy)
         self.clean_cache_button.setToolTip(tr('正在清理或核对，请等待完成') if busy else
-                                          tr('清理超过1天的临时缓存，保留视频与参考图片'))
+                                          tr('清理超过1天的临时缓存，保留视频、参考图片及爆款复刻项目素材和结果'))
         self.select_all.blockSignals(True)
         self.select_all.setCheckState(Qt.Checked if eligible and count == len(eligible) else
                                      Qt.PartiallyChecked if count else Qt.Unchecked)
@@ -888,11 +1125,13 @@ class HistoryPage(QWidget):
         self.select_all.setToolTip(tr('正在清理或核对，请等待完成') if busy else
                                   tr('全选当前显示且可删除的记录') if eligible else tr('当前没有可删除的记录'))
         self.select_all.blockSignals(False)
-        self.batch_resolve_button.setEnabled(not busy and any(
-            task.get('status') == 'submission_unknown' for task in self._all_records))
+        has_resolvable_submissions = any(
+            self._is_resolvable_submission(task) for task in self._all_records)
+        self.batch_resolve_button.setEnabled(not busy and has_resolvable_submissions)
         self.batch_resolve_button.setToolTip(tr('正在清理或核对，请等待完成') if busy else
                                             tr('处理所有待确认提交；每条都需明确选择') if any(
-                                                task.get('status') == 'submission_unknown' for task in self._all_records)
+                                                self._is_resolvable_submission(task)
+                                                for task in self._all_records)
                                             else tr('当前没有待确认提交'))
 
     def set_maintenance_busy(self, busy):
@@ -919,9 +1158,10 @@ class HistoryPage(QWidget):
             workspace._set_history_maintenance_busy(True)
             workspace._set_recovery_entry_busy(True)
 
+        replica_records = [record for record in records if self._is_replica(record)]
         video_records = [record for record in records
                          if not self._is_ecommerce(record) and not self._is_manual_image(record)
-                         and not self._is_manual_video(record)]
+                         and not self._is_manual_video(record) and not self._is_replica(record)]
         ecommerce_ids = [record['group_id'] for record in records
                          if self._is_ecommerce(record) and record.get('group_id')]
         manual_ids = [record['manual_id'] for record in records
@@ -937,10 +1177,18 @@ class HistoryPage(QWidget):
                 if workspace is not None and workspace.closing.is_set():
                     return
                 dialog = DeleteHistoryDialog(records, summary, self.window())
-                if (ecommerce_ids or manual_ids or manual_video_ids) and not video_records:
-                    dialog.keep_files.setText(tr('仅删除记录，不删除已生成文件'))
+                replica_only = bool(replica_records) and not (
+                    video_records or ecommerce_ids or manual_ids or manual_video_ids)
+                if (ecommerce_ids or manual_ids or manual_video_ids or replica_only) and not video_records:
+                    dialog.keep_files.setText(
+                        tr('仅从历史中隐藏，不删除项目、素材或结果') if replica_only else
+                        tr('仅删除记录，不删除已生成文件'))
                     dialog.delete_files.setEnabled(False)
                     dialog.keep_files.setChecked(True)
+                if replica_records:
+                    dialog.hint_label.setText(
+                        dialog.hint_label.text() + '\n' +
+                        tr('爆款复刻仅从历史中隐藏，项目、素材和生成结果会保留。'))
                 accepted = bool(dialog.exec()) and is_dialog_alive(dialog)
                 if accepted:
                     delete_files = dialog.delete_files.isChecked()
@@ -952,6 +1200,10 @@ class HistoryPage(QWidget):
                     workspace._set_recovery_entry_busy(False)
                     workspace._set_history_maintenance_busy(False)
             if accepted:
+                replica_hidden = self._hide_replica_history(replica_records)
+                if replica_records and not replica_hidden:
+                    InfoBar.error(tr('历史记录未隐藏'), tr('隐藏索引保存失败，请稍后重试'),
+                                  parent=self, duration=5000)
                 if video_records:
                     self.delete_requested.emit(video_records, delete_files)
                 if ecommerce_ids:
@@ -965,6 +1217,8 @@ class HistoryPage(QWidget):
                     for local_id in manual_video_ids:
                         store.delete(local_id)
                 if manual_ids or manual_video_ids:
+                    self.refresh_records()
+                elif replica_hidden and replica_records:
                     self.refresh_records()
 
         def failed(message):
@@ -996,6 +1250,13 @@ class HistoryPage(QWidget):
             InfoBar.error(tr('删除记录失败'), str(error), parent=self, duration=4000)
             return
         self.refresh_records()
+
+    def _request_replica_history_delete(self, task):
+        if not self._is_deletable(task):
+            return
+        self._selected_ids.add(task.get('local_id'))
+        self._sync_selection()
+        self._request_delete()
 
     def _copy_video_link(self, task):
         value = str(task.get('video_url') or '').strip()

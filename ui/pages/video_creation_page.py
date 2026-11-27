@@ -54,7 +54,7 @@ from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import catalog_snapshot
 from ..responsive import CoalescedCall, scrollable_body
 from ..theme import style_controls, style_page
-from ..tokens import px
+from ..tokens import logical_width, px
 
 
 _ORPHAN_WORKERS = set()
@@ -1005,9 +1005,10 @@ class VideoCreationPage(QWidget):
         if QApplication.instance().property('interactiveWindowResize'):
             return
         width = self.body_scroll.viewport().width()
-        wide = width >= px(1280)
-        compact = width < px(900)
-        mode = ('wide' if wide else 'compact' if compact else 'stacked', width < px(600))
+        layout_width = logical_width(width)
+        wide = layout_width >= 1280
+        compact = layout_width < 900
+        mode = ('wide' if wide else 'compact' if compact else 'stacked', layout_width < 600)
         if self._layout_mode == mode:
             return
         self._layout_mode = mode
@@ -1022,7 +1023,7 @@ class VideoCreationPage(QWidget):
                 card.layout().setContentsMargins(padding, padding, padding, padding)
             self.body_layout.setSpacing(px(24) if wide else px(12) if compact else px(16))
             self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
-            self.header_layout.setDirection(QBoxLayout.TopToBottom if width < px(600) else QBoxLayout.LeftToRight)
+            self.header_layout.setDirection(QBoxLayout.TopToBottom if layout_width < 600 else QBoxLayout.LeftToRight)
             self.left_column.setMinimumWidth(px(372) if wide else 0)
             self.left_column.setMaximumWidth(px(372) if wide else 16777215)
             self.left_column.setSizePolicy(QSizePolicy.Fixed if wide else QSizePolicy.Expanding, QSizePolicy.Preferred)

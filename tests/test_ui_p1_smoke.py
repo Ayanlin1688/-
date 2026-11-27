@@ -8,6 +8,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
+from ui.tokens import px
 
 
 class AuditP1SmokeTests(unittest.TestCase):
@@ -95,12 +96,17 @@ class AuditP1SmokeTests(unittest.TestCase):
         temp, window = self._window()
         try:
             log = window.workspace_page.log_drawer
+            window.workspace_page.body_scroll.ensureWidgetVisible(log.export_button)
+            QTest.qWait(100)
             self.assertEqual(log.export_button.text(), '')
             self.assertTrue(log.export_button.toolTip())
             self.assertEqual(log.clear_button.text(), '')
             self.assertTrue(log.clear_button.toolTip())
-            self.assertEqual(log.export_button.width(), 28)
-            self.assertEqual(log.clear_button.width(), 28)
+            for button in (log.export_button, log.clear_button):
+                self.assertEqual(button.width(), px(28))
+                self.assertEqual(button.height(), px(24))
+                self.assertTrue(button.isEnabled())
+                self.assertTrue(button.visibleRegion().contains(button.rect()))
         finally:
             window.close(); window.deleteLater(); QTest.qWait(150)
             temp.cleanup()

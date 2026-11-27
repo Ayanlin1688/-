@@ -242,11 +242,21 @@ class ButtonAuditTests(unittest.TestCase):
             QTest.mouseClick(item, Qt.LeftButton, pos=QPoint(20, 18))
             self.assertIs(self.window.stackedWidget.currentWidget(), page)
         menu = self.window.navigationInterface.panel.menuButton
+
+        def wait_nav_expanded(expected, timeout_ms=2000, step_ms=25):
+            # 有上限的条件轮询：等导航动画结束并把 nav_expanded 写回配置
+            import time
+            deadline = time.monotonic() + timeout_ms / 1000
+            while time.monotonic() < deadline:
+                if self.config.config['appearance'].get('nav_expanded') is expected:
+                    return
+                QTest.qWait(step_ms)
+
         menu.click()
-        QTest.qWait(350)
+        wait_nav_expanded(True)
         self.assertTrue(self.config.config['appearance']['nav_expanded'])
         menu.click()
-        QTest.qWait(350)
+        wait_nav_expanded(False)
         self.assertFalse(self.config.config['appearance']['nav_expanded'])
         with patch.object(self.window, '_release_titlebar_mouse'):
             self.window.titleBar.maxBtn.click()

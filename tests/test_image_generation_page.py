@@ -15,6 +15,7 @@ from PyQt5.QtWidgets import QApplication, QBoxLayout, QDialog, QFrame, QLabel
 
 from core.config_manager import ConfigManager
 from core.i18n import set_language
+from tests.qt_scale_support import reset_interface_scaling
 from ui.pages.image_generation_page import DEFAULT_QUICK_PROMPTS, ImageGenerationPage
 
 
@@ -24,6 +25,8 @@ class ImageGenerationPageTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        reset_interface_scaling(self.app)
+        self.addCleanup(reset_interface_scaling, self.app)
         set_language('zh-CN')
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

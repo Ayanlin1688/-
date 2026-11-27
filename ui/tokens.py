@@ -54,6 +54,8 @@ _BASE_METRICS = {name: dict(values) for name, values in (
     ('SPACE', SPACE), ('RADIUS', RADIUS), ('FONT', FONT), ('ICON', ICON),
 )}
 _SCALE = 1.0
+MIN_INTERFACE_SCALE = 0.25
+REFERENCE_WINDOW_WIDTH = 1920.0
 
 
 def interface_scale():
@@ -64,9 +66,23 @@ def px(value):
     return round(value * _SCALE)
 
 
+def logical_width(value):
+    """Return a width in the unscaled layout coordinate system.
+
+    Geometry is painted at ``interface_scale()``. Breakpoints use this
+    coordinate system for both automatic and manually capped window scaling.
+    """
+    try:
+        width = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    scale = max(float(_SCALE), 0.01)
+    return width / scale
+
+
 def set_interface_scale(scale):
     global _SCALE, NAV_COLLAPSED_WIDTH, NAV_EXPAND_WIDTH
-    _SCALE = max(1.0, min(2.0, float(scale)))
+    _SCALE = max(MIN_INTERFACE_SCALE, min(2.0, float(scale)))
     for name, values in _BASE_METRICS.items():
         globals()[name].update({key: px(value) for key, value in values.items()})
     NAV_COLLAPSED_WIDTH = px(64)

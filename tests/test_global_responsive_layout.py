@@ -14,7 +14,6 @@ from PyQt5.QtWidgets import QApplication, QAbstractButton, QBoxLayout
 
 from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
-from ui.scaling import apply_interface_scale
 from ui.tokens import px
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from tests.test_interface_scaling import FakeScreen
@@ -47,6 +46,7 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
         self.config.save_config()
         self.window = MainWindow(self.config, network_time=False, model_sync=False)
         self.window.show()
+        self.window._on_screen_changed(FakeScreen())
         flush_layout(self.app, self.window)
 
     def tearDown(self):
@@ -60,13 +60,15 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
     def matrix(self, page, check):
         self.window.switchTo(page)
         for scale in INTERFACE_SCALES:
-            apply_interface_scale(self.app, FakeScreen(), scale)
+            self.config.config['appearance']['ui_scale'] = scale
+            self.window._apply_interface_scale()
             for width, height in WINDOW_SIZES:
                 with self.subTest(page=page.objectName(), scale=scale,
                                   width=width, height=height):
                     self.window.resize(width, height)
                     flush_layout(self.app, self.window)
                     self.assertEqual(self.window.size(), QSize(width, height))
+                    self.assertAlmostEqual(self.window._interface_factors['z'], float(scale))
                     if width < px(1160):
                         self.assertTrue(self.window.navigationInterface.panel.isCollapsed())
                     check()
@@ -144,6 +146,38 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
             self.assert_layout_does_not_overlap(page.body_layout)
 
         self.matrix(page, check)
+
+    def test_history_columns_and_actions_fit_during_window_scale_round_trip(self):
+        page = self.window.history_page
+        project = self.window.replica_page.repository.create(
+            title='历史布局样例', prompt='检查复刻历史操作区', model='video-v3',
+            status='failed', error='本地布局样例')
+        page.refresh_records()
+        self.window.switchTo(page)
+        for width, height in ((1024, 768), (1366, 768), (1920, 1080),
+                              (1366, 768), (1024, 768)):
+            with self.subTest(width=width, height=height):
+                self.window.switchTo(self.window.workspace_page)
+                self.window.resize(width, height)
+                flush_layout(self.app, self.window)
+                self.assertEqual(page.table.verticalHeader().defaultSectionSize(), px(54))
+                self.window.switchTo(page)
+                flush_layout(self.app, self.window)
+                header = page.table.horizontalHeader()
+                self.assertEqual(header.minimumSectionSize(), px(44))
+                self.assertEqual(page.table.verticalHeader().defaultSectionSize(), px(54))
+                self.assertEqual(page.table.horizontalScrollBar().maximum(), 0)
+                row = next(index for index, record in enumerate(page.records)
+                           if record.get('project_id') == project['id'])
+                actions = page.table.cellWidget(row, page.table.columnCount() - 1)
+                buttons = actions.findChildren(QAbstractButton)
+                self.assertTrue(buttons)
+                viewport = page.table.viewport()
+                for button in buttons:
+                    bounds = QRect(button.mapTo(viewport, QPoint()), button.size())
+                    self.assertGreaterEqual(bounds.left(), 0, button.objectName())
+                    self.assertLessEqual(bounds.right(), viewport.rect().right(),
+                                         (button.objectName(), bounds, viewport.rect()))
 
     def test_video_matrix(self):
         page = self.window.video_creation_page

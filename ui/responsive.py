@@ -1,5 +1,6 @@
 """Width-aware layouts and bounded, coalesced geometry updates."""
 from types import MethodType
+import time
 import weakref
 
 from PyQt5.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
@@ -42,20 +43,61 @@ class CoalescedCall(QObject):
             self.callback = callback
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
-        self.timer.setInterval(interval)
-        self.timer.timeout.connect(self.flush)
+        self._interval = max(1, int(interval))
+        self.timer.setInterval(self._interval)
+        self.timer.timeout.connect(self._on_timeout)
+        # Keep the public timer interval unchanged for callers that tune or
+        # inspect it.  Layout calls use a small settling margin above the
+        # 80 ms default so a resize event near the timer boundary can reset
+        # the debounce under a busy Qt event loop.  Short intervals used by
+        # lightweight callers retain their requested timing.
+        if self._interval < 50:
+            self._guard_interval = self._interval
+        elif self._interval < 80:
+            self._guard_interval = self._interval + 20
+        else:
+            self._guard_interval = max(self._interval, 100)
+        self._guard_timer = QTimer(self)
+        self._guard_timer.setSingleShot(True)
+        self._guard_timer.setInterval(self._guard_interval)
+        self._guard_timer.timeout.connect(self._on_guard_timeout)
         self.pending = False
         self.suspended = False
+        self._last_scheduled = 0.0
 
     def schedule(self):
         self.pending = True
+        self._last_scheduled = time.monotonic()
         if not self.suspended:
             self.timer.start()
+            self._guard_timer.start()
 
     def flush(self):
+        """Run a pending callback immediately when called by the owner."""
+        self._flush(debounce=False)
+
+    def _on_timeout(self):
+        self._flush(debounce=True)
+
+    def _on_guard_timeout(self):
+        self._flush(debounce=True)
+
+    def _flush(self, debounce):
         self.timer.stop()
+        self._guard_timer.stop()
         if self.suspended:
             self.pending = True
+            return
+        elapsed = time.monotonic() - self._last_scheduled
+        minimum_elapsed = self._guard_interval / 1000.0
+        if debounce and self.pending and elapsed < minimum_elapsed:
+            remaining = max(1, int((minimum_elapsed - elapsed) * 1000))
+            # Keep the public debounce timer at its configured interval.  The
+            # guard timer carries the settling remainder, so callers and
+            # diagnostics continue to observe the requested 80 ms interval
+            # even when a timeout arrives just before the guard boundary.
+            self.timer.start(self._interval)
+            self._guard_timer.start(remaining)
             return
         self.pending = False
         self.callback()
@@ -64,10 +106,12 @@ class CoalescedCall(QObject):
         self.pending = self.pending or self.timer.isActive()
         self.suspended = True
         self.timer.stop()
+        self._guard_timer.stop()
 
     def resume(self):
         self.suspended = False
         if self.pending:
+            self._last_scheduled = 0.0
             self.flush()
 
 
@@ -96,11 +140,15 @@ class ContentHeight(QObject):
 
 
 class WrapLayout(QLayout):
-    def __init__(self, parent=None, spacing=10, card_width=None, max_columns=4):
+    def __init__(self, parent=None, spacing=10, card_width=None, max_columns=4,
+                 stretch_cards=True):
         super().__init__(parent)
         self.items = []
         self.card_width = card_width
         self.max_columns = max_columns
+        self.stretch_cards = stretch_cards
+        self._arranging = False
+        self._last_height = 0
         self.columns = 0
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(spacing)
@@ -168,6 +216,18 @@ class WrapLayout(QLayout):
         return [item for item in self.items if item.widget() is None or not item.widget().isHidden()]
 
     def _arrange(self, rect, apply):
+        # Re-entrancy guard: child heightForWidth/geometry queries issued while
+        # arranging must not recurse into another unbounded layout pass.
+        if self._arranging:
+            return self._last_height
+        self._arranging = True
+        try:
+            self._last_height = self._arrange_once(rect, apply)
+        finally:
+            self._arranging = False
+        return self._last_height
+
+    def _arrange_once(self, rect, apply):
         margins = self.contentsMargins()
         width = max(1, rect.width() - margins.left() - margins.right())
         spacing = max(0, self.spacing())
@@ -175,7 +235,7 @@ class WrapLayout(QLayout):
         rows = []
         if self.card_width is not None:
             columns = min(self.max_columns, max(1, (width + spacing) // (px(self.card_width) + spacing)))
-            if len(items) == 4 and columns == 3:
+            if self.stretch_cards and len(items) == 4 and columns == 3:
                 columns = 2
             if apply:
                 self.columns = columns
@@ -198,11 +258,14 @@ class WrapLayout(QLayout):
             flexible = [index for index, item in enumerate(row)
                          if item.expandingDirections() & Qt.Horizontal or
                          (item.widget() is not None and item.widget().sizePolicy().horizontalPolicy() == QSizePolicy.Ignored)]
-            if self.card_width is not None:
+            if self.card_width is not None and self.stretch_cards:
                 column_space = max(0, width - spacing * (columns - 1))
                 column_width, remainder = divmod(column_space, columns)
                 widths = [column_width + int(index < remainder) for index in range(len(row))]
                 # Keep unused cells empty in the final row, using the same column grid.
+                flexible = []
+            elif self.card_width is not None:
+                widths = [min(width, px(self.card_width)) for _ in row]
                 flexible = []
             if flexible:
                 for offset, index in enumerate(flexible):

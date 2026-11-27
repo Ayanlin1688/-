@@ -791,8 +791,8 @@ EN.update({
     '选择此记录进行删除': 'Select this record for deletion',
     '确认删除已选择的记录': 'Confirm deleting the selected records',
     '请先勾选可删除的历史记录': 'Select the history records to delete first',
-    '清理超过1天的临时缓存，保留视频与参考图片':
-        'Clean temp cache older than 1 day; keep videos and reference images',
+    '清理超过1天的临时缓存，保留视频、参考图片及爆款复刻项目素材和结果':
+        'Clean temp cache older than 1 day; keep videos, reference images, and replica project media and results',
     '当前没有可删除的记录': 'No deletable records',
     '当前无法删除': 'Cannot delete right now',
     '请等待当前清理或核对完成': 'Wait until the current cleanup or review finishes',
@@ -1103,4 +1103,6 @@ EN.update({
     '已达到该模型上限': 'This model’s prompt limit has been reached',
     '{model} 提示词不能超过{limit}字': '{model} prompts cannot exceed {limit} characters',
     '当前模型': 'Current model',
+    '版本': 'Version',
+    '当前软件版本': 'Current application version',
 })

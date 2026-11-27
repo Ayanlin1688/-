@@ -8,7 +8,7 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt5.QtCore import Qt, QTimer, QPoint, QModelIndex
+from PyQt5.QtCore import Qt, QTimer, QPoint, QModelIndex, QAbstractAnimation
 from PyQt5.QtGui import QImage, QColor
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QFileDialog
@@ -20,6 +20,7 @@ from core.matcher import StoryboardMatcher
 from core.model_catalog import ModelCatalog
 from ui.main_window import MainWindow
 from ui.components.match_dialog import MatchDialog
+from ui.tokens import px
 from test_task_manager import wait_until
 
 
@@ -135,9 +136,12 @@ class InteractionTests(unittest.TestCase):
         params.toggle_advanced()
         QTest.qWait(60)
         params.toggle_advanced()
-        wait_until(lambda: params.advanced.isVisible(), timeout=5000)
+        wait_until(lambda: params.advanced.isVisible()
+                   and params._advanced_animation.state() == QAbstractAnimation.Stopped,
+                   timeout=5000)
         self.assertTrue(params.advanced.isVisible())
-        self.assertGreaterEqual(params.seed.height(), 24)
+        self.assertGreaterEqual(params.seed.height(), px(24))
+        self.assertGreaterEqual(params.seed.height(), params.seed.fontMetrics().height())
         workspace.controls_dialog.close()
         logs = workspace.log_drawer
         logs.toggle()

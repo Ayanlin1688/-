@@ -6,7 +6,6 @@ import sys
 import os
 import threading
 import time
-import math
 import logging
 
 from PyQt5.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath
@@ -35,8 +34,8 @@ from .materials import ACCENT, paint_background, paint_window_tint, window_backg
 from .motion import PageTransition
 from .components.navigation_icons import ShoppingBagIcon
 from .model_catalog_controller import ModelCatalogController
-from .scaling import screen_factors, apply_interface_scale
-from .tokens import px
+from .scaling import screen_factors, interface_factors, auto_window_scale, apply_interface_scale
+from .tokens import logical_width, px
 from .responsive import CoalescedCall
 from .window_resize import resize_hit_test
 from .window_backdrop import WindowsBackdropApi, WindowBackdrop, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE
@@ -120,6 +119,10 @@ class MainWindow(FluentWindow):
             self.workspace_page.append_log(self.config_manager.load_error, 'warning')
         self._closing = False
         self._responsive_resize = CoalescedCall(self, self._apply_responsive_window, 80)
+        self._auto_scale_resize = QTimer(self)
+        self._auto_scale_resize.setSingleShot(True)
+        self._auto_scale_resize.setInterval(120)
+        self._auto_scale_resize.timeout.connect(self._apply_auto_window_scale)
         self._material_repaint = CoalescedCall(self, self._repaint_material, 32)
         self._geometry_save = CoalescedCall(self, self._save_window_geometry, 500)
         self._move_resize_dispatcher = QAbstractEventDispatcher.instance(self.thread())
@@ -276,21 +279,8 @@ class MainWindow(FluentWindow):
             save.timer.start()
 
     def on_interface_scale_committed(self, old_scale, new_scale):
-        """在冻结更新期间围绕窗口中心调整大小，再约束到当前屏幕。"""
+        """在冻结更新期间同步导航，保持用户选定的窗口几何。"""
         self._sync_nav_pane(self.navigationInterface.panel.isCollapsed())
-        if (not self.isVisible() or self.isMaximized() or self.isFullScreen()
-                or not all(isinstance(value, (int, float)) and math.isfinite(value) and value > 0
-                           for value in (old_scale, new_scale)) or old_scale == new_scale):
-            return
-        screen = self.screen() or QApplication.primaryScreen()
-        if screen is None:
-            return
-        available = screen.availableGeometry()
-        rect = self.geometry()
-        ratio = new_scale / old_scale
-        scaled = QRect(0, 0, round(rect.width() * ratio), round(rect.height() * ratio))
-        scaled.moveCenter(rect.center())
-        self.setGeometry(self._bounded_geometry(scaled, available, self.minimumSize()))
 
     def _uncaught_exception(self, exc_type, exc, path):
         """未捕获异常：写入口志；主线程内同时提示 UI（子线程只落盘）。"""
@@ -474,21 +464,41 @@ class MainWindow(FluentWindow):
         self._apply_interface_scale()
         self._apply_blur_setting(config)
 
-    def _apply_interface_scale(self):
+    def _apply_interface_scale(self, *, native_frame=True):
         if getattr(self, '_closing', False):
             return
         app = QApplication.instance()
+        scale_setting = self.config_manager.config.get('appearance', {}).get('ui_scale', 'auto')
+        if app is None or app.property('interactiveWindowResize'):
+            return
         screen = self._dpi_screen or app.primaryScreen()
-        factors = apply_interface_scale(app, screen, self.config_manager.config.get('appearance', {}).get('ui_scale', 'auto'))
+        base = interface_factors(screen, scale_setting)
+        extra_scale = auto_window_scale(self.width(), self.height(), base['z'])
+        factors = apply_interface_scale(app, screen, scale_setting, extra_scale=extra_scale)
         self._interface_factors = factors
         self.settings_page.update_interface_scale_status(factors)
         panel = self.navigationInterface.panel
         self._sync_nav_pane(panel.isCollapsed())
         self._frame_margin = None
-        self._sync_window_frame()
+        self._sync_window_frame(native=native_frame)
         responsive = getattr(self, '_responsive_resize', None)
         if responsive is not None:
             responsive.schedule()
+
+    def _apply_auto_window_scale(self):
+        if getattr(self, '_closing', False):
+            return
+        app = QApplication.instance()
+        ui_scale = self.config_manager.config.get('appearance', {}).get('ui_scale', 'auto')
+        if app is None or app.property('interactiveWindowResize'):
+            return
+        screen = self._dpi_screen or app.primaryScreen()
+        base = interface_factors(screen, ui_scale)
+        extra = auto_window_scale(self.width(), self.height(), base['z'])
+        current = getattr(self, '_interface_factors', None)
+        if current is not None and current.get('z') == extra and current.get('dpi') == base['dpi']:
+            return
+        self._apply_interface_scale(native_frame=False)
 
     def _apply_nav_style(self):
         """导航栏底色跟随当前主题。"""
@@ -525,6 +535,7 @@ class MainWindow(FluentWindow):
         was_dragging = backdrop.dragging
         if entering and not was_dragging:
             app.setProperty('interactiveWindowResize', True)
+            self._auto_scale_resize.stop()
             for call in self.findChildren(CoalescedCall):
                 call.suspend()
             self._responsive_resize.schedule()
@@ -535,6 +546,10 @@ class MainWindow(FluentWindow):
         changed = backdrop.begin_drag(self._prepare_drag_background) if entering else backdrop.end_drag()
         if not entering and was_dragging:
             app.setProperty('interactiveWindowResize', False)
+            # Commit the final window scale before pending page callbacks can
+            # observe the resized viewport with the previous scale.
+            self._auto_scale_resize.stop()
+            self._apply_auto_window_scale()
             for call in self.findChildren(CoalescedCall):
                 call.resume()
         if changed:
@@ -639,6 +654,9 @@ class MainWindow(FluentWindow):
         # receive the symmetric 8px inset, including in the 64px compact rail.
         self._nav_rows = QWidget(panel)
         self._nav_rows.setObjectName('navigationRows')
+        # _sync_nav_pane owns this subtree's fonts, row constraints and layout
+        # spacing.  Theme polish must not apply a second scale to those values.
+        self._nav_rows.setProperty('studioManagedScale', True)
         self._nav_rows.setMinimumWidth(0)
         self._nav_rows.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self._nav_rows_layout = QVBoxLayout(self._nav_rows)
@@ -893,12 +911,10 @@ class MainWindow(FluentWindow):
                 painter.drawRoundedRect(QRectF(inner.rect()), px(8), px(8))
             color = (materials.ecommerce_color('navigation_selected_text')
                      if inner.isSelected else materials.text_color(1))
-            box = inner.iconRect()
-            # The built-in SVGs include their own inset. A 15px drawing box
-            # keeps their visible outline about 14px without losing thin strokes.
-            inset = (px(16) - px(15)) / 2
-            rect = box.adjusted(inset, inset, -inset, -inset)
-            drawIcon(inner._icon, painter, rect, fill=color)
+            # Keep a readable physical minimum for thin SVG strokes.  At
+            # compact auto scales a 16px logical box can round down to 13px,
+            # which makes selected icons disappear into the blue background.
+            drawIcon(inner._icon, painter, MainWindow._rail_icon_rect(inner), fill=color)
             if not inner.isCompacted:
                 painter.setFont(inner.font()); painter.setPen(QColor(color))
                 text_rect = inner.textRect()
@@ -910,7 +926,22 @@ class MainWindow(FluentWindow):
         inner.iconRect = lambda: QRectF(
             (inner.width() - px(16)) / 2 if inner.isCompacted else px(12),
             (inner.height() - px(16)) / 2, px(16), px(16))
-        inner.textRect = lambda: QRectF(px(38), 0, max(0, inner.width() - px(50)), inner.height())
+        inner.textRect = lambda: MainWindow._rail_text_rect(inner)
+
+    @staticmethod
+    def _rail_icon_rect(widget) -> QRectF:
+        """Return the physical rectangle used to draw the rail icon."""
+        box = widget.iconRect()
+        size = max(px(16), 16)
+        return QRectF(box.center().x() - size / 2,
+                      box.center().y() - size / 2, size, size)
+
+    @staticmethod
+    def _rail_text_rect(widget) -> QRectF:
+        """Leave a visible gap after the icon, including at compact scales."""
+        left = max(px(38), MainWindow._rail_icon_rect(widget).right() + max(1, px(2)))
+        right = widget.width() - px(12)
+        return QRectF(left, 0, max(0, right - left), widget.height())
 
     @staticmethod
     def _rail_indicator_rect(widget) -> QRectF:
@@ -1110,6 +1141,10 @@ class MainWindow(FluentWindow):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._sync_window_frame(native=False)
+        app = QApplication.instance()
+        if (getattr(self, '_auto_scale_resize', None) is not None
+                and not (app is not None and app.property('interactiveWindowResize'))):
+            self._auto_scale_resize.start()
         responsive = getattr(self, '_responsive_resize', None)
         if responsive is not None:
             responsive.schedule()
@@ -1124,7 +1159,7 @@ class MainWindow(FluentWindow):
         if getattr(self, '_closing', False) or self._backdrop.dragging:
             return
         try:
-            narrow = self.width() < px(1160)
+            narrow = logical_width(self.width()) < 1160
             panel = self.navigationInterface.panel
             if narrow and not panel.isCollapsed():
                 panel.collapse()
@@ -1482,6 +1517,9 @@ class MainWindow(FluentWindow):
         if video_history_changed is not None:
             video_history_changed.connect(self.history_page.refresh_records)
         self.ecommerce_page.history_records_changed.connect(self.history_page.refresh_records)
+        self.replica_page.history_changed.connect(self.history_page.refresh_records)
+        self.replica_page.navigate_history.connect(self.history_page.refresh_records)
+        self.replica_page.navigate_history.connect(lambda: self.switchTo(self.history_page))
         self.history_page.redownload_requested.connect(self.workspace_page.redownload)
         self.history_page.resolve_requested.connect(self.workspace_page.resolve_submission)
         self.history_page.batch_resolve_requested.connect(self.workspace_page.resolve_submissions)
@@ -1489,6 +1527,7 @@ class MainWindow(FluentWindow):
         self.history_page.create_requested.connect(lambda: self.switchTo(self.workspace_page))
         self.history_page.delete_requested.connect(self.workspace_page.delete_history_records)
         self.history_page.view_ecommerce_group.connect(self._view_ecommerce_history_group)
+        self.history_page.view_replica_project.connect(self._view_replica_history_project)
         self.history_page.ecommerce_delete_requested.connect(self._delete_ecommerce_history_groups)
         self.history_page.clean_cache_requested.connect(self.workspace_page.clean_cache_now)
         self._nav_items = [
@@ -1514,6 +1553,10 @@ class MainWindow(FluentWindow):
     def _view_ecommerce_history_group(self, group_id):
         self.switchTo(self.ecommerce_page)
         self.ecommerce_page._view_history_group(group_id)
+
+    def _view_replica_history_project(self, project_id):
+        self.switchTo(self.replica_page)
+        self.replica_page.open_project(project_id)
 
     def _delete_ecommerce_history_groups(self, group_ids):
         store = self.config_manager.ecommerce_store()

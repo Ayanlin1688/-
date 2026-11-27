@@ -143,7 +143,7 @@ class WindowGeometryTests(unittest.TestCase):
             self.assertTrue(any(call.args[0] == ('appearance', 'window_geometry') for call in update.call_args_list))
             self.assertFalse(window._geometry_save.timer.isActive())
 
-    def test_zoom_keeps_center_and_scales_size_before_updates_resume(self):
+    def test_zoom_keeps_user_window_geometry_before_updates_resume(self):
         window = self.create_window()
         window.show()
         self.app.processEvents()
@@ -153,9 +153,7 @@ class WindowGeometryTests(unittest.TestCase):
             before = window.geometry()
             apply_interface_scale(self.app, screen, '1.5')
             after = window.geometry()
-            self.assertLessEqual(abs(after.width() - before.width() * 1.5), 4)
-            self.assertLessEqual(abs(after.height() - before.height() * 1.5), 4)
-            self.assertLessEqual((after.center() - before.center()).manhattanLength(), 4)
+            self.assertEqual(after, before)
             self.assertTrue(window.updatesEnabled())
 
     def test_zoom_sequence_stays_inside_the_current_work_area(self):

@@ -9,14 +9,15 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5 import sip
-from PyQt5.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QSize, pyqtSignal
+from PyQt5.QtCore import QCoreApplication, QEvent, QObject, QPoint, QRect, QSize, Qt, pyqtSignal
 from PyQt5.QtGui import QFont
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from core.config_manager import ConfigManager, DEFAULT_CONFIG
 from ui import tokens
-from ui.scaling import AUTO_MAX_TOTAL, SCALE_CHOICES, apply_interface_scale, interface_factors
+from ui.scaling import (AUTO_MAX_TOTAL, SCALE_CHOICES, apply_interface_scale, auto_window_scale,
+                        interface_factors)
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 
 
@@ -43,6 +44,54 @@ class FakeScreen(QObject):
 
 
 class InterfaceFactorsTests(unittest.TestCase):
+    def test_auto_window_scale_fits_the_design_size_and_keeps_the_screen_cap(self):
+        # 段40收尾：窗口宽度推导的倍率不低于所选倍率（下限 1.0），窄窗不再整体缩小。
+        # 未来自动缩放段将改为 width/1920 并加最小可读倍率（如 0.85）。
+        for width, height in ((800, 560), (1000, 700), (1024, 768), (1366, 768), (1400, 900), (1920, 1080), (2200, 1440)):
+            with self.subTest(size=(width, height)):
+                self.assertEqual(auto_window_scale(width, height, 1.4), 1.4)
+                self.assertEqual(auto_window_scale(width, height, 1.0), 1.0)
+                self.assertGreaterEqual(auto_window_scale(width, height, 1.0), 1.0)
+        self.assertEqual(auto_window_scale(3200, 1440, 1.4), 1.4)
+    def test_auto_window_scale_has_a_floor_and_safe_invalid_fallback(self):
+        # 段40收尾：窗口宽度推导的倍率不低于所选倍率（下限 1.0），窄窗不再整体缩小。
+        # 未来自动缩放段将改为 width/1920 并加最小可读倍率（如 0.85）。
+        self.assertEqual(auto_window_scale(800, 560, 1.0), 1.0)
+        self.assertEqual(auto_window_scale(100, 560, 1.0), 1.0)
+        for values in ((0, 560, 1), (800, 0, 1), (800, 560, float('nan')), ('invalid', 560, 1)):
+            with self.subTest(values=values):
+                self.assertEqual(auto_window_scale(*values), 1.0)
+    def test_window_scale_preserves_design_width_at_every_supported_setting_and_height(self):
+        # 段40收尾：窗口宽度推导的倍率不低于所选倍率（下限 1.0），窄窗不再整体缩小。
+        # 未来自动缩放段将改为 width/1920 并加最小可读倍率（如 0.85）。
+        for setting in SCALE_CHOICES:
+            cap = interface_factors(FakeScreen(), setting)['z']
+            for width in (800, 1024, 1366, 1920):
+                for height in (560, 700, 768, 1080):
+                    with self.subTest(setting=setting, size=(width, height)):
+                        scale = auto_window_scale(width, height, cap)
+                        self.assertAlmostEqual(scale, cap)
+                        self.assertGreaterEqual(scale, min(1.0, cap))
+    def test_tokens_accept_the_shared_minimum_window_scale(self):
+        try:
+            scale = auto_window_scale(800, 560)
+            tokens.set_interface_scale(scale)
+            self.assertEqual(tokens.interface_scale(), scale)
+            self.assertEqual(scale, 1.0)
+            self.assertAlmostEqual(tokens.logical_width(800), 800)
+        finally:
+            tokens.set_interface_scale(1.0)
+    def test_logical_width_keeps_breakpoints_in_the_design_coordinate_system(self):
+        try:
+            tokens.set_interface_scale(0.8)
+            self.assertAlmostEqual(tokens.logical_width(1024), 1280)
+            tokens.set_interface_scale(1.5)
+            self.assertAlmostEqual(tokens.logical_width(1500), 1000)
+            tokens.set_interface_scale(1.0)
+            self.assertEqual(tokens.logical_width(1024), 1024)
+        finally:
+            tokens.set_interface_scale(1.0)
+
     def test_auto_1080p_96dpi_is_identity(self):
         factors = interface_factors(FakeScreen())
         self.assertEqual(factors['z'], 1)
@@ -209,6 +258,58 @@ class InterfaceApplicationTests(unittest.TestCase):
         self.assertEqual(tokens.RADIUS['container'], 19)
         self.assertEqual(tokens.NAV_EXPAND_WIDTH, 384)
 
+    def test_first_apply_captures_layout_before_polish_at_its_construction_scale(self):
+        fresh = QWidget()
+        self.addCleanup(fresh.deleteLater)
+        self.addCleanup(fresh.close)
+        layout = QVBoxLayout(fresh)
+        layout.setContentsMargins(12, 8, 12, 8)
+        layout.setSpacing(12)
+        layout.addSpacing(20)
+        self.assertFalse(fresh.testAttribute(Qt.WA_WState_Polished))
+        self.assertNotIn(layout, self.app._interface_scaler.layouts)
+
+        apply_interface_scale(self.app, FakeScreen(), extra_scale=5 / 6)
+        margins = layout.contentsMargins()
+        self.assertEqual((margins.left(), margins.top(), margins.right(), margins.bottom()),
+                         (10, 7, 10, 7))
+        self.assertEqual(layout.spacing(), 10)
+        self.assertEqual(layout.itemAt(0).sizeHint().height(), 17)
+
+        apply_interface_scale(self.app, FakeScreen(), '1.0')
+        margins = layout.contentsMargins()
+        self.assertEqual((margins.left(), margins.top(), margins.right(), margins.bottom()),
+                         (12, 8, 12, 8))
+        self.assertEqual(layout.spacing(), 12)
+        self.assertEqual(layout.itemAt(0).sizeHint().height(), 20)
+
+    def test_unpolished_dynamic_layout_uses_current_px_before_scale_switch(self):
+        apply_interface_scale(self.app, FakeScreen(), '1.25')
+        fresh = QWidget()
+        self.addCleanup(fresh.deleteLater)
+        self.addCleanup(fresh.close)
+        layout = QVBoxLayout(fresh)
+        layout.setContentsMargins(tokens.px(12), tokens.px(8), tokens.px(12), tokens.px(8))
+        layout.setSpacing(tokens.px(12))
+        layout.addSpacing(tokens.px(20))
+        self.layout.insertSpacing(0, tokens.px(12))
+        self.assertFalse(fresh.testAttribute(Qt.WA_WState_Polished))
+        self.assertNotIn(layout, self.app._interface_scaler.layouts)
+
+        apply_interface_scale(self.app, FakeScreen(), extra_scale=5 / 6)
+        margins = layout.contentsMargins()
+        self.assertEqual((margins.left(), margins.top(), margins.right(), margins.bottom()),
+                         (10, 7, 10, 7))
+        self.assertEqual(layout.spacing(), 10)
+        self.assertEqual(layout.itemAt(0).sizeHint().height(), 17)
+        self.assertEqual(self.layout.itemAt(0).sizeHint().height(), 10)
+
+        apply_interface_scale(self.app, FakeScreen(), '1.0')
+        self.assertEqual(layout.spacing(), 12)
+        self.assertEqual(layout.contentsMargins().left(), 12)
+        self.assertEqual(layout.itemAt(0).sizeHint().height(), 20)
+        self.assertEqual(self.layout.itemAt(0).sizeHint().height(), 12)
+
     def test_repeated_scale_and_round_trip_preserve_baselines(self):
         for choice in ('1.6', '1.6', '1.25', '1.6', '1.0'):
             apply_interface_scale(self.app, FakeScreen(), choice)
@@ -250,6 +351,34 @@ class InterfaceApplicationTests(unittest.TestCase):
         QTest.qWait(20)
         self.assertEqual(child.height(), 30)
         self.assertEqual(child.font().pixelSize(), 13)
+
+    def test_new_combo_popup_keeps_its_anchor_width_and_item_hit_regions(self):
+        from qfluentwidgets import ComboBox
+        combo = ComboBox(self.root)
+        combo.addItems(['保持待确认', '未创建', '已创建', '填写任务 ID', '作废记录'])
+        combo.setFixedWidth(340)
+        self.layout.addWidget(combo)
+        self.root.resize(600, 500)
+        self.root.move(30, 30)
+        for scale in (0.57, 0.57, 1.75):
+            with self.subTest(scale=scale):
+                apply_interface_scale(self.app, FakeScreen(), extra_scale=scale)
+                QTest.qWait(30)
+                QTest.mouseClick(combo, Qt.LeftButton)
+                menu = combo.dropMenu
+                self.assertIsNotNone(menu)
+                QTest.qWait(300)
+                self.assertGreaterEqual(menu.view.width(), combo.width())
+                viewport = menu.view.viewport()
+                for index in range(combo.count()):
+                    item_rect = menu.view.visualRect(menu.view.model().index(index, 0))
+                    point = viewport.mapTo(menu, item_rect.center())
+                    self.assertTrue(menu.mask().contains(point), (index, menu.mask(), point))
+                    self.assertIs(menu.childAt(point), viewport)
+                QTest.mouseClick(viewport, Qt.LeftButton, pos=item_rect.center())
+                QTest.qWait(30)
+                self.assertEqual(combo.currentIndex(), combo.count() - 1)
+                self.assertIsNone(combo.dropMenu)
 
     def test_theme_style_reset_uses_original_px_and_colors(self):
         from ui.theme import _theme_rules
@@ -305,7 +434,7 @@ class InterfaceApplicationTests(unittest.TestCase):
     def test_replaced_spacer_does_not_modify_new_layout_item(self):
         apply_interface_scale(self.app, FakeScreen(), '1.6')
         old = self.layout.takeAt(0)
-        self.layout.insertSpacing(0, 5)
+        self.layout.insertSpacing(0, tokens.px(5))
         apply_interface_scale(self.app, FakeScreen(), '1.0')
         self.assertEqual(self.layout.itemAt(0).sizeHint().height(), 5)
         apply_interface_scale(self.app, FakeScreen(), '1.6')
@@ -479,14 +608,129 @@ class InterfaceWindowTests(unittest.TestCase):
         self.assertEqual(self.window._interface_factors['total'], 1)
         self.assertEqual(tokens.interface_scale(), 1.0)
 
-    def test_manual_mode_remains_fixed_when_screen_changes(self):
+    def test_manual_mode_keeps_its_cap_and_window_fit_when_screen_changes(self):
         self.manager.config['appearance']['ui_scale'] = '1.3'
         self.window._on_screen_changed(FakeScreen(192))
         self.assertEqual(self.window._interface_factors['z'], 1.3)
         self.assertIn('260%', self.window.settings_page.ui_scale_status.text())
+        self.assertEqual(self.manager.config['appearance']['ui_scale'], '1.3')
+    def test_auto_mode_scales_to_window_after_a_debounced_resize_without_resizing_window(self):
+        self.manager.config['appearance']['ui_scale'] = 'auto'
+        self.window.resize(1100, 780)
+        self.window.resize(1024, 768)
+        QTest.qWait(180)
+        self.assertAlmostEqual(self.window._interface_factors['z'], 1.0)
+        self.assertAlmostEqual(tokens.interface_scale(), 1.0)
+        self.assertEqual(self.window.width(), 1024)
+    def test_manual_scale_adapts_to_window_width_and_keeps_the_selected_cap(self):
+        self.manager.config['appearance']['ui_scale'] = '1.25'
+        self.window._apply_interface_scale()
+        self.window.resize(1024, 768)
+        QTest.qWait(180)
+        self.assertEqual(self.window._interface_factors['z'], 1.25)
+        self.assertEqual(tokens.interface_scale(), 1.25)
+        self.assertEqual(self.window.width(), 1024)
+        self.assertEqual(self.manager.config['appearance']['ui_scale'], '1.25')
+        self.window.resize(2600, 900)
+        QTest.qWait(180)
+        self.assertEqual(self.window._interface_factors['z'], 1.25)
+        self.assertEqual(self.window.width(), 2600)
+    def test_auto_scale_waits_until_interactive_resize_finishes(self):
+        self.manager.config['appearance']['ui_scale'] = 'auto'
+        stable_scale = self.window._interface_factors['z']
+        with patch.object(self.window, '_prepare_drag_background'):
+            self.window._interactive_move_resize(True)
+            self.window.resize(1024, 768)
+            self.assertTrue(self.app.property('interactiveWindowResize'))
+            self.assertFalse(self.window._auto_scale_resize.isActive())
+            self.assertEqual(self.window._interface_factors['z'], stable_scale)
+            self.window._interactive_move_resize(False)
+        self.assertFalse(self.app.property('interactiveWindowResize'))
+        self.assertFalse(self.window._auto_scale_resize.isActive())
+        self.assertAlmostEqual(self.window._interface_factors['z'], 1.0)
+        with patch.object(self.window, '_apply_interface_scale') as apply_scale:
+            QTest.qWait(180)
+            apply_scale.assert_not_called()
+    def test_manual_scale_waits_until_interactive_resize_finishes(self):
+        self.manager.config['appearance']['ui_scale'] = '1.75'
+        self.window._apply_interface_scale()
+        stable_scale = self.window._interface_factors['z']
+        with patch.object(self.window, '_prepare_drag_background'):
+            self.window._interactive_move_resize(True)
+            self.window.resize(1024, 700)
+            self.window._apply_interface_scale()
+            self.assertFalse(self.window._auto_scale_resize.isActive())
+            self.assertEqual(self.window._interface_factors['z'], stable_scale)
+            self.window._interactive_move_resize(False)
+        QTest.qWait(180)
+        self.assertAlmostEqual(self.window._interface_factors['z'], 1.75)
+    def test_window_scale_keeps_the_desktop_structure_at_every_supported_size(self):
+        from PyQt5.QtWidgets import QBoxLayout
+
+        # 段40收尾：窗口宽度推导的倍率不低于所选倍率（下限 1.0），窄窗不再整体缩小。
+        # 未来自动缩放段将改为 width/1920 并加最小可读倍率（如 0.85）。
+        pages = (
+            self.window.image_generation_page,
+            self.window.video_creation_page,
+            self.window.replica_page,
+            self.window.ecommerce_page,
+            self.window.history_page,
+            self.window.workspace_page,
+            self.window.settings_page,
+        )
+        caps = {'auto': 1.0, '1.0': 1.0, '1.5': 1.5, '1.75': 1.75}
+        for choice, cap in caps.items():
+            self.manager.config['appearance']['ui_scale'] = choice
+            self.window._apply_interface_scale()
+            for size in ((1920, 1080), (1366, 768), (1024, 700), (1000, 700), (800, 560)):
+                self.window.resize(*size)
+                QTest.qWait(180)
+                flush_layout(self.app, self.window)
+                self.assertAlmostEqual(self.window._interface_factors['z'], cap)
+                narrow = size[0] <= 1024
+                for page in pages:
+                    with self.subTest(choice=choice, size=size, page=page.objectName()):
+                        self.window.switchTo(page)
+                        if page is self.window.ecommerce_page:
+                            page.show_single_creation()
+                        flush_layout(self.app, self.window)
+                        body_scroll = getattr(page, 'body_scroll', None)
+                        if isinstance(body_scroll, QScrollArea):
+                            self.assertEqual(body_scroll.horizontalScrollBar().maximum(), 0)
+                            self.assertLessEqual(body_scroll.widget().width(), body_scroll.viewport().width())
+                        if cap != 1.0 or not (narrow or size[0] == 1920):
+                            continue
+                        expected = QBoxLayout.TopToBottom if narrow else QBoxLayout.LeftToRight
+                        if page is self.window.image_generation_page:
+                            self.assertEqual(page.body_layout.direction(), expected)
+                        elif page is self.window.video_creation_page:
+                            self.assertEqual(page.body_layout.direction(), expected)
+                        elif page is self.window.replica_page:
+                            self.assertEqual(page.editor_columns.direction(), expected)
+
+                ecommerce = self.window.ecommerce_page
+                self.assertEqual(ecommerce.single_columns_scroll.horizontalScrollBar().maximum(), 0)
+                self.assertLessEqual(ecommerce.single_columns_host.width(),
+                                     ecommerce.single_columns_scroll.viewport().width())
+    def test_replica_history_navigation_refreshes_records_before_showing_history(self):
+        project = self.window.replica_page.repository.create(
+            title='历史跳转测试', prompt='保留商品特征', model='wan-3-480', status='failed')
+        identity = 'replica:' + project['id']
+        self.assertFalse(any(record.get('local_id') == identity
+                             for record in self.window.history_page._all_records))
+
+        def check_destination(page):
+            self.assertIs(page, self.window.history_page)
+            self.assertTrue(any(record.get('local_id') == identity
+                                for record in page._all_records))
+
+        with patch.object(self.window, 'switchTo', side_effect=check_destination) as navigate:
+            self.window.replica_page.navigate_history.emit()
+        navigate.assert_called_once_with(self.window.history_page)
 
     def test_navigation_and_theme_switch_keep_manual_zoom(self):
         self.manager.config['appearance']['ui_scale'] = '1.6'
+        self.window.resize(3200, 1800)
         self.window.apply_appearance()
         for collapsed in (False, True, False, True):
             self.window._sync_nav_pane(collapsed)
@@ -535,6 +779,7 @@ class InterfaceWindowTests(unittest.TestCase):
         panel.update_tasks([dict(local_id='scale-task', prompt_name='fixture', prompt_path='C:/fixture.txt',
                                  product='fixture', status='waiting', images=[])])
         self.manager.config['appearance']['ui_scale'] = '1.6'
+        self.window.resize(3200, 1800)
         self.window.apply_appearance()
         QTest.qWait(60)
         self.assertEqual(panel.list.item(0).sizeHint().height(), round(56 * 1.6))
@@ -545,6 +790,9 @@ class InterfaceWindowTests(unittest.TestCase):
 
     def test_history_row_height_and_selection_header_update_live(self):
         table = self.window.history_page.table
+        self.window.resize(3200, 1800)
+        self.manager.config['appearance']['ui_scale'] = '1.0'
+        self.window.apply_appearance()
         base = table.verticalHeader().defaultSectionSize()
         self.manager.config['appearance']['ui_scale'] = '1.6'
         self.window.apply_appearance()

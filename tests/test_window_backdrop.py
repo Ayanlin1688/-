@@ -11,9 +11,9 @@ from unittest.mock import Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtCore import QCoreApplication, QEvent, QPoint, QRect, QSize, Qt
-from PyQt5.QtGui import QImage, QPainter, QPixmap
+from PyQt5.QtGui import QImage, QPainter, QPixmap, QRegion
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QWidget
 from qfluentwidgets import FluentWindow
 
 from core.config_manager import ConfigManager
@@ -471,6 +471,14 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
         self.window._material_repaint.flush()
         self.app.processEvents()
 
+    def root_background(self):
+        # Whole-window scaling can move opaque child widgets over the sample
+        # point.  Render the actual root paint layer at its current size.
+        image = QImage(self.window.size(), QImage.Format_ARGB32_Premultiplied)
+        image.fill(Qt.transparent)
+        self.window.render(image, QPoint(), QRegion(), QWidget.DrawWindowBackground)
+        return image
+
     def test_restored_window_enables_glass_and_repaints_immediately(self):
         for build in (19045, 22000, 22523):
             with self.subTest(build=build):
@@ -494,7 +502,7 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
         for step in range(4):
             self.window.resize(1200 + step * 80, 750 + step * 25)
             self.window._responsive_resize.flush()
-            image = self.window.grab().toImage()
+            image = self.root_background()
             self.assertEqual(image.pixelColor(self.window.width() - 30, self.window.height() - 30), snapshot.toImage().pixelColor(0, 0))
         self.capture.assert_called_once_with(self.window)
         self.assertEqual(self.fixture.margins, margins)
@@ -534,7 +542,7 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
             self.assertIsNone(legacy_background_snapshot(self.window))
         self.enable_blur(19045)
         self.window._interactive_move_resize(True)
-        image = self.window.grab().toImage()
+        image = self.root_background()
         alpha = image.pixelColor(self.window.width() - 30, self.window.height() - 30).alpha()
         self.assertEqual(alpha, int(materials.acrylic_tint()[6:], 16))
         self.assertGreater(alpha, 0)
@@ -627,7 +635,7 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
                     self.window.resize(1100 + step * 30, 700 + step * 10)
                     self.window._responsive_resize.flush()
                     self.app.processEvents()
-                    image = self.window.grab().toImage()
+                    image = self.root_background()
                     self.assertEqual(image.pixelColor(self.window.width() - 20, self.window.height() - 20).alpha(), 1)
                     self.assertTrue(self.window._backdrop._active)
                     self.assertEqual(self.window._backdrop.paint_mode, 'clear')
@@ -685,7 +693,7 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
         original = self.fixture.api.disable
 
         def disable(hwnd, backend=None):
-            observed.append(self.window.grab().toImage().pixelColor(self.window.width() - 30, self.window.height() - 30).alpha())
+            observed.append(self.root_background().pixelColor(self.window.width() - 30, self.window.height() - 30).alpha())
             original(hwnd, backend)
 
         with patch.object(self.fixture.api, 'disable', side_effect=disable), \

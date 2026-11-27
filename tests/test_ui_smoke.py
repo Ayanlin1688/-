@@ -14,6 +14,7 @@ from PyQt5.QtTest import QTest
 
 from ui.main_window import MainWindow
 from test_task_manager import wait_until
+from tests.qt_scale_support import flush_layout, reset_interface_scaling
 
 
 class UiSmokeTests(unittest.TestCase):
@@ -22,8 +23,17 @@ class UiSmokeTests(unittest.TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        reset_interface_scaling(self.app)
+        self.addCleanup(reset_interface_scaling, self.app)
         self.temp = tempfile.TemporaryDirectory()
-        self.window = MainWindow(ConfigManager(Path(self.temp.name) / 'config.json'), network_time=False)
+        config = ConfigManager(Path(self.temp.name) / 'config.json')
+        # Keep the configured cap deterministic while the window width
+        # supplies the effective scale used by geometry assertions.
+        config.config['appearance']['ui_scale'] = '1.0'
+        # MainWindow reloads the manager from disk during construction, so
+        # persist the explicit baseline before handing it to the window.
+        config.save_config()
+        self.window = MainWindow(config, network_time=False)
 
     def tearDown(self):
         self.window.close()
@@ -79,6 +89,16 @@ class UiSmokeTests(unittest.TestCase):
             self.window.settings_page.api_credentials_changed.emit()
             self.assertEqual(refresh.call_count, 2)
 
+    def test_replica_project_changes_refresh_task_history(self):
+        project = self.window.replica_page.repository.create(
+            title='历史刷新项目', prompt='等待生成', model='video-v3')
+        self.window.replica_page.history_changed.emit()
+
+        records = [record for record in self.window.history_page._all_records
+                   if record.get('project_id') == project['id']]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]['status'], 'waiting')
+
     def test_close_waits_for_replica_request_after_general_deadline(self):
         from PyQt5.QtGui import QCloseEvent
         window = self.window
@@ -95,7 +115,7 @@ class UiSmokeTests(unittest.TestCase):
 
     def test_navigation_brand_and_titlebar_show_english_title_only_once(self):
         self.window.show()
-        QTest.qWait(100)
+        flush_layout(self.app, self.window)
         labels = [label for label in self.window.titleBar.findChildren(QLabel)
                   if label.text() == self.window.windowTitle()]
         self.assertTrue(labels)
