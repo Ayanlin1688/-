@@ -248,6 +248,28 @@ def refresh_mode_styles():
     _MODE_STYLED[:] = live
 
 
+def _flatten_fluent_sources():
+    """Fluent's lazy theme pass re-registers hidden widgets with their own
+    StyleSheetCompose as the new source, nesting one level per switch.
+    Unwrap back to a flat list so content() stays shallow."""
+    try:
+        from qfluentwidgets.common.style_sheet import styleSheetManager, StyleSheetCompose
+    except Exception:
+        return
+    for widget, compose in list(styleSheetManager.widgets.items()):
+        if not isinstance(compose, StyleSheetCompose):
+            continue
+        flat, stack = [], list(compose.sources)
+        while stack:
+            src = stack.pop(0)
+            if isinstance(src, StyleSheetCompose):
+                stack[:0] = list(src.sources)
+            elif src not in flat:
+                flat.append(src)
+        if flat != compose.sources:
+            styleSheetManager.widgets[widget] = StyleSheetCompose(flat)
+
+
 def apply_ui_mode(theme_id='auto'):
     """切换主题：全局调色板、Fluent 主题、注册控件与窗口重绘一次做完。"""
     active = materials.apply_theme_tokens(theme_id)
@@ -258,6 +280,7 @@ def apply_ui_mode(theme_id='auto'):
         from qfluentwidgets import qconfig
         qconfig.set(qconfig.themeColor, QColor(materials.palette()['accent']), save=False)
         setTheme(Theme.LIGHT if light else Theme.DARK, save=False, lazy=True)
+        _flatten_fluent_sources()
     except Exception:
         pass
     app = QApplication.instance()

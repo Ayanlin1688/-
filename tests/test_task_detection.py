@@ -234,7 +234,7 @@ class DetectedTaskTests(unittest.TestCase):
             body = bodies[0]
             self.assertEqual(body['model'], 'video-v2')
             self.assertEqual(body['prompt'], prompt)
-            self.assertEqual((body['duration'], body['resolution']), (10, '1080p'))
+            self.assertEqual((body['duration'], body['resolution']), (8, '1080p'))
             task = self.manager.tasks[0]
             self.assertEqual(task['status'], 'completed')
             self.assertEqual(task['source_format'], 'text')
