@@ -265,7 +265,12 @@ class WrapLayout(QLayout):
                 # Keep unused cells empty in the final row, using the same column grid.
                 flexible = []
             elif self.card_width is not None:
-                widths = [min(width, px(self.card_width)) for _ in row]
+                base_width = px(self.card_width)
+                max_card_width = px(self.card_width + 40)
+                column_space = max(0, width - spacing * (columns - 1))
+                fill_width = column_space // columns if columns else base_width
+                card_width_value = max(base_width, min(fill_width, max_card_width))
+                widths = [card_width_value for _ in row]
                 flexible = []
             if flexible:
                 for offset, index in enumerate(flexible):
