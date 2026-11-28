@@ -10,7 +10,7 @@ from tests.test_interface_scaling import FakeScreen
 from tests import test_replica_page as replica
 from ui.scaling import apply_interface_scale
 from ui.theme import apply_ui_mode
-from ui.tokens import px
+from ui.tokens import logical_width, px
 
 
 class ReplicaResponsiveTests(unittest.TestCase):
@@ -34,7 +34,7 @@ class ReplicaResponsiveTests(unittest.TestCase):
         self.page.refresh_projects()
         self.page.resize(1366, 768)
         flush_layout(self.app, self.page)
-        self.assertEqual(self.page.cards_layout.columns, 3)
+        self.assertEqual(self.page.cards_layout.columns, 4)
 
     def test_editor_reflows_and_all_controls_remain_scroll_reachable(self):
         self.fixture._new()
@@ -125,20 +125,23 @@ class ReplicaResponsiveTests(unittest.TestCase):
                     width = self.page.cards_layout.geometry().width()
                     spacing = self.page.cards_layout.spacing()
                     fitted_columns = max(1, (width + spacing) // (px(280) + spacing))
+                    layout_width = logical_width(scroll.viewport().width())
                     expected_maximum = (
-                        5 if scroll.viewport().width() >= px(1800) else
-                        4 if scroll.viewport().width() >= px(1500) else
-                        3 if scroll.viewport().width() >= px(1200) else
-                        2 if scroll.viewport().width() >= px(900) else 1
+                        7 if layout_width >= 2200 else
+                        6 if layout_width >= 1800 else
+                        5 if layout_width >= 1500 else
+                        4 if layout_width >= 1200 else
+                        3 if layout_width >= 900 else
+                        2 if layout_width >= 700 else 1
                     )
                     self.assertEqual(self.page.cards_layout.columns,
                                      min(expected_maximum, fitted_columns))
-                    self.assertLessEqual(self.page.list_content.width(), px(1500))
+                    self.assertLessEqual(self.page.list_content.width(), px(2400))
                     self.assertLessEqual(self.page.cards_host.width(), self.page.list_content.width())
                     self.assertLessEqual(abs(self.page.list_content.geometry().center().x()
                                              - self.page.list_page.rect().center().x()), 1)
                     if scale == '1.0':
-                        expected_by_width = {800: 1, 1024: 2, 1366: 3, 1600: 4, 1920: 5}
+                        expected_by_width = {800: 2, 1024: 3, 1366: 4, 1600: 5, 1920: 6}
                         self.assertEqual(self.page.cards_layout.columns,
                                          expected_by_width[size[0]])
                     if size[0] == 1920 and scale == '1.0':

@@ -498,7 +498,7 @@ class ReplicaPage(QWidget):
         layout.setAlignment(Qt.AlignTop)
         self.list_content = QWidget(self.list_page)
         self.list_content.setMinimumWidth(0)
-        self.list_content.setMaximumWidth(px(1500))
+        self.list_content.setMaximumWidth(px(2400))
         self.list_content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         content_layout = QVBoxLayout(self.list_content)
         content_layout.setContentsMargins(0, 0, 0, 0)
@@ -1325,17 +1325,21 @@ class ReplicaPage(QWidget):
             return
         width = self.body_scroll.viewport().width()
         layout_width = logical_width(width)
-        if self.list_content.maximumWidth() != px(1500):
-            self.list_content.setMaximumWidth(px(1500))
+        if self.list_content.maximumWidth() != px(2400):
+            self.list_content.setMaximumWidth(px(2400))
         stacked = layout_width < 1280
         compact = layout_width < 900
-        if layout_width >= 1800:
-            columns = 5
+        if layout_width >= 2200:
+            columns = 7
+        elif layout_width >= 1800:
+            columns = 6
         elif layout_width >= 1500:
-            columns = 4
+            columns = 5
         elif layout_width >= 1200:
-            columns = 3
+            columns = 4
         elif layout_width >= 900:
+            columns = 3
+        elif layout_width >= 700:
             columns = 2
         else:
             columns = 1

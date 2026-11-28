@@ -284,6 +284,10 @@ class WrapLayout(QLayout):
             if self.card_width:
                 heights = [height] * len(row)
             left = rect.x() + margins.left()
+            if self.card_width is not None and not self.stretch_cards:
+                row_width = sum(widths) + spacing * max(0, len(row) - 1)
+                if row_width < width:
+                    left += (width - row_width) // 2
             for item, item_width, item_height in zip(row, widths, heights):
                 if apply:
                     item.setGeometry(QRect(left, top + (height - item_height) // 2, item_width, item_height))
