@@ -10,8 +10,8 @@ class VideoCapabilitiesTests(unittest.TestCase):
     def test_verified_family_limits_and_defaults(self):
         for model, durations, default, limits, presets in (
             ('MiniMax-H3', tuple(range(4, 16)), 5, (9, 3, 3), (5, 10, 15)),
-            ('video-v2', (5, 10, 15), 5, (9, 3, 3), (5, 10, 15)),
-            ('video-v3', tuple(range(4, 31)), 30, (30, 10, 10), (5, 10, 15, 30)),
+            ('video-v2', tuple(range(4, 16)), 5, (9, 3, 3), (5, 10, 15)),
+            ('video-v3', tuple(range(5, 31)), 30, (30, 10, 10), (5, 10, 15, 30)),
         ):
             with self.subTest(model=model):
                 result = capabilities(model)
@@ -36,7 +36,7 @@ class VideoCapabilitiesTests(unittest.TestCase):
     def test_v3_sku_capability_snapshots(self):
         cases = (
             ('muse', tuple(range(4, 11)), ('720p',), (4, 6, 8, 10)),
-            ('muse（按秒计费）', (10, 20, 30, 40, 50), ('720p',), (10, 20, 30, 40, 50)),
+            ('muse（按秒计费）', tuple(range(10, 41)), ('720p',), (10, 20, 30, 40)),
             ('wan-3.0', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
             ('wan-3-480', tuple(range(5, 31)), ('480p',), (5, 10, 15, 30)),
             ('video-v3-480p', tuple(range(4, 31)), ('480p',), (5, 10, 15, 30)),
@@ -45,7 +45,7 @@ class VideoCapabilitiesTests(unittest.TestCase):
             ('video-v3-720P（按条计费）', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
             ('video-v3-1080P（按条计费）', tuple(range(4, 31)), ('1080p',), (5, 10, 15, 30)),
             ('video-v3-480P（按条计费）', tuple(range(4, 31)), ('480p',), (5, 10, 15, 30)),
-            ('video-v3-特价版', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
+            ('video-v3-特价版', tuple(range(2, 31)), ('720p',), (5, 10, 15, 30)),
             ('video-v3（限时低价渠道）', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
             ('seedance-2.5', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
             ('seedance2.5', tuple(range(4, 31)), ('720p',), (5, 10, 15, 30)),
@@ -59,7 +59,8 @@ class VideoCapabilitiesTests(unittest.TestCase):
                 self.assertEqual(result['resolutions'], resolutions)
                 self.assertEqual(result['ratios'], ('16:9', '9:16', '1:1'))
                 self.assertEqual(result['quick_presets'], presets)
-                self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']), (30, 10, 10))
+                expected_limits = {'muse（按秒计费）': (4, 0, 0), 'wan-3-480': (10, 5, 5)}.get(model, (30, 10, 10))
+                self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']), expected_limits)
 
     def test_h3_case_variants_keep_verified_resolutions_and_limits(self):
         for model in ('MiniMax-H3', 'minimax-h3', 'MINIMAX-H3（按秒计费）'):

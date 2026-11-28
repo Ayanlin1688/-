@@ -288,7 +288,7 @@ class VideoCreationPageTests(unittest.TestCase):
         self._use_models(['MiniMax-H3', 'video-v3'])
         for model, duration, limits, presets, resolutions in (
                 ('MiniMax-H3', (4, 15), (9, 3, 3), (5, 10, 15), ('768p', '1080p', '2K', '4K')),
-                ('video-v3', (4, 30), (30, 10, 10), (5, 10, 15, 30), ('720p',))):
+                ('video-v3', (5, 30), (30, 10, 10), (5, 10, 15, 30), ('720p',))):
             self.page.model_combo.setCurrentIndex(self.page.model_combo.findData(model))
             self.assertEqual((self.page.duration_spin.minimum(), self.page.duration_spin.maximum()), duration)
             self.assertEqual(tuple(button.property('duration') for button in self.page.duration_buttons), presets)
@@ -320,7 +320,7 @@ class VideoCreationPageTests(unittest.TestCase):
         )
         expected = {
             'muse': ((4, 10), tuple(range(4, 11)), ('720p',)),
-            'muse（按秒计费）': ((10, 50), (10, 20, 30, 40, 50), ('720p',)),
+            'muse（按秒计费）': ((10, 40), tuple(range(10, 41)), ('720p',)),
             'wan-3.0': ((4, 30), tuple(range(4, 31)), ('720p',)),
             'wan-3-480': ((5, 30), tuple(range(5, 31)), ('480p',)),
             'video-v3-flash-480p': ((4, 30), tuple(range(4, 31)), ('480p',)),
@@ -335,13 +335,12 @@ class VideoCreationPageTests(unittest.TestCase):
             self.assertEqual(tuple(caps['durations']), durations)
             self.assertEqual(tuple(caps['resolutions']), resolutions)
             self.assertEqual(tuple(caps['ratios']), ('16:9', '9:16', '1:1'))
-            self.assertEqual(tuple(caps['max_' + kind] for kind in ('images', 'videos', 'audios')), (30, 10, 10))
+            expected_limits = {'muse（按秒计费）': (4, 0, 0), 'wan-3-480': (10, 5, 5)}.get(model, (30, 10, 10))
+            self.assertEqual(tuple(caps['max_' + kind] for kind in ('images', 'videos', 'audios')), expected_limits)
             if model == 'muse（按秒计费）':
-                self.assertEqual(tuple(button.property('duration') for button in self.page.duration_buttons), (10, 20, 30, 40, 50))
-                self.assertEqual(self.page.duration_spin.singleStep(), 10)
-                self.assertTrue(self.page.duration_spin.isReadOnly())
-            else:
-                self.assertFalse(self.page.duration_spin.isReadOnly())
+                self.assertEqual(tuple(button.property('duration') for button in self.page.duration_buttons), (10, 20, 30, 40))
+            self.assertEqual(self.page.duration_spin.singleStep(), 1)
+            self.assertFalse(self.page.duration_spin.isReadOnly())
 
     def test_h3_upstream_entry_exposes_all_four_verified_output_sizes(self):
         self._use_models(['MiniMax-H3'])
@@ -389,7 +388,8 @@ class VideoCreationPageTests(unittest.TestCase):
         self._use_models(['muse（按秒计费）'])
         self.page.prompt_edit.setPlainText('Offline prompt')
         blocker = QSignalBlocker(self.page.duration_spin)
-        self.page.duration_spin.setValue(15)
+        self.page.duration_spin.setMaximum(50)
+        self.page.duration_spin.setValue(45)
         del blocker
         with patch.object(self.page, '_warning') as warning, patch.object(self.page, '_manager_instance') as manager:
             self.assertFalse(self.page.submit_generation())
@@ -464,7 +464,7 @@ class VideoCreationPageTests(unittest.TestCase):
             self.page.refresh_catalog()
         warning.assert_called_once()
         self.assertEqual(self.page.model_combo.currentData(), 'video-v3')
-        self.assertEqual((self.page.duration_spin.minimum(), self.page.duration_spin.maximum()), (4, 30))
+        self.assertEqual((self.page.duration_spin.minimum(), self.page.duration_spin.maximum()), (5, 30))
         self.assertEqual(self.page.duration_spin.value(), 30)
 
     def test_media_upload_is_async_disables_submit_and_preserves_order(self):
@@ -739,7 +739,7 @@ class VideoCreationPageTests(unittest.TestCase):
         self.assertEqual(self.page.parameters_toggle.toolTip(), '收起')
 
     def test_duration_ratio_size_count_controls(self):
-        self.assertEqual((self.page.duration_spin.minimum(), self.page.duration_spin.maximum()), (5, 15))
+        self.assertEqual((self.page.duration_spin.minimum(), self.page.duration_spin.maximum()), (4, 15))
         self.page.duration_buttons[1].click()
         self.assertEqual(self.page.duration_spin.value(), 10)
         self.assertTrue(self.page.duration_buttons[1].isChecked())
@@ -784,8 +784,8 @@ class VideoCreationPageTests(unittest.TestCase):
                         self.assertEqual(self.page.duration_spin.value(), (5, 10, 15)[index])
                         self.assertEqual([item.isChecked() for item in buttons], [i == index for i in range(3)])
                     self.page.duration_spin.setValue(4)
-                    self.assertEqual(self.page.duration_spin.value(), 5)
-                    self.assertTrue(buttons[0].isChecked())
+                    self.assertEqual(self.page.duration_spin.value(), 4)
+                    self.assertEqual([item.isChecked() for item in buttons], [False, False, False])
 
     def test_model_change_refreshes_supported_options(self):
         self.page.model_combo.setCurrentIndex(self.page.model_combo.findData('veo-3'))

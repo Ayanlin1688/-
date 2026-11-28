@@ -74,9 +74,13 @@ class DocsVideoCapabilityTests(unittest.TestCase):
 
     def test_fallback_without_docs(self):
         models = {n: _record_from_upstream({'id': n}) for n in DOCS}
-        caps = capabilities('vidu-720', models)
-        self.assertNotEqual(caps.get('source'), 'docs')
-        self.assertIn(caps['default_duration'], caps['durations'])
+        self.assertEqual(capabilities('vidu-720', models)['durations'], tuple(range(2, 17)))
+        muse = capabilities('muse(按秒计费)', models)
+        self.assertEqual(muse['durations'], tuple(range(10, 41)))
+        self.assertEqual(muse['default_duration'], 10)
+        self.assertEqual(tuple(muse['quick_presets']), (10, 20, 30, 40))
+        self.assertEqual(muse['max_videos'], 0)
+        self.assertEqual(capabilities('video-v3', models)['durations'], tuple(range(5, 31)))
         self.assertFalse(capabilities_for('vidu-720', models)['enabled'])
 
 

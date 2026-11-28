@@ -41,12 +41,17 @@ def _is_v3_model(model, family):
 def _v3_duration_options(model):
     name = _normalized_model_name(model)
     if name == 'muse(按秒计费)':
-        durations = (10, 20, 30, 40, 50)
-        return durations, 10, durations
+        return tuple(range(10, 41)), 10, (10, 20, 30, 40)
+    if name == 'muse(按条计费)':
+        return (10,), 10, (10,)
+    if name.startswith(('wan3.0-480', 'wan3.0-720')) or name == 'video-v3-特价版':
+        return tuple(range(2, 31)), 30, (5, 10, 15, 30)
+    if name.startswith('vidu-720'):
+        return tuple(range(2, 17)), 5, (5, 10, 15)
+    if name in {'video-v3', 'wan-3-480'} or name.startswith('wan3-720'):
+        return tuple(range(5, 31)), 30, (5, 10, 15, 30)
     if name == 'muse':
         return tuple(range(4, 11)), 8, (4, 6, 8, 10)
-    if name == 'wan-3-480':
-        return tuple(range(5, 31)), 30, (5, 10, 15, 30)
     return tuple(range(4, 31)), 30, (5, 10, 15, 30)
 
 
@@ -94,6 +99,9 @@ def _refresh_defaults(result, previous_default):
     else:
         result['default_duration'] = durations[0] if len(durations) == 1 else min(
             (value for value in durations if value >= 5), default=durations[0])
+    if durations == tuple(range(10, 41)):
+        result['quick_presets'] = (10, 20, 30, 40)
+        return
     result['quick_presets'] = tuple(value for value in (5, 10, 15, 30) if value in durations) or durations[:1]
 
 
@@ -104,7 +112,7 @@ def apply_catalog_capabilities(model, record, result):
     confirmed = record.get('capability_fields') if isinstance(record, dict) else None
     confirmed = set(confirmed) if isinstance(confirmed, (list, tuple, set)) else set()
     from_docs = isinstance(record, dict) and record.get('capability_source') == 'docs'
-    fallback = fallback_limits(model) if from_docs else None
+    fallback = fallback_limits(model)
     if fallback:
         for key, value in fallback.items():
             if value is not None and key not in confirmed:

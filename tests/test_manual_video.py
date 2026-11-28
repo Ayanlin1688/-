@@ -509,7 +509,7 @@ class ManualVideoTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, '最多'):
                     self.manager.prepare_tasks('fixture', model, duration=duration, refs=too_many)
         with self.assertRaisesRegex(ValueError, '时长'):
-            self.manager.prepare_tasks('fixture', 'video-v2', duration=6)
+            self.manager.prepare_tasks('fixture', 'video-v2', duration=16)
         with self.assertRaisesRegex(ValueError, '链接无效'):
             self._tasks(refs={'videos': ['https://']})
 

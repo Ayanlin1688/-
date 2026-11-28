@@ -150,8 +150,8 @@ class ModelContractTests(unittest.TestCase):
                     client.create_task(
                         model, 'fixture prompt', ['https://fixture.test/ref.png'],
                         params(duration=duration, resolution=resolution,
-                               videos=['https://fixture.test/ref.mp4'],
-                               audios=['https://fixture.test/ref.wav']))
+                               videos=[] if model == 'muse（按秒计费）' else ['https://fixture.test/ref.mp4'],
+                               audios=[] if model == 'muse（按秒计费）' else ['https://fixture.test/ref.wav']))
                     path, _headers, raw = server.calls[-1]
                     body = json.loads(raw)
                     self.assertEqual(path, '/v1/video/generations')
@@ -159,8 +159,12 @@ class ModelContractTests(unittest.TestCase):
                     self.assertEqual((body['duration'], body['ratio'], body['resolution']),
                                      (duration, '9:16', resolution))
                     self.assertEqual(body['images'], ['https://fixture.test/ref.png'])
-                    self.assertEqual(body['videos'], ['https://fixture.test/ref.mp4'])
-                    self.assertEqual(body['audios'], ['https://fixture.test/ref.wav'])
+                    if model == 'muse（按秒计费）':
+                        self.assertFalse(body.get('videos'))
+                        self.assertFalse(body.get('audios'))
+                    else:
+                        self.assertEqual(body['videos'], ['https://fixture.test/ref.mp4'])
+                        self.assertEqual(body['audios'], ['https://fixture.test/ref.wav'])
                     for field in ('aspect_ratio', 'seconds', 'size', 'workflow_id',
                                   'reference_videos', 'reference_audios'):
                         self.assertNotIn(field, body)
@@ -205,7 +209,7 @@ class ModelContractTests(unittest.TestCase):
     def test_v3_sku_invalid_durations_are_rejected_before_http(self):
         cases = (
             ('muse', 11, '720p'),
-            ('muse（按秒计费）', 15, '720p'),
+            ('muse（按秒计费）', 41, '720p'),
             ('wan-3-480', 4, '480p'),
             ('video-v3', 31, '720p'),
         )
@@ -242,7 +246,7 @@ class ModelContractTests(unittest.TestCase):
             ('MiniMax-H3', params(duration=8.5), 'text', []),
             ('video-v1', params(duration=8), 'text', []),
             ('video-v1', params(duration=5, aspect_ratio='21:9'), 'text', []),
-            ('video-v2', params(duration=8), 'text', []),
+            ('video-v2', params(duration=16), 'text', []),
             ('video-v2-fast', params(duration=5, resolution='4K'), 'text', []),
             ('video-v2', params(duration=5, generate_audio='false'), 'text', []),
             ('video-v3', params(resolution='1080p'), 'text', []),
@@ -412,9 +416,9 @@ class ModelWorkflowTests(unittest.TestCase):
                 self.assertEqual((card.duration.minimum(), card.duration.maximum()), (4, 15))
                 self.assertFalse(card.audio.isEnabled())
                 card.model.setCurrentText('video-v2')
-                self.assertIn(card.duration.value(), (5, 10, 15))
+                self.assertIn(card.duration.value(), tuple(range(4, 16)))
                 card.duration.setValue(8)
-                self.assertIn(card.duration.value(), (5, 10, 15))
+                self.assertEqual(card.duration.value(), 8)
                 card.model.setCurrentText('video-v3')
                 self.assertEqual([card.resolution.itemText(i) for i in range(card.resolution.count())], ['720p'])
                 self.assertTrue(card.audio.isEnabled()); self.assertTrue(card.seed.isEnabled())
