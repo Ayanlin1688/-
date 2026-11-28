@@ -405,6 +405,11 @@ class PageTransition(QWidget):
         current = self.stack.currentWidget()
         if current is page or current is None or not self.stack.isVisible() or reduced_motion():
             return self._set_current(page, popOut)
+        # Heavy editor pages opt out of full-page snapshots; grabbing both
+        # pages synchronously is the main source of navigation stalls.
+        if getattr(page, 'instant_transition', False):
+            self.finish()
+            return self._set_current(page, popOut)
         old = self.grab() if self.isVisible() else current.grab()
         result = self._set_current(page, popOut)
         self.begin(old)

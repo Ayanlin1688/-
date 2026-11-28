@@ -454,7 +454,10 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertIn('同步模型目录', self.page.model_hint.text())
         edits = self.page.findChildren(QLineEdit)
         self.assertFalse(any(edit.echoMode() == QLineEdit.Password for edit in edits))
-        self.assertFalse(any('URL' in edit.placeholderText() or 'Token' in edit.placeholderText() for edit in edits))
+        # Media URL fields are supported; credential fields are not.
+        url_edits = [edit for edit in edits if 'URL' in edit.placeholderText()]
+        self.assertGreaterEqual(len(url_edits), 2)
+        self.assertFalse(any('Token' in edit.placeholderText() for edit in edits))
 
     def test_visual_replication_guide_and_reference_result_previews_match(self):
         self.page.set_catalog({})

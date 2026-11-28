@@ -1,8 +1,12 @@
 """Native project workspace for reference-video product replication."""
 from __future__ import annotations
 
+import os
 import re
+import tempfile
 import threading
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
@@ -304,6 +308,45 @@ class _ServiceWorker(QThread):
             self.failed.emit(_safe_error(error))
 
 
+class _UrlMediaWorker(QThread):
+    """Download a public media URL without blocking the UI thread."""
+
+    downloaded = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, url, suffix, max_bytes, parent=None):
+        super().__init__(parent)
+        self.url = str(url or '').strip()
+        self.suffix = suffix
+        self.max_bytes = int(max_bytes)
+
+    def run(self):
+        path = ''
+        try:
+            parsed = urllib.parse.urlparse(self.url)
+            if parsed.scheme not in ('http', 'https') or not parsed.hostname:
+                raise ValueError(tr('请输入有效的 HTTP/HTTPS 媒体 URL'))
+            request = urllib.request.Request(
+                self.url, headers={'User-Agent': 'YanlinMatrix/3.6'})
+            with urllib.request.urlopen(request, timeout=30) as response:
+                data = response.read(self.max_bytes + 1)
+            if len(data) > self.max_bytes:
+                raise ValueError(tr('媒体文件超过大小限制'))
+            if not data:
+                raise ValueError(tr('媒体文件为空'))
+            handle, path = tempfile.mkstemp(suffix=self.suffix)
+            with os.fdopen(handle, 'wb') as stream:
+                stream.write(data)
+            self.downloaded.emit(path)
+        except Exception as error:
+            if path and Path(path).exists():
+                try:
+                    Path(path).unlink()
+                except OSError:
+                    pass
+            self.failed.emit(str(error))
+
+
 class _ProjectCard(QFrame):
     def __init__(self, project, page):
         super().__init__(page.cards_host)
@@ -374,6 +417,10 @@ class ReplicaPage(QWidget):
 
     history_changed = pyqtSignal()
     navigate_history = pyqtSignal()
+    # This page owns video players, image previews and a long project list;
+    # cross-fading it requires two expensive full-page grabs. Use an instant
+    # native switch so navigation stays responsive on low-end Windows machines.
+    instant_transition = True
 
     def __init__(self, config_manager, parent=None, repository=None, service=None):
         super().__init__(parent)
@@ -391,6 +438,7 @@ class ReplicaPage(QWidget):
         self.reference_video_path = ''
         self._card_widgets = []
         self._image_widgets = []
+        self._url_workers = []
         self._layout_mode = None
         self._layout_call = CoalescedCall(self, self._reflow, 80)
         self._save_timer = QTimer(self)
@@ -579,6 +627,16 @@ class ReplicaPage(QWidget):
         self.choose_video_button = PushButton(tr('选择参考视频'), self.video_drop)
         self.choose_video_button.clicked.connect(self._choose_video)
         video.addWidget(self.choose_video_button)
+        video_url_row = QHBoxLayout()
+        video_url_row.setContentsMargins(0, 0, 0, 0)
+        video_url_row.setSpacing(px(6))
+        self.video_url_edit = LineEdit(self.video_drop)
+        self.video_url_edit.setPlaceholderText(tr('粘贴视频 URL'))
+        self.video_url_button = PushButton(tr('导入 URL'), self.video_drop)
+        self.video_url_button.clicked.connect(self._import_video_url)
+        video_url_row.addWidget(self.video_url_edit, 1)
+        video_url_row.addWidget(self.video_url_button, 0)
+        video.addLayout(video_url_row)
         self.video_drop.files_dropped.connect(self._accept_video)
         video_panel_layout.addWidget(self.video_drop)
         self.video_hint = QLabel(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'), self.materials_card)
@@ -603,6 +661,16 @@ class ReplicaPage(QWidget):
         self.add_images_button = PushButton(tr('添加商品图'), self.materials_card)
         self.add_images_button.clicked.connect(self._choose_images)
         image_panel_layout.addWidget(self.add_images_button)
+        image_url_row = QHBoxLayout()
+        image_url_row.setContentsMargins(0, 0, 0, 0)
+        image_url_row.setSpacing(px(6))
+        self.images_url_edit = LineEdit(self.materials_card)
+        self.images_url_edit.setPlaceholderText(tr('粘贴图片 URL'))
+        self.images_url_button = PushButton(tr('导入 URL'), self.materials_card)
+        self.images_url_button.clicked.connect(self._import_image_url)
+        image_url_row.addWidget(self.images_url_edit, 1)
+        image_url_row.addWidget(self.images_url_button, 0)
+        image_panel_layout.addLayout(image_url_row)
         self.material_columns.addWidget(video_panel, 1)
         self.material_columns.addWidget(image_panel, 1)
         material.addLayout(self.material_columns)
@@ -931,6 +999,64 @@ class ReplicaPage(QWidget):
         if path:
             self._accept_video([path])
 
+    def _import_video_url(self):
+        if not self.current_project_id or not self._can_edit_inputs():
+            return
+        url = self.video_url_edit.text().strip()
+        if not url:
+            self._warning(tr('请先粘贴视频 URL'))
+            return
+        self.video_url_edit.clear()
+        self.video_hint.setText(tr('正在下载参考视频…'))
+        worker = _UrlMediaWorker(url, '.mp4', 200 * 1024 * 1024, self)
+        self._url_workers.append(worker)
+
+        def done(path):
+            try:
+                self._accept_video([path])
+            finally:
+                try:
+                    Path(path).unlink()
+                except OSError:
+                    pass
+                self.video_hint.setText(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'))
+
+        def failed(message):
+            self.video_hint.setText(tr('视频 URL 导入失败：{message}').format(message=message))
+
+        worker.downloaded.connect(done)
+        worker.failed.connect(failed)
+        worker.finished.connect(lambda: self._url_workers.remove(worker) if worker in self._url_workers else None)
+        worker.start()
+
+    def _import_image_url(self):
+        if not self.current_project_id or not self._can_edit_inputs():
+            return
+        url = self.images_url_edit.text().strip()
+        if not url:
+            self._warning(tr('请先粘贴图片 URL'))
+            return
+        self.images_url_edit.clear()
+        worker = _UrlMediaWorker(url, '.png', 20 * 1024 * 1024, self)
+        self._url_workers.append(worker)
+
+        def done(path):
+            try:
+                self.add_product_images([path])
+            finally:
+                try:
+                    Path(path).unlink()
+                except OSError:
+                    pass
+
+        def failed(message):
+            self._warning(tr('图片 URL 导入失败：{message}').format(message=message))
+
+        worker.downloaded.connect(done)
+        worker.failed.connect(failed)
+        worker.finished.connect(lambda: self._url_workers.remove(worker) if worker in self._url_workers else None)
+        worker.start()
+
     def _accept_video(self, paths):
         if not self.current_project_id or not self._can_edit_inputs():
             return
@@ -1060,7 +1186,10 @@ class ReplicaPage(QWidget):
             return
         editable = self._can_edit_inputs()
         for widget in (self.project_title_edit, self.notes_edit, self.language_combo, self.save_button,
-                       self.choose_video_button, self.add_images_button, self.prompt_edit, self.model_combo,
+                       self.choose_video_button, self.add_images_button,
+                       self.video_url_edit, self.video_url_button,
+                       self.images_url_edit, self.images_url_button,
+                       self.prompt_edit, self.model_combo,
                        self.ratio_combo, self.duration_combo, self.resolution_combo):
             widget.setEnabled(editable)
         self.add_images_button.setEnabled(editable and len(self.product_images) < 6)
@@ -1269,6 +1398,10 @@ class ReplicaPage(QWidget):
         )
         self.choose_video_button.setText(tr('选择参考视频'))
         self.add_images_button.setText(tr('添加商品图'))
+        self.video_url_edit.setPlaceholderText(tr('粘贴视频 URL'))
+        self.images_url_edit.setPlaceholderText(tr('粘贴图片 URL'))
+        self.video_url_button.setText(tr('导入 URL'))
+        self.images_url_button.setText(tr('导入 URL'))
         self.generate_button.setText(tr('开始生成'))
         self.materials_title.setText(tr('素材'))
         self.prompt_title.setText(tr('指令'))
@@ -1279,6 +1412,7 @@ class ReplicaPage(QWidget):
         self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
         self.empty_label.setText(tr('还没有复刻项目，点击新建开始制作。'))
         self.video_hint.setText(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'))
+        self.images_url_button.setText(tr('导入 URL'))
         self.result_hint.setText(tr('结果会自动保存到项目目录，可打开文件或复制结果链接。'))
         self.open_file_button.setText(tr('打开文件'))
         self.copy_link_button.setText(tr('复制链接'))
