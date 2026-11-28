@@ -50,8 +50,84 @@ def _v3_duration_options(model):
     return tuple(range(4, 31)), 30, (5, 10, 15, 30)
 
 
+# Conservative fallback used only when docs/catalog metadata is missing.
+# (durations, max_images, max_videos, max_audios); None keeps the family value.
+_EXACT_FALLBACK = {
+    'video-v2': (range(4, 16), None, None, None),
+    'video-v2-特价版': (range(2, 16), None, None, None),
+    'video-v3': (range(5, 31), None, None, None),
+    'video-v3-特价版': (range(2, 31), None, None, None),
+    'muse(按秒计费)': (range(10, 41), 4, 0, 0),
+    'muse(按条计费)': ((10,), 10, 10, 10),
+}
+_PREFIX_FALLBACK = (
+    ('video-v2-fast', (range(4, 16), None, None, None)),
+    ('wan-3-480', (range(5, 31), 10, 5, 5)),
+    ('wan3.0-480', (range(2, 31), 10, 5, 5)),
+    ('wan3.0-720', (range(2, 31), 10, 5, 5)),
+    ('wan3-720', (range(5, 31), 10, 5, 5)),
+    ('vidu-720', (range(2, 17), 10, 0, 3)),
+)
+_DOCS_FIELDS = ('durations', 'ratios', 'resolutions', 'max_images', 'max_videos', 'max_audios')
+
+
+def fallback_limits(model):
+    name = _normalized_model_name(model)
+    value = _EXACT_FALLBACK.get(name)
+    if value is None:
+        value = next((item for prefix, item in _PREFIX_FALLBACK if name.startswith(prefix)), None)
+    if value is None:
+        return None
+    durations, images, videos, audios = value
+    return dict(durations=tuple(durations), max_images=images, max_videos=videos, max_audios=audios)
+
+
+def docs_driven(model):
+    name = _normalized_model_name(model)
+    return bool(re.match(r'^(?:video-v3|wan-?3|muse|vidu)(?:$|[-_.(0-9])', name))
+
+
+def _refresh_defaults(result, previous_default):
+    durations = tuple(result['durations'])
+    if previous_default in durations:
+        result['default_duration'] = previous_default
+    else:
+        result['default_duration'] = durations[0] if len(durations) == 1 else min(
+            (value for value in durations if value >= 5), default=durations[0])
+    result['quick_presets'] = tuple(value for value in (5, 10, 15, 30) if value in durations) or durations[:1]
+
+
+def apply_catalog_capabilities(model, record, result):
+    """Docs/catalog fields first, conservative per-model fallback only when missing."""
+    previous = result.get('default_duration')
+    before = tuple(result.get('durations') or ())
+    confirmed = record.get('capability_fields') if isinstance(record, dict) else None
+    confirmed = set(confirmed) if isinstance(confirmed, (list, tuple, set)) else set()
+    from_docs = isinstance(record, dict) and record.get('capability_source') == 'docs'
+    fallback = fallback_limits(model) if from_docs else None
+    if fallback:
+        for key, value in fallback.items():
+            if value is not None and key not in confirmed:
+                result[key] = value
+    if from_docs and (docs_driven(model) or _normalized_model_name(model).startswith('video-v2')):
+        for key in _DOCS_FIELDS:
+            if key not in confirmed:
+                continue
+            value = record.get(key)
+            if key.startswith('max_'):
+                if type(value) is int and value >= 0:
+                    result[key] = value
+            elif isinstance(value, (list, tuple)) and value:
+                result[key] = tuple(int(v) for v in value) if key == 'durations' else tuple(str(v) for v in value)
+    if result.get('durations') and tuple(result['durations']) != before:
+        _refresh_defaults(result, previous)
+    return result
+
+
 def _v3_resolution(model):
     name = _normalized_model_name(model)
+    if name.startswith('wan') and '480' in name:
+        return ('480p',)
     if name in {'wan-3-480', 'video-v3-480p', 'video-v3-flash-480p'} or 'video-v3-480p' in name:
         return ('480p',)
     if 'video-v3-1080p' in name:
@@ -122,10 +198,20 @@ def capabilities(model, catalog=None):
     sizes = {ratio: tuple(res if 'x' in res else output_size(ratio, res) for res in resolutions) for ratio in ratios}
     if family == 'MiniMax-H3' or (not family and lower.startswith('minimax-h3')):
         sizes = {ratio: (values[1], values[2], '2K', '4K') for ratio, values in H3_SIZES.items()}
-    return dict(durations=durations, default_duration=default, quick_presets=presets,
-                ratios=ratios, resolutions=resolutions, output_sizes=sizes,
-                max_images=limits[0], max_videos=limits[1], max_audios=limits[2],
-                supports_audio=audio, supports_seed=seed, source=source)
+    result = dict(durations=durations, default_duration=default, quick_presets=presets,
+                  ratios=ratios, resolutions=resolutions, output_sizes=sizes,
+                  max_images=limits[0], max_videos=limits[1], max_audios=limits[2],
+                  supports_audio=audio, supports_seed=seed, source=source)
+    if family in ('video-v2', 'video-v3'):
+        before = (result['ratios'], result['resolutions'])
+        apply_catalog_capabilities(model, record, result)
+        if (result['ratios'], result['resolutions']) != before:
+            result['output_sizes'] = {ratio: tuple(res if 'x' in res else output_size(ratio, res)
+                                                   for res in result['resolutions'])
+                                      for ratio in result['ratios']}
+        if record.get('capability_source') == 'docs':
+            result['source'] = 'docs'
+    return result
 
 
 def validate_media_file(path, kind):

@@ -13,7 +13,7 @@ from urllib.parse import urlsplit
 from .model_catalog import family_for
 from .model_parameters import generation_fields
 from .replica_prompt import compose_prompt, validate_prompt
-from .video_capabilities import capabilities, output_size, validate_media_file
+from .video_capabilities import apply_catalog_capabilities, capabilities, output_size, validate_media_file
 
 
 MAX_PRODUCT_IMAGES = 6
@@ -35,6 +35,9 @@ _MODEL_RULES = {
     'video-v3-flash-480p': 'flash',
     'video-v3-flash-720p': 'flash',
     'wan-3-480': 'v3-wan480',
+    'wan3-720': 'v3-wan',
+    'wan3.0-480(按条计费)': 'v3-wan',
+    'wan3.0-720(按条计费)': 'v3-wan',
     'video-v3-特价版': 'v3-special',
     'muse(按条计费)': 'muse-clip',
     'seedance-2.5': 'conditional',
@@ -126,13 +129,16 @@ def capabilities_for(model, catalog=None):
         result['default_duration'] = durations[0] if len(durations) == 1 else min(
             (value for value in durations if value >= 5), default=durations[0])
         result['quick_presets'] = tuple(value for value in (5, 10, 15, 30) if value in durations) or durations[:1]
-    if rule in ('flash', 'v3-wan480'):
+    if rule in ('flash', 'v3-wan480', 'v3-wan'):
         result.update(max_images=10, max_videos=5, max_audios=5)
     if rule == 'v3-wan480':
         result.update(durations=tuple(range(5, 31)), default_duration=30,
                       quick_presets=(5, 10, 15, 30), resolutions=('480p',),
                       ratios=('16:9', '9:16', '1:1'),
                       supports_audio=False, supports_seed=False)
+    if rule in ('v3', 'v3-special', 'v3-wan', 'v3-wan480', 'muse-clip'):
+        # Docs limits/durations win over the replica defaults above.
+        apply_catalog_capabilities(model, record, result)
     metadata = _confirmed_metadata(record) if rule == 'conditional' else None
     if metadata:
         for key in _CONFIRMED_FIELDS:
