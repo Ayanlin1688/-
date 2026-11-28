@@ -229,7 +229,8 @@ class EcommerceImageManager:
             attempted.append(model)
             failed = False
             attempt = 0
-            while attempt < 3:
+            attempt_limit = 3
+            while attempt < attempt_limit:
                 if cancel_event is not None and cancel_event.is_set():
                     raise Cancelled('已取消 AI 分析')
                 try:
@@ -249,11 +250,17 @@ class EcommerceImageManager:
                         reduced = True
                         self._log(tr('中转站限制多图，本次仅使用第1张风格图'), 'warning')
                         continue
-                    if error.retryable and not self._multi_image_rejection(error) and attempt < 2:
-                        self._wait_analysis_retry(2 ** (attempt + 1), cancel_event)
-                        retries += 1
-                        attempt += 1
-                        continue
+                    if error.retryable and not self._multi_image_rejection(error):
+                        if getattr(error, 'status_code', None) == 429:
+                            # Rate limits need more patience than a transient
+                            # 5xx; keep the user-visible retry bounded.
+                            attempt_limit = max(attempt_limit, 5)
+                        if attempt + 1 < attempt_limit:
+                            delay = min(2 ** (attempt + 1), 30) if error.status_code == 429 else 2 ** (attempt + 1)
+                            self._wait_analysis_retry(delay, cancel_event)
+                            retries += 1
+                            attempt += 1
+                            continue
                     if (not self._multi_image_rejection(error)
                             and position + 1 < len(candidates) and self._can_skip_to_next(error)):
                         next_model = candidates[position + 1]

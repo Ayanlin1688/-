@@ -1347,24 +1347,35 @@ class ReplicaPage(QWidget):
         if self._layout_mode == mode:
             return
         self._layout_mode = mode
-        padding = px(14) if compact else px(24)
-        self.body_content.layout().setContentsMargins(padding, padding, padding, padding)
-        self.body_content.layout().setSpacing(px(12) if compact else px(16))
-        self.editor_columns.setSpacing(px(12) if compact else px(16))
-        for card in (self.materials_card, self.prompt_card, self.result_card,
-                     self.workflow_card, self.parameters_card, self.replica_goal_card):
-            inset = px(12) if compact else px(18)
-            card.layout().setContentsMargins(inset, inset, inset, inset)
-        for columns_layout, vertical in ((self.editor_columns, stacked), (self.material_columns, compact)):
-            direction = QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight
-            if columns_layout.direction() != direction:
-                columns_layout.setDirection(direction)
-        self.editor_page.setProperty('replicaStacked', stacked)
-        self.cards_layout.max_columns = columns
-        self.cards_layout.invalidate()
-        self._cards_height.update.schedule()
-        self._images_height.update.schedule()
-        self.body_content.updateGeometry()
+        # Apply one geometry pass without letting each intermediate layout
+        # change repaint the whole page; this removes the flash while a window
+        # is being enlarged continuously.
+        updates = self.updatesEnabled()
+        if updates:
+            self.setUpdatesEnabled(False)
+        try:
+            padding = px(14) if compact else px(24)
+            self.body_content.layout().setContentsMargins(padding, padding, padding, padding)
+            self.body_content.layout().setSpacing(px(12) if compact else px(16))
+            self.editor_columns.setSpacing(px(12) if compact else px(16))
+            for card in (self.materials_card, self.prompt_card, self.result_card,
+                         self.workflow_card, self.parameters_card, self.replica_goal_card):
+                inset = px(12) if compact else px(18)
+                card.layout().setContentsMargins(inset, inset, inset, inset)
+            for columns_layout, vertical in ((self.editor_columns, stacked), (self.material_columns, compact)):
+                direction = QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight
+                if columns_layout.direction() != direction:
+                    columns_layout.setDirection(direction)
+            self.editor_page.setProperty('replicaStacked', stacked)
+            self.cards_layout.max_columns = columns
+            self.cards_layout.invalidate()
+            self._cards_height.update.schedule()
+            self._images_height.update.schedule()
+            self.body_content.updateGeometry()
+        finally:
+            if updates:
+                self.setUpdatesEnabled(True)
+                self.update()
 
     def refresh_appearance(self):
         style_page(self)
