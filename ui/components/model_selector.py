@@ -24,25 +24,13 @@ def usable(record):
 
 
 def model_label(record):
-    pricing = translate_text(record.get('pricing_text') or '') or tr('计费未提供')
-    parts = [record['id'], ' / '.join(record.get('resolutions', ())), pricing]
-    if record.get('kind') != 'video':
-        parts.append(tr('非视频模型'))
-    elif not record.get('protocol_known'):
-        parts.append(tr('协议待确认'))
-    return ' · '.join(part for part in parts if part)
+    """Show the wire model ID only; capabilities live in their own selectors."""
+    return str(record.get('id') or '')
 
 
 def compact_model_label(record):
-    """收起状态下只显示「模型 · 主分辨率」，完整信息留在下拉菜单与悬停提示里。"""
-    resolutions = record.get('resolutions') or ()
-    primary = resolutions[0] if resolutions else ''
-    label = f"{record['id']} · {primary}" if primary else str(record['id'])
-    if record.get('kind') != 'video':
-        label += ' · ' + tr('非视频')
-    elif not record.get('protocol_known'):
-        label += ' · ' + tr('协议待确认')
-    return label
+    """The compact form is also the wire model ID only."""
+    return str(record.get('id') or '')
 
 
 class _ModelMenu(ComboBoxMenu):
@@ -138,6 +126,10 @@ class ModelComboBox(ComboBox):
 
     def set_models(self, records, selected=None, automatic=False, keep_missing=False, plain=False):
         records = records if isinstance(records, dict) else {}
+        # Video selectors (workspace, video creation, replica, video pool) must
+        # never expose chat/image models, even if the catalog is mixed.
+        records = {key: value for key, value in records.items()
+                   if isinstance(value, dict) and value.get('kind') == 'video'}
         self._last_models = (records, selected, automatic, keep_missing, plain)
         self._plain = plain
         selected = self.currentText() if selected is None else selected
@@ -391,7 +383,9 @@ class ModelPickComboBox(EditableComboBox):
             for model_id, record in rows:
                 display = str(record.get('display_name') or record.get('name') or model_id)
                 display = translate_text(display)
-                label_text = f'{model_id} · {display}' if display != model_id else model_id
+                # Keep only the wire ID in the visible item; metadata stays in
+                # the tooltip so chat/image pickers match the video selectors.
+                label_text = model_id
                 self.addItem(label_text, userData=model_id)
                 description = str(record.get('description') or display)
                 self._item_tooltips[label_text] = translate_text(description)

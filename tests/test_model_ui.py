@@ -45,10 +45,12 @@ class ModelUiTests(unittest.TestCase):
         combo.set_models(records, 'video-v2')
         self.assertEqual(combo.currentText(), 'video-v2')
         self.assertEqual(combo.currentData(), 'video-v2')
-        self.assertIn('720p', combo.itemText(combo.currentIndex()))
-        self.assertIn('$0.20/second', combo.itemText(combo.currentIndex()))
+        # The selector shows only the wire model ID; resolution is a separate control.
+        self.assertEqual(combo.itemText(combo.currentIndex()), 'video-v2')
+        self.assertNotIn('720p', combo.itemText(combo.currentIndex()))
+        self.assertNotIn('$0.20/second', combo.itemText(combo.currentIndex()))
         self.assertIn('Supported video model', combo.toolTip())
-        self.assertFalse(combo.items[combo.findData('image-only')].isEnabled)
+        self.assertEqual(combo.findData('image-only'), -1)
         combo.setCurrentText('MiniMax-H3')
         self.assertEqual(combo.currentData(), 'MiniMax-H3')
 

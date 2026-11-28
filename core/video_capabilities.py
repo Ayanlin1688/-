@@ -64,6 +64,7 @@ _EXACT_FALLBACK = {
     'video-v3-特价版': (range(2, 31), None, None, None),
     'muse(按秒计费)': (range(10, 41), 4, 0, 0),
     'muse(按条计费)': ((10,), 10, 10, 10),
+    'magi2-1080': (range(5, 31), 10, 3, 3),
 }
 _PREFIX_FALLBACK = (
     ('video-v2-fast', (range(4, 16), None, None, None)),
@@ -138,7 +139,7 @@ def _v3_resolution(model):
         return ('480p',)
     if name in {'wan-3-480', 'video-v3-480p', 'video-v3-flash-480p'} or 'video-v3-480p' in name:
         return ('480p',)
-    if 'video-v3-1080p' in name:
+    if 'video-v3-1080p' in name or name.startswith('magi2-1080'):
         return ('1080p',)
     return ('720p',)
 
@@ -173,6 +174,8 @@ def capabilities(model, catalog=None):
         # resolution differences are selected by their provider model ID.
         durations, default, presets = _v3_duration_options(model)
         ratios = ('16:9', '9:16', '1:1')
+        if _normalized_model_name(model).startswith('magi2'):
+            ratios = ('16:9', '9:16', '4:3', '3:4', '1:1', '21:9')
         resolutions = _v3_resolution(model)
         limits, audio, seed = (30, 10, 10), True, True
     elif family in ('video-v1', 'grok-imagine-1.5-video'):

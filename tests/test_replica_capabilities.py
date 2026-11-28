@@ -115,6 +115,12 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         partial['max_videos'] = 0
         self.assertEqual(replica_model_records({'seedance-2.5': partial}), {})
 
+    def test_magi2_enters_replica_from_video_v3_contract(self):
+        caps = capabilities_for('MAGI2-1080')
+        self.assertTrue(caps['enabled'], caps['reason'])
+        self.assertEqual(caps['endpoint'], '/video/generations')
+        self.assertEqual(caps['durations'], tuple(range(5, 31)))
+
     def test_wan_480_v3_contract_has_fixed_parameters_and_reference_limits(self):
         snapshot = directory('wan-3-480')
         result = capabilities_for('wan-3-480', snapshot)

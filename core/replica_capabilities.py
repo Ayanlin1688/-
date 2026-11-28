@@ -38,6 +38,7 @@ _MODEL_RULES = {
     'wan3-720': 'v3-wan',
     'wan3.0-480(按条计费)': 'v3-wan',
     'wan3.0-720(按条计费)': 'v3-wan',
+    'magi2-1080': 'v3',
     'video-v3-特价版': 'v3-special',
     'muse(按条计费)': 'muse-clip',
     'seedance-2.5': 'conditional',
@@ -102,6 +103,11 @@ def capabilities_for(model, catalog=None):
     record = record if isinstance(record, dict) else {}
     rule = _model_rule(model)
     family = 'video-v3' if rule == 'v3-wan480' else family_for(model, snapshot)
+    # Future documentation-backed video models enter the replica list from
+    # the same confirmed video_reference signal instead of another name map.
+    if not rule and family in _FAMILIES and record.get('video_reference') is True \
+            and record.get('protocol_known') is not False:
+        rule = 'h3' if family == 'MiniMax-H3' else 'v2' if family == 'video-v2' else 'v3'
     if rule and family in _FAMILIES:
         result = capabilities(model, snapshot)
     else:

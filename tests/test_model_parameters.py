@@ -360,7 +360,8 @@ class ModelWorkflowTests(unittest.TestCase):
             try:
                 for combo in (card.model, settings.default_model, settings.model_rows[0][2]):
                     self.assertEqual([combo.itemData(i) for i in range(combo.count()) if combo.items[i].isEnabled], documented)
-                    self.assertFalse(combo.items[combo.findData('wan-3.0')].isEnabled)
+                    self.assertEqual(combo.findData('wan-3.0'), -1)
+                    self.assertEqual(combo.findData('MAGI2-1080'), -1)  # unavailable until catalog sync
                 for model in documented:
                     card.model.setCurrentText(model)
                     settings.default_model.setCurrentText(model)

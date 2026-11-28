@@ -61,6 +61,8 @@ def _base_family(model):
         return 'video-v3'
     if re.match(r'^vidu(?:$|[-_(])', normalized):
         return 'video-v3'
+    if re.match(r'^magi2(?:$|[-_(])', normalized):
+        return 'video-v3'
     if re.match(r'^video-v1(?:$|[-(])', normalized):
         return 'video-v1'
     if re.match(r'^video-v2(?:$|[-(])', normalized):

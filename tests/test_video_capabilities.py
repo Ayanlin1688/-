@@ -62,6 +62,13 @@ class VideoCapabilitiesTests(unittest.TestCase):
                 expected_limits = {'muse（按秒计费）': (4, 0, 0), 'wan-3-480': (10, 5, 5)}.get(model, (30, 10, 10))
                 self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']), expected_limits)
 
+    def test_magi2_is_a_1080p_video_v3_model(self):
+        result = capabilities('MAGI2-1080')
+        self.assertEqual(result['durations'], tuple(range(5, 31)))
+        self.assertEqual(result['resolutions'], ('1080p',))
+        self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']),
+                         (10, 3, 3))
+
     def test_h3_case_variants_keep_verified_resolutions_and_limits(self):
         for model in ('MiniMax-H3', 'minimax-h3', 'MINIMAX-H3（按秒计费）'):
             with self.subTest(model=model):
