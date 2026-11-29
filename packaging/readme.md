@@ -37,6 +37,15 @@ D:\fxaitool\conda\app\python.exe -X utf8 packaging\build_release.py --installer 
 - 运行时依赖固定在仓库根 `requirements.txt`（PyQt5 / PyQt-Fluent-Widgets / PyQt-Frameless-Window / requests / cryptography，均锁精确版本）；CI 与发布构建统一从该文件安装。
 - 升级任一依赖需配套全量回归；重点回归项：许可验签（cryptography）、界面猴补丁（PyQt-Fluent-Widgets）。
 
+## macOS 预留
+
+- 脚本：`build_macos.py`，只在 macOS 上执行。
+- 构建 `.app`：`python packaging/build_macos.py`
+- 同时生成 `.dmg`：`python packaging/build_macos.py --dmg`
+- 产物在 `packaging/dist/YanlinMatrix.app` / `YanlinMatrix.dmg`。
+- 当前未签名；正式分发前需使用 Apple Developer 证书完成 codesign 与 notarization。
+- 平台相关 Win32 调用已有 `sys.platform == "win32"` 兜底；macOS 首次实机验证仍需在 Mac 上执行全量测试。
+
 ## 图标
 
 品牌源图保存在 `assets/source/icon-lin.png`。运行 `python scripts/generate_brand_icons.py`
