@@ -14,6 +14,7 @@ from .image_uploader import ImageUploader, upload_credentials
 from .line_routing import resolve_line
 from .media_transcode import MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_transcoded_video, compress_reference_video
 from .replica_capabilities import build_payload, capabilities_for, validate_project
+from .replica_director import compile_prompt, submission_fingerprint
 from .replica_prompt import compose_prompt
 from .video_downloader import VideoDownloader
 
@@ -62,9 +63,11 @@ def _generation_failure_message(payload):
 class ReplicaApiClient(ApiClient):
     """Replica endpoints are explicit and do not change the existing video flow."""
 
-    def create_replica(self, endpoint, payload):
+    def create_replica(self, endpoint, payload, idempotency_key=None):
+        headers = {'Idempotency-Key': str(idempotency_key)} if idempotency_key else {}
         try:
             response = self.request('POST', self.base_url + endpoint, json=payload,
+                                    headers=headers,
                                     check_status=False, retry_direct=False,
                                     allow_redirects=False, timeout=(10, 30))
         except RequestError as error:
@@ -215,7 +218,7 @@ class ReplicaService:
                 image_urls.append(url)
                 self._update(project_id, on_progress, _claim_token=token, last_progress=5 + 10 * (index + 1) / len(images))
             self._check(check_cancel)
-            prompt = compose_prompt(project['prompt'], len(images), project['model'])
+            prompt = compile_prompt(project['prompt'], len(images), project['model'])
             params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
                           resolution=project['resolution'], generate_audio=False)
             endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
@@ -226,7 +229,9 @@ class ReplicaService:
             creation_started = True
             if callable(on_progress):
                 on_progress(self.repository.get(project_id))
-            task_id = client.create_replica(endpoint, payload)
+            receipt = submission_fingerprint(project_id, project['model'], prompt,
+                                             image_urls, video_url)
+            task_id = client.create_replica(endpoint, payload, idempotency_key=receipt)
             record = self.repository.record_task(project_id, token, task_id)
             if callable(on_progress):
                 on_progress(record)

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from .model_catalog import family_for
 from .model_parameters import generation_fields
+from .replica_director import compile_prompt
 from .replica_prompt import compose_prompt, validate_prompt
 from .video_capabilities import apply_catalog_capabilities, capabilities, output_size, validate_media_file
 
@@ -333,7 +334,7 @@ def validate_project(project, catalog=None, check_files=True):
     reference = project.get('reference_video_path')
     if not isinstance(reference, str) or not reference.strip():
         raise ValueError('请添加 1 个参考视频')
-    prompt = compose_prompt(project.get('prompt'), len(images), model)
+    prompt = compile_prompt(project.get('prompt'), len(images), model)
     params = dict(duration=project.get('duration'), aspect_ratio=project.get('ratio'),
                   resolution=project.get('resolution'), generate_audio=False)
     build_payload(model, prompt, ['https://reference.invalid/image'] * len(images),
