@@ -8,8 +8,8 @@ import time
 from pathlib import Path
 
 import requests
-from PyQt5.QtCore import QThread, pyqtSignal
-from PyQt5.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QListWidget,
+from PyQt5.QtCore import Qt, QThread, pyqtSignal
+from PyQt5.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
                              QListWidgetItem, QPlainTextEdit, QVBoxLayout, QWidget)
 from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
 
@@ -111,6 +111,54 @@ class _AnalysisWorker(QThread):
                     pass
 
 
+class _ProbeWorker(QThread):
+    success = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, config, parent=None):
+        super().__init__(parent)
+        self.config = config
+
+    def run(self):
+        try:
+            line = resolve_line(self.config, 'chat')
+            key = line.get('api_key', '')
+            if not key:
+                raise ValueError('请先在设置中配置 API 密钥')
+            response = requests.get(line['base_url'].rstrip('/') + '/models',
+                                    headers={'Authorization': f'Bearer {key}'}, timeout=(8, 20))
+            response.raise_for_status()
+            self.success.emit('连接正常')
+        except Exception as error:
+            self.failed.emit(str(error))
+
+
+class _MediaDropZone(QFrame):
+    files_dropped = pyqtSignal(list)
+    clicked = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAcceptDrops(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setMinimumHeight(px(110))
+
+    def dragEnterEvent(self, event):
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        paths = [url.toLocalFile() for url in event.mimeData().urls() if url.isLocalFile()]
+        if paths:
+            self.files_dropped.emit(paths)
+            event.acceptProposedAction()
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(event)
+
+
 class MediaReversePage(QWidget):
     history_changed = pyqtSignal()
 
@@ -172,9 +220,12 @@ class MediaReversePage(QWidget):
         history_label = QLabel(tr('历史记录'), self)
         history_label.setObjectName('mediaReverseSection')
         left.addWidget(history_label)
+        self.new_analysis_button = PushButton(tr('+ 新建分析'), self)
+        self.new_analysis_button.clicked.connect(self._new_analysis)
+        left.addWidget(self.new_analysis_button)
         self.history_list = QListWidget(self)
-        self.history_list.setMinimumWidth(px(190))
-        self.history_list.setMaximumWidth(px(260))
+        self.history_list.setMinimumWidth(px(260))
+        self.history_list.setMaximumWidth(px(300))
         self.history_list.itemClicked.connect(self._show_history)
         left.addWidget(self.history_list, 1)
         columns.addLayout(left, 0)
@@ -188,6 +239,7 @@ class MediaReversePage(QWidget):
         self._set_model_names(_GEMINI_FALLBACK)
         tools.addWidget(self.model_combo)
         self.test_button = PushButton(tr('测试连通性'), self)
+        self.test_button.clicked.connect(self._test_connection)
         tools.addWidget(self.test_button)
         right.addLayout(tools)
         upload = QHBoxLayout()
@@ -204,16 +256,50 @@ class MediaReversePage(QWidget):
         self.analyze_button.clicked.connect(self._analyze)
         upload.addWidget(self.analyze_button)
         right.addLayout(upload)
+        self.drop_zone = _MediaDropZone(self)
+        drop_layout = QVBoxLayout(self.drop_zone)
+        drop_layout.setContentsMargins(px(12), px(10), px(12), px(10))
+        self.drop_hint = QLabel(tr('＋\n点我或拖拽上传（支持多选）'), self.drop_zone)
+        self.drop_hint.setAlignment(Qt.AlignCenter)
+        self.drop_hint.setWordWrap(True)
+        drop_layout.addWidget(self.drop_hint)
+        self.drop_zone.files_dropped.connect(self._add_paths)
+        self.drop_zone.clicked.connect(self._pick)
+        right.addWidget(self.drop_zone)
         self.files_list = QListWidget(self)
         self.files_list.setMaximumHeight(px(110))
         right.addWidget(self.files_list)
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
         right.addWidget(self.status_label)
-        self.result_edit = QPlainTextEdit(self)
-        self.result_edit.setReadOnly(True)
-        self.result_edit.setMinimumHeight(px(420))
-        right.addWidget(self.result_edit, 1)
+        results_header = QHBoxLayout()
+        self.results_title = QLabel(tr('分析结果'), self)
+        self.results_title.setObjectName('mediaReverseResultsTitle')
+        results_header.addWidget(self.results_title)
+        results_header.addStretch(1)
+        self.retry_button = PushButton(tr('重试'), self)
+        self.retry_button.clicked.connect(self._analyze)
+        results_header.addWidget(self.retry_button)
+        right.addLayout(results_header)
+        result_columns = QHBoxLayout()
+        result_columns.setSpacing(px(12))
+        analysis_box = QVBoxLayout()
+        self.analysis_title = QLabel(tr('拆解分析'), self)
+        analysis_box.addWidget(self.analysis_title)
+        self.analysis_edit = QPlainTextEdit(self)
+        self.analysis_edit.setReadOnly(True)
+        self.analysis_edit.setMinimumHeight(px(360))
+        analysis_box.addWidget(self.analysis_edit, 1)
+        prompt_box = QVBoxLayout()
+        self.prompt_title = QLabel(tr('生成提示词'), self)
+        prompt_box.addWidget(self.prompt_title)
+        self.prompt_result_edit = QPlainTextEdit(self)
+        self.prompt_result_edit.setReadOnly(True)
+        self.prompt_result_edit.setMinimumHeight(px(360))
+        prompt_box.addWidget(self.prompt_result_edit, 1)
+        result_columns.addLayout(analysis_box, 1)
+        result_columns.addLayout(prompt_box, 1)
+        right.addLayout(result_columns, 1)
         columns.addLayout(right, 1)
         body.addLayout(columns)
         self._refresh_history()
@@ -237,11 +323,21 @@ class MediaReversePage(QWidget):
     def _pick(self):
         mode = self.mode_combo.currentData()
         if mode == 'video':
-            path, _ = QFileDialog.getOpenFileName(self, tr('选择视频'), '', 'Video (*.mp4 *.webm *.mov)')
+            paths, _ = QFileDialog.getOpenFileNames(self, tr('选择视频'), '', 'Video (*.mp4 *.webm *.mov)')
         else:
-            path, _ = QFileDialog.getOpenFileName(self, tr('选择图片'), '', 'Image (*.png *.jpg *.jpeg *.webp)')
-        if path:
+            paths, _ = QFileDialog.getOpenFileNames(self, tr('选择图片'), '', 'Image (*.png *.jpg *.jpeg *.webp)')
+        self._add_paths(paths)
+
+    def _add_paths(self, paths):
+        for path in paths or ():
             self._add_file(path)
+
+    def _new_analysis(self):
+        self._files.clear()
+        self.files_list.clear()
+        self.analysis_edit.clear()
+        self.prompt_result_edit.clear()
+        self.status_label.setText(tr('已添加 0/8'))
 
     def _add_file(self, path):
         if len(self._files) >= 8:
@@ -276,6 +372,7 @@ class MediaReversePage(QWidget):
             self.status_label.setText(tr('分析完成'))
             return
         source = self._queue.pop(0)
+        self._current_source = source
         self.status_label.setText(tr('正在分析：{name}').format(name=Path(source).name))
         self.analyze_button.setEnabled(False)
         worker = _AnalysisWorker(self.config_manager.config,
@@ -295,8 +392,10 @@ class MediaReversePage(QWidget):
         worker.deleteLater()
 
     def _done(self, text):
-        source = self._files[0] if self._files else ''
-        self.result_edit.setPlainText(text)
+        source = getattr(self, '_current_source', '')
+        analysis, prompt = self._split_result(text)
+        self.analysis_edit.setPlainText(analysis)
+        self.prompt_result_edit.setPlainText(prompt)
         self._history.append({'time': time.strftime('%Y-%m-%d %H:%M:%S'),
                               'mode': self.mode_combo.currentData(),
                               'source': source, 'text': text})
@@ -324,7 +423,30 @@ class MediaReversePage(QWidget):
         index = self.history_list.row(item)
         rows = list(reversed(self._history[-50:]))
         if 0 <= index < len(rows):
-            self.result_edit.setPlainText(rows[index].get('text') or rows[index].get('error', ''))
+            text = rows[index].get('text') or rows[index].get('error', '')
+            analysis, prompt = self._split_result(text)
+            self.analysis_edit.setPlainText(analysis)
+            self.prompt_result_edit.setPlainText(prompt)
+
+    @staticmethod
+    def _split_result(text):
+        marker = text.find('生成提示词')
+        if marker > 0:
+            return text[:marker].strip(), text[marker:].strip()
+        return text.strip(), ''
+
+    def _test_connection(self):
+        if getattr(self, '_probe', None) is not None and self._probe.isRunning():
+            return
+        self.test_button.setEnabled(False)
+        self.status_label.setText(tr('正在测试连通性…'))
+        probe = _ProbeWorker(self.config_manager.config, self)
+        self._probe = probe
+        probe.success.connect(lambda message: self.status_label.setText(message))
+        probe.failed.connect(lambda message: self.status_label.setText(tr('连接失败：{message}').format(message=message)))
+        probe.finished.connect(lambda: self.test_button.setEnabled(True))
+        probe.finished.connect(probe.deleteLater)
+        probe.start()
 
     def refresh_appearance(self):
         style_page(self)
