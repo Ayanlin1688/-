@@ -270,7 +270,7 @@ class WrapLayout(QLayout):
                 # strip on a wide monitor. Keep narrow layouts compact, but
                 # permit wider cards when 4+ visible cards share a row.
                 row_columns = min(columns, max(1, len(row)))
-                max_card_width = px(self.card_width + 40)
+                max_card_width = px(self.card_width + 20)
                 column_space = max(0, width - spacing * (row_columns - 1))
                 fill_width = column_space // row_columns if row_columns else base_width
                 card_width_value = max(base_width, min(fill_width, max_card_width))
@@ -313,3 +313,4 @@ class WrapLayout(QLayout):
         if widget is not None and widget.sizePolicy().horizontalPolicy() == QSizePolicy.Ignored:
             return min(available, item.minimumSize().width())
         return min(available, max(item.minimumSize().width(), item.sizeHint().width()))
+

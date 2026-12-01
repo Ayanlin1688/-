@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
 )
-from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, LineEdit, PrimaryPushButton, PushButton, ToolButton
+from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, LineEdit, PrimaryPushButton, PushButton, ToolButton
 
 from core.http_client import Cancelled
 from core.i18n import register_retranslate, tr
@@ -405,6 +405,11 @@ class _ProjectCard(QFrame):
         self.open_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
         self.open_button.clicked.connect(lambda: page.open_result(project))
         actions.addWidget(self.open_button)
+        self.copy_button = ToolButton(FIF.COPY, self)
+        self.copy_button.setToolTip(tr('拷贝链接'))
+        self.copy_button.setEnabled(bool(project.get('result_url') or project.get('result_path')))
+        self.copy_button.clicked.connect(lambda: page.copy_project_result(project))
+        actions.addWidget(self.copy_button)
         self.delete_button = ToolButton(FIF.DELETE, self)
         self.delete_button.setToolTip(tr('删除'))
         self.delete_button.setEnabled(project['id'] not in page._workers and project.get('status') not in {'uploading', 'submitting'})
@@ -537,7 +542,7 @@ class ReplicaPage(QWidget):
         content_layout.addWidget(self.empty_label)
         self.cards_host = QWidget(self.list_content)
         self.cards_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.cards_layout = WrapLayout(self.cards_host, spacing=px(14), card_width=280,
+        self.cards_layout = WrapLayout(self.cards_host, spacing=px(14), card_width=300,
                                        max_columns=5, stretch_cards=False)
         self._cards_height = ContentHeight(self.cards_host)
         content_layout.addWidget(self.cards_host)
@@ -1333,6 +1338,13 @@ class ReplicaPage(QWidget):
         project = self.repository.get(self.current_project_id) if self.current_project_id else None
         if project and project.get('result_url'):
             QApplication.clipboard().setText(project['result_url'])
+
+    def copy_project_result(self, project):
+        value = project.get('result_url') or project.get('result_path') or ''
+        if not value:
+            return
+        QApplication.clipboard().setText(str(value))
+        InfoBar.success(tr('已复制'), tr('已复制结果链接'), parent=self, duration=2500)
 
     def _warning(self, message):
         if self._closing:
