@@ -50,7 +50,10 @@ class UiSmokeTests(unittest.TestCase):
         self.assertTrue(hasattr(window, "ecommerce_page"))
         self.assertEqual(window.ecommerce_page.objectName(), 'ecommercePage')
         self.assertEqual(window.replica_page.objectName(), 'replicaPage')
-        self.assertEqual([item.text() for item in window._nav_items], ['工作台', '图片生成', '视频制作', '爆款复刻', '电商图制作', '任务历史', '设置'])
+        self.assertEqual(window.media_reverse_page.objectName(), 'mediaReversePage')
+        self.assertEqual([item.text() for item in window._nav_items],
+                         ['工作台', '图片生成', '视频制作', '爆款复刻',
+                          '图片/视频反推', '电商图制作', '任务历史', '设置'])
         self.assertTrue(hasattr(window, "history_page"))
         self.assertTrue(hasattr(window, "settings_page"))
         self.assertEqual(window.workspace_page.queue_panel.list.count(), 0)

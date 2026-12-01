@@ -24,13 +24,14 @@ class NavigationLayoutTests(unittest.TestCase):
         'imageGenerationPage',
         'videoCreationPage',
         'replicaPage',
+        'mediaReversePage',
         'ecommercePage',
         'historyPage',
         'settingsPage',
     )
-    ZH_LABELS = ('工作台', '图片生成', '视频制作', '爆款复刻', '电商图制作', '任务历史', '设置')
+    ZH_LABELS = ('工作台', '图片生成', '视频制作', '爆款复刻', '图片/视频反推', '电商图制作', '任务历史', '设置')
     EN_LABELS = ('Workspace', 'Image generation', 'Video creation', 'Video replica',
-                 'Ecommerce Image Maker', 'History', 'Settings')
+                 'Image/video analysis', 'Ecommerce Image Maker', 'History', 'Settings')
 
     @classmethod
     def setUpClass(cls):
@@ -83,7 +84,7 @@ class NavigationLayoutTests(unittest.TestCase):
         self.assertEqual(len({rect.height() for rect in rects}), 1)
         self.assertEqual(len({rect.x() for rect in rects}), 1)
         gaps = [right.y() - left.y() for left, right in zip(rects, rects[1:])]
-        self.assertEqual(gaps, [px(44) + px(4)] * 4
+        self.assertEqual(gaps, [px(44) + px(4)] * 5
                          + [px(44) + px(16) + px(1), px(44) + px(4)])
         panel = nav.panel
         for item in items:

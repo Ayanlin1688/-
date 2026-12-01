@@ -1,0 +1,7 @@
+feat: 新增技能注册中心模块，支持导航布局与UI烟雾测试同步修复
+
+- 新增 core/skill_registry.py 技能注册中心，支持SKILL.md导入、持久化、启用指令生成及50个技能上限控制
+- 新增 skills/replica-hypit 与 skills/visual-analysis 技能定义文件
+- 修复 ui/pages/media_reverse_page.py 中技能注册相关的导入与异常处理，改用 SkillRegistryError 并通过 get() 方法查询技能
+- 同步调整 core/i18n_catalog.py、ui/main_window.py 及导航布局/UI烟雾测试用例
+- 新增 tests/test_skill_registry.py 覆盖技能注册中心的核心行为

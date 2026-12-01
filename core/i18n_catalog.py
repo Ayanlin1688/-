@@ -7,6 +7,7 @@ EN = {
     # 导航与窗口骨架
     '工作台': 'Workspace',
     '电商图': 'Ecommerce Images',
+    '图片/视频反推': 'Image/video analysis',
     '电商图制作': 'Ecommerce Image Maker',
     '选择平台与产品资料 · AI分析 → 图片生成 → 完成后打开输出目录': 'Choose platforms and product details · AI analysis → Image generation → Open output folder',
     '选择平台（最多 {count} 个）': 'Choose platforms (up to {count})',

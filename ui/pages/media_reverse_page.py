@@ -1,0 +1,349 @@
+"""Image/video reverse-analysis workspace powered by Gemini multimodal chat."""
+from __future__ import annotations
+
+import json
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import requests
+from PyQt5.QtCore import QThread, pyqtSignal
+from PyQt5.QtWidgets import (QFileDialog, QHBoxLayout, QLabel, QListWidget,
+                             QListWidgetItem, QPlainTextEdit, QVBoxLayout, QWidget)
+from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+
+from core.ecommerce.analysis import analyze_stream
+from core.i18n import register_retranslate, tr
+from core.line_routing import resolve_line
+from core.replica_director import extract_frame, plan_shots, probe_duration
+from core.skill_registry import SkillRegistry, SkillRegistryError
+from ..responsive import WrapLayout, scrollable_body
+from ..theme import style_controls, style_page
+from ..tokens import px
+
+_SYSTEM = (
+    '你是短视频与电商视觉拆解专家。只输出中文分析，按镜头/画面事实描述，'
+    '禁止编造未出现的品牌、价格、尺寸或功效。'
+)
+_USER = (
+    '请分析参考素材：视频按镜头输出编号、镜头类型、运镜、主体动作、环境、光线、'
+    '可直接复用的生成提示词；图片输出主体、构图、光线、风格、可复用提示词。'
+    '用简洁分段，不要输出 JSON。'
+)
+_GEMINI_FALLBACK = ('gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen',
+                    'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.1-pro-preview')
+_EXT = {'video': ('.mp4', '.webm', '.mov'), 'image': ('.png', '.jpg', '.jpeg', '.webp')}
+
+
+class _AnalysisWorker(QThread):
+    success = pyqtSignal(str)
+    failed = pyqtSignal(str)
+
+    def __init__(self, config, model, mode, source, skill_text='', parent=None):
+        super().__init__(parent)
+        self.config = config
+        self.model = model
+        self.mode = mode
+        self.source = source
+        self.skill_text = skill_text
+
+    def _download(self, url):
+        response = requests.get(url, stream=True, timeout=(10, 60))
+        response.raise_for_status()
+        suffix = Path(url.split('?', 1)[0]).suffix.lower()
+        if suffix not in _EXT[self.mode]:
+            suffix = _EXT[self.mode][0]
+        handle, path = tempfile.mkstemp(prefix='reverse-source-', suffix=suffix)
+        size = 0
+        with open(handle, 'wb') as stream:
+            for chunk in response.iter_content(256 * 1024):
+                if not chunk:
+                    continue
+                size += len(chunk)
+                if size > 200 * 1024 * 1024:
+                    raise ValueError('URL 文件超过 200MB')
+                stream.write(chunk)
+        return Path(path)
+
+    def run(self):
+        temp = []
+        try:
+            line = resolve_line(self.config, 'chat')
+            key = line.get('api_key', '')
+            if not key:
+                raise ValueError('请先在设置中配置 API 密钥')
+            if str(self.source).startswith(('http://', 'https://')):
+                source = self._download(self.source)
+                temp.append(source)
+            else:
+                source = Path(self.source)
+            if not source.is_file():
+                raise ValueError('文件不存在，请重新选择')
+            references = []
+            if self.mode == 'video':
+                duration = probe_duration(source)
+                shots = plan_shots(duration) if duration > 0 else [dict(index=1, start=0, duration=0)]
+                for shot in shots[:6]:
+                    frame = Path(tempfile.mkstemp(prefix='reverse-frame-', suffix='.jpg')[1])
+                    temp.append(frame)
+                    if extract_frame(source, shot['start'], frame):
+                        references.append(str(frame))
+                if not references:
+                    raise ValueError('无法读取参考视频，请换一个 MP4/WEBM/MOV')
+                prompt = _USER + f'\n参考视频共 {len(shots)} 段，已抽取 {len(references)} 帧。'
+            else:
+                references = [str(source)]
+                prompt = _USER
+            if self.skill_text:
+                prompt += '\n\n' + self.skill_text
+            content, _reasoning = analyze_stream(
+                line['base_url'], key, self.model, _SYSTEM, prompt,
+                reference_paths=references, timeout=(15, 180))
+            self.success.emit(content.strip())
+        except Exception as error:
+            self.failed.emit(str(error))
+        finally:
+            for path in temp:
+                try:
+                    Path(path).unlink()
+                except OSError:
+                    pass
+
+
+class MediaReversePage(QWidget):
+    history_changed = pyqtSignal()
+
+    def __init__(self, config_manager, parent=None):
+        super().__init__(parent)
+        self.config_manager = config_manager
+        self._worker = None
+        self._queue = []
+        self._files = []
+        self._history = []
+        self._history_path = Path(config_manager.path).with_name('media_reverse_history.json')
+        self.skill_registry = SkillRegistry(Path(config_manager.path).with_name('skills.json'))
+        self._ensure_default_skill()
+        self._load_history()
+        self.setObjectName('mediaReversePage')
+        self._build_ui()
+        self.refresh_appearance()
+        register_retranslate(self)
+        self.retranslate_ui()
+
+    def _ensure_default_skill(self):
+        if any(skill.name == 'visual-analysis' for skill in self.skill_registry.skills.values()):
+            return
+        source = Path(__file__).resolve().parents[2] / 'skills' / 'visual-analysis' / 'SKILL.md'
+        try:
+            self.skill_registry.import_skill_md_file(source)
+        except (OSError, SkillRegistryError, ValueError):
+            pass
+
+    def _load_history(self):
+        try:
+            value = json.loads(self._history_path.read_text(encoding='utf-8'))
+            self._history = value if isinstance(value, list) else []
+        except (OSError, ValueError):
+            self._history = []
+
+    def _save_history(self):
+        try:
+            self._history_path.parent.mkdir(parents=True, exist_ok=True)
+            self._history_path.write_text(json.dumps(self._history[-50:], ensure_ascii=False, indent=2),
+                                          encoding='utf-8')
+        except OSError:
+            pass
+
+    def _build_ui(self):
+        body = scrollable_body(self)
+        body.setContentsMargins(px(20), px(20), px(20), px(20))
+        body.setSpacing(px(14))
+        self.title_label = QLabel(self)
+        self.title_label.setObjectName('mediaReverseTitle')
+        body.addWidget(self.title_label)
+        self.subtitle = QLabel(self)
+        self.subtitle.setObjectName('mediaReverseSubtitle')
+        self.subtitle.setWordWrap(True)
+        body.addWidget(self.subtitle)
+        columns = QHBoxLayout()
+        columns.setSpacing(px(14))
+        left = QVBoxLayout()
+        history_label = QLabel(tr('历史记录'), self)
+        history_label.setObjectName('mediaReverseSection')
+        left.addWidget(history_label)
+        self.history_list = QListWidget(self)
+        self.history_list.setMinimumWidth(px(190))
+        self.history_list.setMaximumWidth(px(260))
+        self.history_list.itemClicked.connect(self._show_history)
+        left.addWidget(self.history_list, 1)
+        columns.addLayout(left, 0)
+        right = QVBoxLayout()
+        tools = WrapLayout(spacing=px(8))
+        self.mode_combo = ComboBox(self)
+        self.mode_combo.addItem(tr('视频反推'), userData='video')
+        self.mode_combo.addItem(tr('图片反推'), userData='image')
+        tools.addWidget(self.mode_combo)
+        self.model_combo = ComboBox(self)
+        self._set_model_names(_GEMINI_FALLBACK)
+        tools.addWidget(self.model_combo)
+        self.test_button = PushButton(tr('测试连通性'), self)
+        tools.addWidget(self.test_button)
+        right.addLayout(tools)
+        upload = QHBoxLayout()
+        self.path_edit = LineEdit(self)
+        self.path_edit.setPlaceholderText(tr('选择文件或粘贴图片/视频 URL'))
+        upload.addWidget(self.path_edit, 1)
+        self.pick_button = PushButton(tr('选择文件'), self)
+        self.pick_button.clicked.connect(self._pick)
+        upload.addWidget(self.pick_button)
+        self.add_url_button = PushButton(tr('添加 URL'), self)
+        self.add_url_button.clicked.connect(self._add_url)
+        upload.addWidget(self.add_url_button)
+        self.analyze_button = PrimaryPushButton(tr('分析全部'), self)
+        self.analyze_button.clicked.connect(self._analyze)
+        upload.addWidget(self.analyze_button)
+        right.addLayout(upload)
+        self.files_list = QListWidget(self)
+        self.files_list.setMaximumHeight(px(110))
+        right.addWidget(self.files_list)
+        self.status_label = QLabel(self)
+        self.status_label.setWordWrap(True)
+        right.addWidget(self.status_label)
+        self.result_edit = QPlainTextEdit(self)
+        self.result_edit.setReadOnly(True)
+        self.result_edit.setMinimumHeight(px(420))
+        right.addWidget(self.result_edit, 1)
+        columns.addLayout(right, 1)
+        body.addLayout(columns)
+        self._refresh_history()
+
+    def _set_model_names(self, names):
+        self.model_combo.clear()
+        for name in names:
+            self.model_combo.addItem(name, userData=name)
+
+    def set_catalog(self, catalog):
+        snapshot = catalog.snapshot() if hasattr(catalog, 'snapshot') else catalog
+        names = []
+        for name in snapshot if isinstance(snapshot, dict) else ():
+            if isinstance(name, str) and name.casefold().startswith('gemini-'):
+                record = snapshot.get(name, {})
+                if isinstance(record, dict) and record.get('available', True) is False:
+                    continue
+                names.append(name)
+        self._set_model_names(names or _GEMINI_FALLBACK)
+
+    def _pick(self):
+        mode = self.mode_combo.currentData()
+        if mode == 'video':
+            path, _ = QFileDialog.getOpenFileName(self, tr('选择视频'), '', 'Video (*.mp4 *.webm *.mov)')
+        else:
+            path, _ = QFileDialog.getOpenFileName(self, tr('选择图片'), '', 'Image (*.png *.jpg *.jpeg *.webp)')
+        if path:
+            self._add_file(path)
+
+    def _add_file(self, path):
+        if len(self._files) >= 8:
+            self.status_label.setText(tr('最多添加 8 个文件'))
+            return
+        if path in self._files:
+            return
+        self._files.append(path)
+        self.files_list.addItem(QListWidgetItem(Path(path).name))
+        self.status_label.setText(tr('已添加 {count}/8').format(count=len(self._files)))
+
+    def _add_url(self):
+        value = self.path_edit.text().strip()
+        if not value.startswith(('http://', 'https://')):
+            self.status_label.setText(tr('请输入有效的 HTTP/HTTPS URL'))
+            return
+        self._add_file(value)
+        self.path_edit.clear()
+
+    def _analyze(self):
+        if self._worker is not None and self._worker.isRunning():
+            return
+        if not self._files:
+            self.status_label.setText(tr('请先选择文件或添加 URL'))
+            return
+        self._queue = list(self._files)
+        self._start_next()
+
+    def _start_next(self):
+        if not self._queue:
+            self.analyze_button.setEnabled(True)
+            self.status_label.setText(tr('分析完成'))
+            return
+        source = self._queue.pop(0)
+        self.status_label.setText(tr('正在分析：{name}').format(name=Path(source).name))
+        self.analyze_button.setEnabled(False)
+        worker = _AnalysisWorker(self.config_manager.config,
+                                 self.model_combo.currentData(), self.mode_combo.currentData(),
+                                 source, self.skill_registry.enabled_instructions(1), self)
+        self._worker = worker
+        worker.success.connect(self._done)
+        worker.failed.connect(self._failed)
+        worker.success.connect(lambda: self._release(worker))
+        worker.failed.connect(lambda: self._release(worker))
+        worker.start()
+
+    def _release(self, worker):
+        if self._worker is worker:
+            self._worker = None
+        self._start_next()
+        worker.deleteLater()
+
+    def _done(self, text):
+        source = self._files[0] if self._files else ''
+        self.result_edit.setPlainText(text)
+        self._history.append({'time': time.strftime('%Y-%m-%d %H:%M:%S'),
+                              'mode': self.mode_combo.currentData(),
+                              'source': source, 'text': text})
+        self._save_history()
+        self._refresh_history()
+        self.history_changed.emit()
+
+    def _failed(self, message):
+        self.status_label.setText(tr('分析失败：{message}').format(message=message))
+        self._history.append({'time': time.strftime('%Y-%m-%d %H:%M:%S'),
+                              'mode': self.mode_combo.currentData(),
+                              'source': '', 'text': '', 'status': 'failed', 'error': message})
+        self._save_history()
+        self._refresh_history()
+
+    def _refresh_history(self):
+        self.history_list.clear()
+        for item in reversed(self._history[-50:]):
+            label = f"{item.get('time', '')}  {item.get('mode', '')}"
+            if item.get('status') == 'failed':
+                label += '  ' + tr('失败')
+            self.history_list.addItem(QListWidgetItem(label))
+
+    def _show_history(self, item):
+        index = self.history_list.row(item)
+        rows = list(reversed(self._history[-50:]))
+        if 0 <= index < len(rows):
+            self.result_edit.setPlainText(rows[index].get('text') or rows[index].get('error', ''))
+
+    def refresh_appearance(self):
+        style_page(self)
+        style_controls(self)
+
+    refresh_colors = refresh_appearance
+
+    def retranslate_ui(self):
+        self.title_label.setText(tr('图片/视频反推'))
+        self.subtitle.setText(tr('上传图片或视频，AI 自动拆解视觉维度并生成可用提示词'))
+        self.mode_combo.setItemText(0, tr('视频反推'))
+        self.mode_combo.setItemText(1, tr('图片反推'))
+        self.test_button.setText(tr('测试连通性'))
+        self.path_edit.setPlaceholderText(tr('选择文件或粘贴图片/视频 URL'))
+        self.pick_button.setText(tr('选择文件'))
+        self.add_url_button.setText(tr('添加 URL'))
+        self.analyze_button.setText(tr('分析全部'))
+        self.status_label.setText(tr('已添加 0/8'))
+
+    def shutdown_workers(self):
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.wait(1500)
