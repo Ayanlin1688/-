@@ -100,7 +100,7 @@ class ReplicaResponsiveTests(unittest.TestCase):
         self.assertGreater(max(field.y() for field in fields), min(field.y() for field in fields))
         self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
         for field in fields:
-            self.assertTrue(self.page.parameters_card.rect().contains(field.geometry()))
+            self.assertTrue(self.page.prompt_card.rect().contains(field.geometry()))
 
     def test_list_grid_uses_one_to_five_columns_without_overflow(self):
         for index in range(8):
