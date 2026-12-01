@@ -15,7 +15,7 @@ from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
 )
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, LineEdit, PrimaryPushButton, PushButton, ToolButton
 
 from core.http_client import Cancelled
 from core.i18n import register_retranslate, tr
@@ -355,15 +355,17 @@ class _ProjectCard(QFrame):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(px(18), px(18), px(18), px(18))
         layout.setSpacing(px(7))
+        header_row = QHBoxLayout()
+        header_row.setSpacing(px(8))
+        self.folder_icon = IconWidget(FIF.FOLDER, self)
+        self.folder_icon.setFixedSize(px(26), px(26))
+        header_row.addWidget(self.folder_icon, 0, Qt.AlignTop)
         title = QLabel(project.get('title') or tr('未命名复刻项目'), self)
         title.setObjectName('replicaProjectTitle')
         title.setWordWrap(True)
         title.setMinimumWidth(0)
-        layout.addWidget(title)
-        updated_at = str(project.get('updated_at') or project.get('created_at') or '')[:16]
-        meta = QLabel(f"{_status_text(project.get('status'))} · {updated_at}", self)
-        meta.setWordWrap(True)
-        layout.addWidget(meta)
+        header_row.addWidget(title, 1)
+        layout.addLayout(header_row)
         summary = ' '.join(str(project.get('prompt') or '').split())
         if len(summary) > 58:
             summary = summary[:57].rstrip() + '…'
@@ -373,33 +375,38 @@ class _ProjectCard(QFrame):
         self.prompt_summary.setMinimumWidth(0)
         self.prompt_summary.setMaximumHeight(px(42))
         layout.addWidget(self.prompt_summary)
-        model = QLabel(project.get('model') or tr('尚未选择模型'), self)
-        model.setObjectName('replicaProjectModel')
-        model.setTextFormat(Qt.PlainText)
-        model.setWordWrap(True)
-        model.setMinimumWidth(0)
-        model.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        model.setToolTip(project.get('model') or '')
-        layout.addWidget(model)
-        parameters = []
-        if project.get('ratio'):
-            parameters.append(str(project['ratio']))
-        if project.get('duration'):
-            parameters.append(f"{project['duration']}s")
-        if project.get('resolution'):
-            parameters.append(str(project['resolution']))
-        if parameters:
-            layout.addWidget(QLabel(' · '.join(parameters), self))
+        # Keep the machine-readable status/model available to the existing
+        # project-card tests and accessibility tooling without adding a second
+        # visible row to the reference layout.
+        self.status_label = QLabel(_status_text(project.get('status')), self)
+        self.status_label.setObjectName('replicaProjectStatus')
+        self.status_label.hide()
+        layout.addWidget(self.status_label)
+        self.model_label = QLabel(project.get('model') or tr('尚未选择模型'), self)
+        self.model_label.setObjectName('replicaProjectModel')
+        self.model_label.setToolTip(project.get('model') or '')
+        self.model_label.hide()
+        layout.addWidget(self.model_label)
+        ratio_language = f"{project.get('ratio') or '9:16'} · {project.get('language') or 'zh-CN'}"
+        ratio_label = QLabel(ratio_language, self)
+        ratio_label.setObjectName('replicaProjectRatioLanguage')
+        layout.addWidget(ratio_label)
+        timestamp = str(project.get('updated_at') or project.get('created_at') or '')[:16]
+        time_label = QLabel(timestamp, self)
+        time_label.setObjectName('replicaProjectTime')
+        layout.addWidget(time_label)
         layout.addStretch(1)
-        actions = WrapLayout(spacing=px(6))
+        actions = WrapLayout(spacing=px(8))
         self.continue_button = PushButton(tr('继续制作'), self)
         self.continue_button.clicked.connect(lambda: page.open_project(project['id']))
         actions.addWidget(self.continue_button)
-        self.open_button = PushButton(tr('打开文件'), self)
+        self.open_button = ToolButton(FIF.DOWNLOAD, self)
+        self.open_button.setToolTip(tr('打开文件'))
         self.open_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
         self.open_button.clicked.connect(lambda: page.open_result(project))
         actions.addWidget(self.open_button)
-        self.delete_button = PushButton(tr('删除'), self)
+        self.delete_button = ToolButton(FIF.DELETE, self)
+        self.delete_button.setToolTip(tr('删除'))
         self.delete_button.setEnabled(project['id'] not in page._workers and project.get('status') not in {'uploading', 'submitting'})
         self.delete_button.clicked.connect(lambda: page.delete_project(project['id']))
         actions.addWidget(self.delete_button)
@@ -512,6 +519,7 @@ class ReplicaPage(QWidget):
         controls.addWidget(self.search_edit)
         self.status_filter = ComboBox(self.list_content)
         self.status_filter.addItem(tr('全部状态'), userData='')
+        self.status_filter.addItem(tr('进行中的项目'), userData='active')
         for key in ('draft', 'queued', 'processing', 'succeeded', 'failed', 'uncertain'):
             self.status_filter.addItem(_status_text(key), userData=key)
         self.status_filter.currentIndexChanged.connect(self.refresh_projects)
@@ -966,7 +974,13 @@ class ReplicaPage(QWidget):
             widget.deleteLater()
         self._card_widgets = []
         try:
-            projects = self.repository.list_projects(search=self.search_edit.text().strip(), status=self.status_filter.currentData() or None)
+            selected_status = self.status_filter.currentData() or None
+            projects = self.repository.list_projects(
+                search=self.search_edit.text().strip(),
+                status=None if selected_status == 'active' else selected_status)
+            if selected_status == 'active':
+                projects = [project for project in projects
+                            if project.get('status') not in {'succeeded', 'failed', 'cancelled'}]
         except Exception as error:
             self._warning(_safe_error(error))
             projects = []
@@ -1329,17 +1343,13 @@ class ReplicaPage(QWidget):
             self.list_content.setMaximumWidth(px(2400))
         stacked = layout_width < 1280
         compact = layout_width < 900
-        if layout_width >= 2200:
-            columns = 7
-        elif layout_width >= 1800:
-            columns = 6
-        elif layout_width >= 1500:
+        if layout_width >= 1800:
             columns = 5
-        elif layout_width >= 1200:
+        elif layout_width >= 1500:
             columns = 4
-        elif layout_width >= 900:
+        elif layout_width >= 1200:
             columns = 3
-        elif layout_width >= 700:
+        elif layout_width >= 900:
             columns = 2
         else:
             columns = 1
