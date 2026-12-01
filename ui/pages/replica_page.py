@@ -600,6 +600,22 @@ class ReplicaPage(QWidget):
         self.version_label.setObjectName('replicaVersionLabel')
         header.addWidget(self.version_label)
         outer.addLayout(header)
+        self.editor_banner = QFrame(self.editor_page)
+        self.editor_banner.setObjectName('replicaEditorBanner')
+        banner_layout = QVBoxLayout(self.editor_banner)
+        banner_layout.setContentsMargins(px(28), px(22), px(28), px(22))
+        banner_layout.setSpacing(px(6))
+        self.editor_banner_title = QLabel(tr('输入参考素材，快速复刻成片'), self.editor_banner)
+        self.editor_banner_title.setObjectName('replicaBannerTitle')
+        self.editor_banner_title.setWordWrap(True)
+        banner_layout.addWidget(self.editor_banner_title)
+        self.editor_banner_subtitle = QLabel(
+            tr('使用参考视频的动作和镜头节奏，将原商品替换为你的商品图片。'),
+            self.editor_banner)
+        self.editor_banner_subtitle.setObjectName('replicaBannerSubtitle')
+        self.editor_banner_subtitle.setWordWrap(True)
+        banner_layout.addWidget(self.editor_banner_subtitle)
+        outer.addWidget(self.editor_banner)
         self.replica_goal_card, goal_layout, self.replica_goal_title = self._card('一比一复刻目标')
         self.replica_goal_title.setObjectName('replicaGoalTitle')
         self.replica_goal_hint = QLabel(
@@ -610,6 +626,7 @@ class ReplicaPage(QWidget):
         self.replica_goal_hint.setWordWrap(True)
         goal_layout.addWidget(self.replica_goal_hint)
         outer.addWidget(self.replica_goal_card)
+        self.replica_goal_card.hide()
         self.editor_columns = QBoxLayout(QBoxLayout.LeftToRight)
         self.editor_columns.setSpacing(px(16))
         self.left_column = QWidget(self.editor_page)
@@ -1394,6 +1411,10 @@ class ReplicaPage(QWidget):
         surface = materials.rgba(colors['surface'])
         border = materials.rgba(colors['border'])
         self.body_content.setStyleSheet(
+            'QFrame#replicaEditorBanner {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
+            'stop:0 #EAF3FF, stop:1 #F3ECFF); border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaBannerTitle {font-size:%dpx; font-weight:700; color:#172033;}'
+            'QLabel#replicaBannerSubtitle {font-size:%dpx; color:#5B6475;}'
             'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaPreview {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowStep {background:%s; border:1px solid %s; border-radius:%dpx;}'
@@ -1403,7 +1424,9 @@ class ReplicaPage(QWidget):
             'QLabel#replicaTitle {font-size:%dpx; font-weight:600;}'
             'QLabel#replicaMessage {color:%s; padding:%dpx;}'
             'QPlainTextEdit {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
-            % (surface, border, px(10), surface, border, px(8),
+            % (border, px(10), px(22), px(13),
+               surface, border, px(10),
+               surface, border, px(8),
                materials.rgba(colors.get('surface_alt', colors['surface'])), border, px(8),
                colors['accent'], colors['accent'], px(20), px(19), px(25),
                colors.get('warning', '#E8AB61'), px(8), surface, materials.text_color(1), border, px(7), px(8)))
@@ -1417,6 +1440,9 @@ class ReplicaPage(QWidget):
         self.new_button.setText(tr('新建复刻项目'))
         self.back_button.setText(tr('返回项目'))
         self.save_button.setText(tr('保存项目'))
+        self.editor_banner_title.setText(tr('输入参考素材，快速复刻成片'))
+        self.editor_banner_subtitle.setText(
+            tr('使用参考视频的动作和镜头节奏，将原商品替换为你的商品图片。'))
         self.replica_goal_title.setText(tr('一比一复刻目标'))
         self.replica_goal_hint.setText(
             tr('商品外观参考商品图，镜头、动作与节奏参考视频。生成后可对照参考视频与生成预览检查商品外观和视频风格的一致性；一致程度以实际预览为准。无参考素材时显示占位画面，开始生成仍需参考视频与至少1张商品图。')
