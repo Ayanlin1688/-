@@ -293,7 +293,8 @@ class StartupLanguageTests(unittest.TestCase):
             try:
                 # 不进入事件循环：构造期 tr() 就必须解析为配置语言。
                 self.assertEqual([item.text() for item in window._nav_items],
-                                 ['Workspace', 'Image generation', 'Video creation', 'Video replica', 'Ecommerce Image Maker', 'History', 'Settings'])
+                                 ['Workspace', 'Image generation', 'Video creation', 'Video replica',
+                                 'Image/video analysis', 'Ecommerce Image Maker', 'History', 'Settings'])
                 self.assertTrue(window.settings_page.license_status_label.text().startswith('License status'))
                 # 设置页 / 历史页（本次新增的全量重翻）启动即英文。
                 self.assertEqual(window.settings_page.sync_models_button.text(), 'Sync upstream models')
