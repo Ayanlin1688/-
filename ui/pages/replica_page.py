@@ -652,6 +652,7 @@ class ReplicaPage(QWidget):
         video_panel_layout.setContentsMargins(0, 0, 0, 0)
         video_panel_layout.setSpacing(px(8))
         self.video_drop = _DropZone(self.materials_card)
+        self.video_drop.setObjectName('replicaDropZone')
         self.video_drop.setMinimumWidth(0)
         self.video_drop.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         video = QVBoxLayout(self.video_drop)
@@ -686,6 +687,7 @@ class ReplicaPage(QWidget):
         self.product_label.setWordWrap(True)
         image_panel_layout.addWidget(self.product_label)
         self.images_host = _DropZone(self.materials_card)
+        self.images_host.setObjectName('replicaDropZone')
         self.images_host.setMinimumWidth(0)
         self.images_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.images_layout = WrapLayout(self.images_host, spacing=px(10), card_width=150, max_columns=3)
@@ -807,6 +809,7 @@ class ReplicaPage(QWidget):
 
         right.addWidget(self.result_card)
         self.workflow_card, workflow, self.workflow_title = self._card('WORKFLOW')
+        self.workflow_card.setObjectName('replicaWorkflowCard')
         self.workflow_title.setObjectName('replicaWorkflowTitle')
         self.workflow_steps = []
         workflow_steps_layout = WrapLayout(spacing=px(8), card_width=112, max_columns=3)
@@ -1461,6 +1464,10 @@ class ReplicaPage(QWidget):
             'QLabel#replicaBannerTitle {font-size:%dpx; font-weight:700; color:#172033;}'
             'QLabel#replicaBannerSubtitle {font-size:%dpx; color:#5B6475;}'
             'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QFrame#replicaDropZone {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
+            'QFrame#replicaWorkflowCard {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
+            'stop:0 #EAF3FF, stop:1 #F5F7FF); border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle {color:%s; font-size:%dpx;}'
             'QFrame#replicaPreview {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowStep {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QLabel#replicaWorkflowNumber {color:%s; font-weight:600;}'
@@ -1470,8 +1477,11 @@ class ReplicaPage(QWidget):
             'QLabel#replicaMessage {color:%s; padding:%dpx;}'
             'QPlainTextEdit {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
             % (border, px(10), px(22), px(13),
-               surface, border, px(10),
-               surface, border, px(8),
+               surface, border, px(28),
+               '#CBD5E1', px(12),
+               border, px(20),
+               materials.text_color(2), px(12),
+               surface, border, px(12),
                materials.rgba(colors.get('surface_alt', colors['surface'])), border, px(8),
                colors['accent'], colors['accent'], px(20), px(19), px(25),
                colors.get('warning', '#E8AB61'), px(8), surface, materials.text_color(1), border, px(7), px(8)))
