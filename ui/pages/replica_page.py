@@ -38,7 +38,7 @@ _POLL_STATES = {'queued', 'processing', 'saving', 'uncertain'}
 _STATUS_TEXT = {
     'draft': '草稿', 'uploading': '上传素材中', 'submitting': '正在提交',
     'queued': '排队中', 'processing': '生成中', 'saving': '保存结果中',
-    'succeeded': '已完成', 'failed': '失败', 'uncertain': '等待确认',
+    'succeeded': '已完成', 'failed': '失败', 'uncertain': '等待确认', 'cancelled': '已取消',
 }
 
 
@@ -380,7 +380,6 @@ class _ProjectCard(QFrame):
         # visible row to the reference layout.
         self.status_label = QLabel(_status_text(project.get('status')), self)
         self.status_label.setObjectName('replicaProjectStatus')
-        self.status_label.hide()
         layout.addWidget(self.status_label)
         self.model_label = QLabel(project.get('model') or tr('尚未选择模型'), self)
         self.model_label.setObjectName('replicaProjectModel')
@@ -525,7 +524,7 @@ class ReplicaPage(QWidget):
         self.status_filter = ComboBox(self.list_content)
         self.status_filter.addItem(tr('全部状态'), userData='')
         self.status_filter.addItem(tr('进行中的项目'), userData='active')
-        for key in ('draft', 'queued', 'processing', 'succeeded', 'failed', 'uncertain'):
+        for key in ('draft', 'queued', 'processing', 'succeeded', 'failed', 'uncertain', 'cancelled'):
             self.status_filter.addItem(_status_text(key), userData=key)
         self.status_filter.currentIndexChanged.connect(self.refresh_projects)
         controls.addWidget(self.status_filter)
@@ -1581,6 +1580,7 @@ class ReplicaPage(QWidget):
             'QLabel#replicaBannerTitle {font-size:%dpx; font-weight:700; color:#172033;}'
             'QLabel#replicaBannerSubtitle {font-size:%dpx; color:#5B6475;}'
             'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaProjectStatus {background:#EEF2FF; color:#3B82F6; border-radius:8px; padding:2px 8px; font-size:11px; font-weight:600;}'
             'QFrame#replicaDropZone {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
             'QFrame#replicaEmptyState {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowCard {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
