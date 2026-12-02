@@ -1,0 +1,163 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+import tempfile
+import threading
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+from core.image_uploader import connection_probe_png
+from core.replica_repository import ReplicaRepository
+from core.replica_submission import ReplicaApiClient, ReplicaService
+
+
+_VIDEO = b'\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00fixture-video'
+
+
+class _ShotHandler(BaseHTTPRequestHandler):
+    requests_seen = []
+    responses = [(200, {'id': 'fixture-task'})]
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        idempotency_key = self.headers.get('Idempotency-Key')
+        index = len(self.requests_seen)
+        self.requests_seen.append((self.path, idempotency_key, body))
+        status, payload = self.responses[index] if index < len(self.responses) else self.responses[-1]
+        self._json(status, payload)
+
+    def do_GET(self):
+        self._json(200, {'status': 'queued', 'progress': 0})
+
+    def _json(self, status, payload):
+        encoded = json.dumps(payload).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Content-Length', str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def log_message(self, *_args):
+        pass
+
+
+class _Uploader:
+    seen = []
+    credentials = []
+
+    def __init__(self, **kwargs):
+        self.credentials.append(kwargs['api_key'])
+
+    def upload_file(self, path, kind=None):
+        self.seen.append((kind, Path(path).name))
+        return 'https://reference.invalid/video'
+
+    def upload_image(self, path):
+        self.seen.append(('image', Path(path).name))
+        return 'https://reference.invalid/' + Path(path).stem
+
+    def close(self):
+        pass
+
+
+class ReplicaSubmissionShotsTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ThreadingHTTPServer(('127.0.0.1', 0), _ShotHandler)
+        cls.server_thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.server_thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.server.server_close()
+        cls.server_thread.join(timeout=3)
+
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.root = Path(self.temporary.name)
+        self.repository = ReplicaRepository(self.root / 'replica.sqlite3')
+        self.config = SimpleNamespace(path=self.root / 'config.json', config={
+            'api': {'api_key': 'fixture-generation', 'upload_api_key': 'fixture-upload'},
+        })
+        self.video = self.root / 'reference.mp4'
+        self.video.write_bytes(_VIDEO)
+        self.images = [self.root / 'first.png', self.root / 'second.png']
+        for path in self.images:
+            path.write_bytes(connection_probe_png())
+        _ShotHandler.requests_seen = []
+        _ShotHandler.responses = [(200, {'id': 'fixture-task'})]
+        _Uploader.seen, _Uploader.credentials = [], []
+        self.base_url = f'http://127.0.0.1:{self.server.server_port}/v1'
+        self.service = ReplicaService(self.config, self.repository,
+                                      api_client_factory=self.api_client, uploader_factory=_Uploader)
+
+    def api_client(self, **kwargs):
+        kwargs['base_url'] = self.base_url
+        return ReplicaApiClient(**kwargs)
+
+    def tearDown(self):
+        self.service.close()
+        self.repository.close()
+        self.temporary.cleanup()
+
+    def project(self, **fields):
+        values = dict(title='测试分段复刻', model='video-v3', prompt='保留镜头节奏并替换商品', ratio='16:9',
+                      duration=5, resolution='720p',
+                      reference_video_path=str(self.video), product_images=[str(path) for path in self.images])
+        values.update(fields)
+        return self.repository.create(**values)
+
+    def test_two_shots_submit_succeed_with_unique_idempotency_and_single_upload(self):
+        _ShotHandler.responses = [(200, {'id': 'task-shot-1'}), (200, {'id': 'task-shot-2'})]
+        project = self.project()
+        with mock.patch('core.replica_submission.probe_duration', return_value=8.0):
+            record = self.service.submit_shots(project['id'])
+        self.assertEqual(len(record['shots']), 2)
+        self.assertEqual(record['shots'][0]['shot_index'], 1)
+        self.assertEqual(record['shots'][0]['status'], 'queued')
+        self.assertEqual(record['shots'][0]['task_id'], 'task-shot-1')
+        self.assertEqual(record['shots'][1]['shot_index'], 2)
+        self.assertEqual(record['shots'][1]['status'], 'queued')
+        self.assertEqual(record['shots'][1]['task_id'], 'task-shot-2')
+        self.assertEqual(len(_ShotHandler.requests_seen), 2)
+        keys = [row[1] for row in _ShotHandler.requests_seen]
+        self.assertNotEqual(keys[0], keys[1])
+        self.assertTrue(all(keys))
+        video_uploads = [item for item in _Uploader.seen if item[0] == 'videos']
+        image_uploads = [item for item in _Uploader.seen if item[0] == 'image']
+        self.assertEqual(len(video_uploads), 1)
+        self.assertEqual(len(image_uploads), 2)
+        persisted = self.repository.list_shots(project['id'])
+        self.assertEqual(len(persisted), 2)
+        self.assertEqual(persisted[0]['start'], 0.0)
+        self.assertEqual(persisted[0]['duration'], 4.0)
+        self.assertEqual(persisted[1]['start'], 4.0)
+        self.assertEqual(persisted[1]['duration'], 4.0)
+        first_prompt = _ShotHandler.requests_seen[0][2]['prompt']
+        second_prompt = _ShotHandler.requests_seen[1][2]['prompt']
+        self.assertIn('1/2', first_prompt)
+        self.assertIn('2/2', second_prompt)
+
+    def test_one_shot_rejected_marks_failed_without_affecting_other_shot(self):
+        _ShotHandler.responses = [(200, {'id': 'task-ok'}), (422, {'error': 'rejected'})]
+        project = self.project()
+        with mock.patch('core.replica_submission.probe_duration', return_value=8.0):
+            record = self.service.submit_shots(project['id'])
+        self.assertEqual(len(record['shots']), 2)
+        self.assertEqual(record['shots'][0]['status'], 'queued')
+        self.assertEqual(record['shots'][0]['task_id'], 'task-ok')
+        self.assertEqual(record['shots'][0]['error'], '')
+        self.assertEqual(record['shots'][1]['status'], 'failed')
+        self.assertEqual(record['shots'][1]['task_id'], '')
+        self.assertNotEqual(record['shots'][1]['error'], '')
+        self.assertEqual(len(_ShotHandler.requests_seen), 2)
+        video_uploads = [item for item in _Uploader.seen if item[0] == 'videos']
+        image_uploads = [item for item in _Uploader.seen if item[0] == 'image']
+        self.assertEqual(len(video_uploads), 1)
+        self.assertEqual(len(image_uploads), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

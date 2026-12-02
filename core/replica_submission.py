@@ -14,7 +14,7 @@ from .image_uploader import ImageUploader, upload_credentials
 from .line_routing import resolve_line
 from .media_transcode import MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_transcoded_video, compress_reference_video
 from .replica_capabilities import build_payload, capabilities_for, validate_project
-from .replica_director import compile_prompt, submission_fingerprint
+from .replica_director import compile_prompt, plan_shots, probe_duration, submission_fingerprint
 from .replica_prompt import compose_prompt
 from .video_downloader import VideoDownloader
 
@@ -261,6 +261,101 @@ class ReplicaService:
                 uploader.close()
             if client is not None:
                 client.close()
+
+    def submit_shots(self, project_id, check_cancel=None, on_progress=None):
+        project = self.repository.get(project_id)
+        if project is None:
+            raise ReplicaError('复刻项目不存在，请刷新列表')
+        try:
+            validate_project(project, self.catalog, check_files=True)
+        except ValueError as error:
+            raise ReplicaError(str(error)) from None
+        line = resolve_line(self._config(), 'video')
+        if not str(line.get('api_key') or '').strip():
+            raise ReplicaError('请先在设置中填写 API Key')
+        upload_url, upload_key = upload_credentials(self._config().get('api', {}))
+        if not upload_key:
+            raise ReplicaError('内置上传凭据缺失，请联系维护者')
+        uploader, client, compressed = None, None, None
+        try:
+            self._check(check_cancel)
+            video = self.repository.copy_media(project_id, project['reference_video_path'], 'video')
+            images = [self.repository.copy_media(project_id, path, 'image') for path in project['product_images']]
+            project = self._update(project_id, on_progress, reference_video_path=video, product_images=images)
+            duration = probe_duration(video) or float(project['duration'])
+            shots = plan_shots(duration)
+            self.repository.replace_shots(project_id, shots)
+            if callable(on_progress):
+                on_progress(self._project_with_shots(project_id))
+            uploader = self.uploader_factory(upload_url=upload_url, api_key=upload_key,
+                                             check_cancel=check_cancel, log=self._safe_log)
+            upload_video = video
+            if Path(video).stat().st_size > MAX_REFERENCE_BYTES:
+                cancel_event = _CancellationEvent(check_cancel)
+                try:
+                    compressed, _, _ = compress_reference_video(video, cancel_event=cancel_event)
+                except (ValueError, RuntimeError) as error:
+                    raise ReplicaError(str(error)) from None
+                upload_video = compressed
+            self._check(check_cancel)
+            video_url = uploader.upload_file(upload_video, kind='videos')
+            image_urls = []
+            for path in images:
+                self._check(check_cancel)
+                url = uploader.upload_image(path)
+                if not url:
+                    raise ReplicaError('商品图上传失败，请重新选择素材后重试')
+                image_urls.append(url)
+            client = self._client()
+            shot_rows = self.repository.list_shots(project_id)
+            for shot in shot_rows:
+                self._check(check_cancel)
+                if not self.repository.claim_shot(project_id, shot['shot_index']):
+                    continue
+                try:
+                    prompt = compile_prompt(project['prompt'], len(images), project['model'],
+                                            shot=dict(index=shot['shot_index'], start=shot['start'],
+                                                      duration=shot['duration']),
+                                            shot_count=len(shot_rows))
+                    params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
+                                  resolution=project['resolution'], generate_audio=False)
+                    endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
+                    receipt = submission_fingerprint(project_id, project['model'], prompt, image_urls, video_url,
+                                                     shot_index=shot['shot_index'])
+                    task_id = client.create_replica(endpoint, payload, idempotency_key=receipt)
+                    self.repository.record_shot_task(project_id, shot['shot_index'], task_id)
+                except (Cancelled, TranscodeCancelled):
+                    raise
+                except SubmissionUncertain:
+                    self.repository.update_shot(project_id, shot['shot_index'], status='uncertain',
+                                                error='创建结果待确认，请保留项目并联系维护者核对任务')
+                except Exception as error:
+                    if isinstance(error, (ReplicaError, ValueError)):
+                        message = str(error)
+                    elif isinstance(error, RequestError):
+                        message = _upload_error_message(error)
+                    else:
+                        message = '视频生成失败，请检查提示词与参考素材后联系维护者'
+                    self.repository.update_shot(project_id, shot['shot_index'], status='failed', error=message)
+                if callable(on_progress):
+                    on_progress(self._project_with_shots(project_id))
+        except (Cancelled, TranscodeCancelled):
+            return self._project_with_shots(project_id)
+        finally:
+            if compressed:
+                cleanup_transcoded_video(compressed)
+            if uploader is not None:
+                uploader.close()
+            if client is not None:
+                client.close()
+        return self._project_with_shots(project_id)
+
+    def _project_with_shots(self, project_id):
+        record = self.repository.get(project_id)
+        if record is not None:
+            record = dict(record)
+            record['shots'] = self.repository.list_shots(project_id)
+        return record
 
     def poll(self, project_id, check_cancel=None, on_progress=None):
         with self._lock:
