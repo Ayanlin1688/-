@@ -178,6 +178,7 @@ class MediaReversePage(QWidget):
         self._history_path = Path(config_manager.path).with_name('media_reverse_history.json')
         self.artifact_dir = Path(config_manager.path).with_name('media_reverse')
         self.skill_registry = SkillRegistry(Path(config_manager.path).with_name('skills.json'))
+        self.selected_skill_id = None
         self._ensure_default_skill()
         self._load_history()
         self.setObjectName('mediaReversePage')
@@ -194,6 +195,43 @@ class MediaReversePage(QWidget):
             self.skill_registry.import_skill_md_file(source)
         except (OSError, SkillRegistryError, ValueError):
             pass
+
+    def _enabled_skills(self):
+        return [skill for skill in self.skill_registry.list_skills() if skill.enabled]
+
+    def _refresh_skill_combo(self):
+        enabled_skills = self._enabled_skills()
+        self.skill_combo.blockSignals(True)
+        self.skill_combo.clear()
+        if not enabled_skills:
+            self.skill_combo.addItem(tr('暂无技能'), userData=None)
+            self.skill_combo.setEnabled(False)
+            self.selected_skill_id = None
+            self.skill_combo.blockSignals(False)
+            return
+        self.skill_combo.setEnabled(True)
+        self.skill_combo.addItem(tr('默认 visual-analysis'), userData=None)
+        for skill in enabled_skills:
+            self.skill_combo.addItem(skill.name or skill.id, userData=skill.id)
+        index = self.skill_combo.findData(self.selected_skill_id) if self.selected_skill_id else 0
+        self.skill_combo.setCurrentIndex(index if index >= 0 else 0)
+        if self.skill_combo.currentIndex() <= 0:
+            self.selected_skill_id = None
+        self.skill_combo.blockSignals(False)
+
+    def _on_skill_changed(self, index):
+        self.selected_skill_id = self.skill_combo.itemData(index)
+
+    def _skill_instructions_for_worker(self):
+        skill_id = self.selected_skill_id
+        if skill_id:
+            skill = self.skill_registry.get(skill_id)
+            if skill is not None and skill.enabled:
+                return skill.instructions
+        for skill in self.skill_registry.list_skills():
+            if skill.name == 'visual-analysis' and skill.enabled:
+                return skill.instructions
+        return ''
 
     def _load_history(self):
         try:
@@ -257,6 +295,10 @@ class MediaReversePage(QWidget):
         self.model_combo = ComboBox(self)
         self._set_model_names(_GEMINI_FALLBACK)
         tools.addWidget(self.model_combo)
+        self.skill_combo = ComboBox(self)
+        self.skill_combo.currentIndexChanged.connect(self._on_skill_changed)
+        tools.addWidget(self.skill_combo)
+        self._refresh_skill_combo()
         self.test_button = PushButton(tr('测试连通性'), self)
         self.test_button.clicked.connect(self._test_connection)
         tools.addWidget(self.test_button)
@@ -463,7 +505,7 @@ class MediaReversePage(QWidget):
         self.analyze_button.setEnabled(False)
         worker = _AnalysisWorker(self.config_manager.config,
                                  self.model_combo.currentData(), self._mode,
-                                 source, self.skill_registry.enabled_instructions(1), self)
+                                 source, self._skill_instructions_for_worker(), self)
         self._worker = worker
         worker.success.connect(self._done)
         worker.failed.connect(self._failed)
