@@ -813,6 +813,9 @@ class ReplicaPage(QWidget):
         self.result_preview = _AspectPreview(
             '▶\n生成结果会显示在这里\n提交后可在此预览视频', self.result_card)
         self.result_preview.setStyleSheet('QFrame#replicaPreview {border-style:dashed;}')
+        self.result_empty = self._empty_state(FIF.PLAY, '生成结果会显示在这里', '提交后可在此预览视频', self.result_card)
+        result.addWidget(self.result_empty)
+        self.result_preview.hide()
         result.addWidget(self.result_preview)
         self.status_label = QLabel(self.result_card)
         self.status_label.setWordWrap(True)
@@ -845,6 +848,10 @@ class ReplicaPage(QWidget):
         progress_group_layout.addLayout(result_actions)
         result.addWidget(self.result_progress_group)
         self.result_progress_group.hide()
+        self.cost_label = QLabel(self.result_card)
+        self.cost_label.setObjectName('replicaCostHint')
+        self._update_cost_label(None)
+        result.addWidget(self.cost_label)
 
         right.addWidget(self.result_card)
         self.workflow_card, workflow, self.workflow_title = self._card('WORKFLOW')
@@ -1375,9 +1382,27 @@ class ReplicaPage(QWidget):
         if self.stack.currentWidget() == self.list_page:
             self.refresh_projects()
 
+    def _update_cost_label(self, project):
+        count = 0
+        if project and project.get('id'):
+            try:
+                count = len(self.repository.list_shots(project['id']) or [])
+            except Exception:
+                count = 0
+        self.cost_label.setText(tr('预计消耗 {count} 次').format(count=count if count else '-'))
+
     def _render_result(self, project):
         self.status_label.setText(_status_text(project.get('status')))
-        self.progress_bar.setValue(int(project.get('last_progress') or 0))
+        progress = int(project.get('last_progress') or 0)
+        if project.get('status') == 'processing' and progress == 0:
+            self.progress_bar.setRange(0, 0)
+        else:
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(progress)
+        self._update_cost_label(project)
+        has_result = bool(project.get('result_path'))
+        self.result_empty.setVisible(not has_result)
+        self.result_preview.setVisible(has_result)
         self.error_label.setText(_safe_error(project['error']) if project.get('error') else '')
         self.error_label.setVisible(bool(project.get('error')))
         ids = [str(value.get('task_id') if isinstance(value, dict) else value)
@@ -1520,7 +1545,7 @@ class ReplicaPage(QWidget):
             'QFrame#replicaEmptyState {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowCard {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
             'stop:0 #EAF3FF, stop:1 #F5F7FF); border:1px solid %s; border-radius:%dpx;}'
-            'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle {color:%s; font-size:%dpx;}'
+            'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle, QLabel#replicaCostHint {color:%s; font-size:%dpx;}'
             'QFrame#replicaPreview {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowStep {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QLabel#replicaWorkflowNumber {color:%s; font-weight:600;}'
@@ -1557,7 +1582,7 @@ class ReplicaPage(QWidget):
             tr('商品外观参考商品图，镜头、动作与节奏参考视频。生成后可对照参考视频与生成预览检查商品外观和视频风格的一致性；一致程度以实际预览为准。无参考素材时显示占位画面，开始生成仍需参考视频与至少1张商品图。')
         )
         self.choose_video_button.setText(tr('手动上传'))
-        for empty in (self.video_empty, self.images_empty):
+        for empty in (self.video_empty, self.images_empty, self.result_empty):
             empty.title_label.setText(tr(empty.title_source))
             empty.subtitle_label.setText(tr(empty.subtitle_source))
         self.add_images_button.setText(tr('添加图片'))
@@ -1597,6 +1622,7 @@ class ReplicaPage(QWidget):
         self._model_changed()
         self._rebuild_images()
         self._prompt_changed()
+        self._update_cost_label(project)
         if self.current_project_id:
             self._render_result(self.repository.get(self.current_project_id) or {})
         self.refresh_projects()
