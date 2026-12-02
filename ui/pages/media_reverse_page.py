@@ -427,7 +427,7 @@ class MediaReversePage(QWidget):
     def _save_artifact(self, source, analysis, prompt):
         try:
             self.artifact_dir.mkdir(parents=True, exist_ok=True)
-            suffix = Path(str(source).split('?', 1)[0]).suffix.lower() or '.txt'
+            suffix = '.json'
             digest = hashlib.sha1(str(source).encode('utf-8')).hexdigest()[:20]
             target = self.artifact_dir / (digest + suffix)
             target.write_text(json.dumps({'source': source, 'analysis': analysis,

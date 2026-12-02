@@ -1301,7 +1301,8 @@ class ReplicaPage(QWidget):
             self._warning(_safe_error(error))
             return
         self.message_label.hide()
-        self._start_worker(project['id'], 'submit')
+        action = 'submit_shots' if isinstance(self.service, ReplicaService) else 'submit'
+        self._start_worker(project['id'], action)
 
     def _start_worker(self, project_id, action):
         if self._closing or project_id in self._workers:
@@ -1358,8 +1359,17 @@ class ReplicaPage(QWidget):
             self._warning(tr('项目恢复失败，请刷新后重试'))
             return
         for project in projects:
-            if project.get('task_id') and project.get('status') in _POLL_STATES:
-                self._start_worker(project['id'], 'poll')
+            if project.get('status') not in _POLL_STATES:
+                continue
+            if isinstance(self.service, ReplicaService):
+                if not project.get('task_id') and not self.repository.list_shots(project['id']):
+                    continue
+                action = 'refresh_shot_progress'
+            else:
+                if not project.get('task_id'):
+                    continue
+                action = 'poll'
+            self._start_worker(project['id'], action)
 
     def open_result(self, project=None):
         project = project or (self.repository.get(self.current_project_id) if self.current_project_id else {})
