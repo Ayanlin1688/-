@@ -9,10 +9,12 @@ import time
 from pathlib import Path
 
 import requests
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
+from PyQt5.QtCore import QSize, Qt, QThread, pyqtSignal
 from PyQt5.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                             QListWidget, QListWidgetItem, QPlainTextEdit, QVBoxLayout, QWidget)
-from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
+                             QListView, QListWidget, QListWidgetItem, QPlainTextEdit,
+                             QVBoxLayout, QWidget)
+from PyQt5.QtGui import QIcon, QPixmap
+from qfluentwidgets import ComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton, PushButton
 
 from core.ecommerce.analysis import analyze_stream
 from core.i18n import register_retranslate, tr
@@ -283,7 +285,13 @@ class MediaReversePage(QWidget):
         self.drop_zone.clicked.connect(self._pick)
         right.addWidget(self.drop_zone)
         self.files_list = QListWidget(self)
-        self.files_list.setMaximumHeight(px(110))
+        self.files_list.setViewMode(QListView.IconMode)
+        self.files_list.setIconSize(QSize(96, 96))
+        self.files_list.setGridSize(QSize(108, 128))
+        self.files_list.setResizeMode(QListView.Adjust)
+        self.files_list.setWrapping(True)
+        self.files_list.setSpacing(6)
+        self.files_list.setMaximumHeight(px(140))
         right.addWidget(self.files_list)
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
@@ -376,6 +384,40 @@ class MediaReversePage(QWidget):
         self.prompt_result_edit.clear()
         self.status_label.setText(tr('已添加 0/8'))
 
+    @staticmethod
+    def _file_display_name(path):
+        value = str(path)
+        if value.startswith(('http://', 'https://')):
+            name = Path(value.split('?', 1)[0]).name
+            return name or value
+        return Path(value).name
+
+    def _file_icon(self, path):
+        value = str(path)
+        if value.startswith(('http://', 'https://')):
+            return FIF.LINK.icon()
+        suffix = Path(value).suffix.lower()
+        if suffix in _EXT['video']:
+            try:
+                frame = Path(tempfile.mkstemp(prefix='reverse-thumb-', suffix='.jpg')[1])
+            except OSError:
+                return FIF.VIDEO.icon()
+            try:
+                if extract_frame(value, 0, frame):
+                    pixmap = QPixmap(str(frame))
+                    if not pixmap.isNull():
+                        return QIcon(pixmap)
+            finally:
+                try:
+                    frame.unlink()
+                except OSError:
+                    pass
+            return FIF.VIDEO.icon()
+        pixmap = QPixmap(value)
+        if not pixmap.isNull():
+            return QIcon(pixmap)
+        return FIF.PHOTO.icon()
+
     def _add_file(self, path):
         if len(self._files) >= 8:
             self.status_label.setText(tr('最多添加 8 个文件'))
@@ -383,7 +425,10 @@ class MediaReversePage(QWidget):
         if path in self._files:
             return
         self._files.append(path)
-        self.files_list.addItem(QListWidgetItem(Path(path).name))
+        item = QListWidgetItem(self._file_display_name(path))
+        item.setIcon(self._file_icon(path))
+        item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+        self.files_list.addItem(item)
         self.status_label.setText(tr('已添加 {count}/8').format(count=len(self._files)))
 
     def _add_url(self):
