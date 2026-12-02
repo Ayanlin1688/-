@@ -1,3 +1,0 @@
-docs: 完善 .gitignore 忽略临时提交信息文件
-
-- 新增 _cleanup_msg.txt 忽略规则，避免临时提交信息文件入库

@@ -64,3 +64,5 @@ docs/superpowers/
 _commit_msg.txt
 _pytest_out.txt
 _cleanup_msg.txt
+_gitignore_msg.txt
+/_*_msg.txt
