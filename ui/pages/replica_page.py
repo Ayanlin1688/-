@@ -981,6 +981,29 @@ class ReplicaPage(QWidget):
         text = self.model_combo.currentText().strip()
         self.workflow_model_badge.setText(text or tr('未选择模型'))
 
+    def _update_workflow_highlight(self):
+        steps = getattr(self, 'workflow_steps', None)
+        if not steps:
+            return
+        project = self.repository.get(self.current_project_id) if self.current_project_id else None
+        has_video = bool(getattr(self, 'reference_video_path', ''))
+        has_images = bool(getattr(self, 'product_images', None))
+        prompt = self.prompt_edit.toPlainText().strip() if hasattr(self, 'prompt_edit') else ''
+        model = self.model_combo.currentText().strip() if hasattr(self, 'model_combo') else ''
+        submitted = bool(project and (project.get('task_id') or project.get('result_path')))
+        if not has_video or not has_images:
+            active_index = 0
+        elif not prompt or not model:
+            active_index = 1
+        elif submitted:
+            active_index = 2
+        else:
+            active_index = 0
+        for index, step in enumerate(steps):
+            step.setObjectName('replicaWorkflowStepActive' if index == active_index else 'replicaWorkflowStep')
+            step.style().unpolish(step)
+            step.style().polish(step)
+
     @staticmethod
     def _fill_combo(combo, values, preferred=None, suffix=''):
         previous = combo.currentData()
@@ -1349,6 +1372,7 @@ class ReplicaPage(QWidget):
         self.generate_button.setToolTip(reason)
         self.generate_hint.setText(reason)
         self.generate_hint.setVisible(bool(reason))
+        self._update_workflow_highlight()
 
     def submit_generation(self):
         if not self.current_project_id or not self._can_edit_inputs():
@@ -1431,6 +1455,7 @@ class ReplicaPage(QWidget):
         self.result_progress_group.setVisible(bool(
             project.get('result_path') or project.get('error') or project.get('task_id')
             or project.get('status') in {'queued', 'processing', 'succeeded', 'failed', 'uncertain'}))
+        self._update_workflow_highlight()
 
     def _poll_projects(self):
         if self._closing:
@@ -1563,6 +1588,7 @@ class ReplicaPage(QWidget):
             'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle, QLabel#replicaCostHint {color:%s; font-size:%dpx;}'
             'QFrame#replicaPreview {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowStep {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QFrame#replicaWorkflowStepActive {background:#E3F0FF; border:1px solid #3B82F6; border-radius:12px;}'
             'QLabel#replicaWorkflowNumber {color:%s; font-weight:600;}'
             'QLabel#replicaSectionNumber {color:%s; font-size:%dpx; font-weight:700;}'
             'QLabel#replicaSectionTitle {font-size:%dpx; font-weight:600;}'
@@ -1580,6 +1606,7 @@ class ReplicaPage(QWidget):
                colors['accent'], colors['accent'], px(20), px(19), px(25),
                colors.get('warning', '#E8AB61'), px(8), surface, materials.text_color(1), border, px(7), px(8)))
         self._layout_call.schedule()
+        self._update_workflow_highlight()
 
     def retranslate_ui(self):
         self.title_label.setText(tr('爆款复刻'))
