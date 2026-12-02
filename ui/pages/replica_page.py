@@ -556,6 +556,39 @@ class ReplicaPage(QWidget):
         layout.addWidget(list_wrapper)
         self.stack.addWidget(self.list_page)
 
+    def _empty_state(self, icon, title, subtitle, parent, zone=False):
+        frame = _DropZone(parent) if zone else QFrame(parent)
+        frame.setObjectName('replicaEmptyState')
+        frame.setMinimumWidth(0)
+        frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        layout = QVBoxLayout(frame)
+        layout.setContentsMargins(px(12), px(20), px(12), px(20))
+        layout.setSpacing(px(6))
+        icon_widget = IconWidget(icon, frame)
+        icon_widget.setFixedSize(px(36), px(36))
+        icon_widget.setProperty('studioManagedScale', True)
+        layout.addWidget(icon_widget, 0, Qt.AlignHCenter)
+        frame.title_source = title
+        frame.subtitle_source = subtitle
+        frame.title_label = QLabel(tr(title), frame)
+        frame.title_label.setAlignment(Qt.AlignCenter)
+        frame.title_label.setWordWrap(True)
+        frame.title_label.setStyleSheet('font-weight:600;')
+        frame.subtitle_label = QLabel(tr(subtitle), frame)
+        frame.subtitle_label.setAlignment(Qt.AlignCenter)
+        frame.subtitle_label.setWordWrap(True)
+        layout.addWidget(frame.title_label)
+        layout.addWidget(frame.subtitle_label)
+        return frame
+
+    def _update_material_empty_states(self):
+        has_video = bool(getattr(self, 'reference_video_path', ''))
+        has_images = bool(getattr(self, 'product_images', None))
+        self.video_empty.setVisible(not has_video)
+        self.reference_preview.setVisible(has_video)
+        self.images_empty.setVisible(not has_images)
+        self.images_host.setVisible(has_images)
+
     def _card(self, title, section_number=None):
         frame = QFrame(self.editor_page)
         frame.setObjectName('replicaCard')
@@ -657,6 +690,8 @@ class ReplicaPage(QWidget):
         self.video_drop.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         video = QVBoxLayout(self.video_drop)
         video.setContentsMargins(0, 0, 0, 0)
+        self.video_empty = self._empty_state(FIF.VIDEO, '参考视频', '导入爆款原视频', self.video_drop)
+        video.addWidget(self.video_empty)
         self.reference_preview = _AspectPreview('选择或拖入一个参考视频', self.video_drop)
         video.addWidget(self.reference_preview)
         self.choose_video_button = PushButton(tr('手动上传'), self.video_drop)
@@ -693,6 +728,9 @@ class ReplicaPage(QWidget):
         self.images_layout = WrapLayout(self.images_host, spacing=px(10), card_width=150, max_columns=3)
         self._images_height = ContentHeight(self.images_host)
         self.images_host.files_dropped.connect(self.add_product_images)
+        self.images_empty = self._empty_state(FIF.PHOTO, '商品图片', '导入需要替换的商品', self.materials_card, zone=True)
+        self.images_empty.files_dropped.connect(self.add_product_images)
+        image_panel_layout.addWidget(self.images_empty)
         image_panel_layout.addWidget(self.images_host)
         self.add_images_button = PushButton(tr('添加图片'), self.materials_card)
         self.add_images_button.clicked.connect(self._choose_images)
@@ -707,6 +745,7 @@ class ReplicaPage(QWidget):
         image_url_row.addWidget(self.images_url_edit, 1)
         image_url_row.addWidget(self.images_url_button, 0)
         image_panel_layout.addLayout(image_url_row)
+        self._update_material_empty_states()
         self.material_columns.addWidget(video_panel, 1)
         self.material_columns.addWidget(image_panel, 1)
         material.addLayout(self.material_columns)
@@ -952,6 +991,7 @@ class ReplicaPage(QWidget):
         self.product_images = list(project.get('product_images') or [])
         self.reference_video_path = str(project.get('reference_video_path') or '')
         self.reference_preview.set_path(self.reference_video_path)
+        self._update_material_empty_states()
         self.prompt_edit.setPlainText(project.get('prompt') or '')
         self.notes_edit.setPlainText(project.get('notes') or '')
         self.language_combo.setCurrentIndex(max(0, self.language_combo.findData(project.get('language') or 'zh-CN')))
@@ -1133,6 +1173,7 @@ class ReplicaPage(QWidget):
             path = self.repository.copy_media(self.current_project_id, paths[0], kind='video')
             self.reference_video_path = str(path)
             self.reference_preview.set_path(path)
+            self._update_material_empty_states()
             self.save_project()
             self._update_editable()
         except Exception as error:
@@ -1226,6 +1267,7 @@ class ReplicaPage(QWidget):
         self.product_label.setText(tr('商品图（{count}/6），按顺序引用为 @图片N').format(count=len(self.product_images)))
         self.add_images_button.setEnabled(self._can_edit_inputs() and len(self.product_images) < 6)
         style_controls(self.images_host)
+        self._update_material_empty_states()
         self._update_editable()
         self._images_height.update.schedule()
 
@@ -1475,6 +1517,7 @@ class ReplicaPage(QWidget):
             'QLabel#replicaBannerSubtitle {font-size:%dpx; color:#5B6475;}'
             'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaDropZone {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
+            'QFrame#replicaEmptyState {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowCard {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
             'stop:0 #EAF3FF, stop:1 #F5F7FF); border:1px solid %s; border-radius:%dpx;}'
             'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle {color:%s; font-size:%dpx;}'
@@ -1488,6 +1531,7 @@ class ReplicaPage(QWidget):
             'QPlainTextEdit {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
             % (border, px(10), px(22), px(13),
                surface, border, px(28),
+               '#CBD5E1', px(12),
                '#CBD5E1', px(12),
                border, px(20),
                materials.text_color(2), px(12),
@@ -1513,6 +1557,9 @@ class ReplicaPage(QWidget):
             tr('商品外观参考商品图，镜头、动作与节奏参考视频。生成后可对照参考视频与生成预览检查商品外观和视频风格的一致性；一致程度以实际预览为准。无参考素材时显示占位画面，开始生成仍需参考视频与至少1张商品图。')
         )
         self.choose_video_button.setText(tr('手动上传'))
+        for empty in (self.video_empty, self.images_empty):
+            empty.title_label.setText(tr(empty.title_source))
+            empty.subtitle_label.setText(tr(empty.subtitle_source))
         self.add_images_button.setText(tr('添加图片'))
         self.video_url_edit.setPlaceholderText(tr('粘贴视频 URL'))
         self.images_url_edit.setPlaceholderText(tr('粘贴图片 URL'))
