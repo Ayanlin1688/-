@@ -22,6 +22,7 @@ from core.i18n import register_retranslate, tr
 from core.replica_capabilities import capabilities_for, replica_model_records, replica_models, validate_project
 from core.replica_repository import ReplicaRepository
 from core.replica_submission import ReplicaService
+from core.skill_registry import SkillRegistry, SkillRegistryError
 from core.video_prompt_limits import prompt_limit_for
 from .. import materials
 from ..components.image_lightbox import ImageLightbox
@@ -462,6 +463,9 @@ class ReplicaPage(QWidget):
         self._initial_poll = QTimer(self)
         self._initial_poll.setSingleShot(True)
         self._initial_poll.timeout.connect(self._poll_projects)
+        self.selected_skill_id = ''
+        self.skill_registry = SkillRegistry(Path(config_manager.path).with_name('skills.json'))
+        self._ensure_default_replica_skill()
         self._build_ui()
         self.refresh_catalog()
         self.refresh_projects()
@@ -772,6 +776,10 @@ class ReplicaPage(QWidget):
         self.language_combo.addItem('English', userData='en-US')
         self.language_combo.currentIndexChanged.connect(self._schedule_save)
         prompt.addWidget(self.language_combo)
+        self.skill_combo = ComboBox(self.prompt_card)
+        self.skill_combo.currentIndexChanged.connect(self._skill_combo_changed)
+        prompt.addWidget(self.skill_combo)
+        self._refresh_skill_combo()
         # 参数行（模型/版本/画幅/时长/分辨率/开始生成）改为显示在指令卡内，紧跟语言选择之后；
         # 独立的 parameters_card 仍会创建并保留其控件，仅隐藏不再单独展示，避免破坏既有测试依赖。
         self.parameters_card, parameters, self.parameters_title = self._card('模型与参数')
@@ -979,6 +987,40 @@ class ReplicaPage(QWidget):
     def _update_workflow_model_badge(self):
         text = self.model_combo.currentText().strip()
         self.workflow_model_badge.setText(text or tr('未选择模型'))
+
+    def _ensure_default_replica_skill(self):
+        try:
+            if any(skill.id == 'replica-hypit' for skill in self.skill_registry.list_skills()):
+                return
+            source = Path(__file__).resolve().parents[2] / 'skills' / 'replica-hypit' / 'SKILL.md'
+            if source.is_file():
+                self.skill_registry.import_skill_md_file(source, skill_id='replica-hypit')
+        except (OSError, SkillRegistryError, ValueError):
+            pass
+
+    def _refresh_skill_combo(self):
+        if not hasattr(self, 'skill_combo'):
+            return
+        blocker = QSignalBlocker(self.skill_combo)
+        self.skill_combo.clear()
+        enabled_skills = [skill for skill in self.skill_registry.list_skills() if skill.enabled]
+        self.skill_combo.addItem(tr('不使用技能'), userData='')
+        for skill in enabled_skills:
+            self.skill_combo.addItem(skill.name or skill.id, userData=skill.id)
+        self.skill_combo.setEnabled(bool(enabled_skills))
+        if not enabled_skills:
+            self.skill_combo.addItem(tr('暂无技能'), userData='')
+            self.skill_combo.setCurrentIndex(self.skill_combo.count() - 1)
+            self.skill_combo.setEnabled(False)
+        else:
+            index = self.skill_combo.findData(self.selected_skill_id)
+            self.skill_combo.setCurrentIndex(max(0, index))
+        del blocker
+
+    def _skill_combo_changed(self, *_):
+        if not hasattr(self, 'skill_combo'):
+            return
+        self.selected_skill_id = self.skill_combo.currentData() or ''
 
     def _update_workflow_highlight(self):
         steps = getattr(self, 'workflow_steps', None)
