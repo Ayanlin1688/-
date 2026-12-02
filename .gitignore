@@ -60,3 +60,6 @@ docs/superpowers/
 
 # Literal environment-variable folders accidentally created in the repo
 %SystemDrive%/
+
+_commit_msg.txt
+_pytest_out.txt

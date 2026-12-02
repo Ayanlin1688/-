@@ -1,5 +1,0 @@
-feat: 为复刻任务增加分镜提交流程 submit_shots
-
-- 在 ReplicaService 中新增 submit_shots，按时长规划分镜、上传参考视频与商品图，并逐镜提交生成任务
-- 补充分镜任务的幂等指纹、失败与不确定状态落库
-- 新增 tests/test_replica_submission_shots.py 覆盖分镜提交流程
