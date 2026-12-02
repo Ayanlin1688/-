@@ -1339,7 +1339,6 @@ class ReplicaPage(QWidget):
             synced = QLabel(tr('已同步'), frame)
             synced.setObjectName('replicaSyncedBadge')
             synced.setAlignment(Qt.AlignCenter)
-            synced.setStyleSheet('background:#E7F8EC; color:#1F8A4C; border-radius:8px; padding:1px 6px;')
             column.addWidget(synced, 0, Qt.AlignRight)
             actions = WrapLayout(spacing=px(4))
             for text, delta in (('←', -1), ('→', 1)):
@@ -1633,7 +1632,6 @@ class ReplicaPage(QWidget):
             'QLabel#replicaBannerTitle {font-size:%dpx; font-weight:700; color:#172033;}'
             'QLabel#replicaBannerSubtitle {font-size:%dpx; color:#5B6475;}'
             'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
-            'QLabel#replicaProjectStatus {background:#EEF2FF; color:#3B82F6; border-radius:8px; padding:2px 8px; font-size:11px; font-weight:600;}'
             'QFrame#replicaDropZone {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
             'QFrame#replicaEmptyState {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowCard {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
@@ -1650,8 +1648,8 @@ class ReplicaPage(QWidget):
             'QPlainTextEdit {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
             % (border, px(10), px(22), px(13),
                surface, border, px(28),
-               '#CBD5E1', px(12),
-               '#CBD5E1', px(12),
+               border, px(12),
+               border, px(12),
                border, px(20),
                materials.text_color(2), px(12),
                surface, border, px(12),
