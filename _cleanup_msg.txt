@@ -1,4 +1,0 @@
-fix: 从仓库移除误提交的 _commit_msg.txt 并补充 gitignore 规则
-
-- 从 git 跟踪中移除临时提交信息文件 _commit_msg.txt
-- 在 .gitignore 中新增 _commit_msg.txt 与 _pytest_out.txt 忽略规则，避免临时文件再次入库
