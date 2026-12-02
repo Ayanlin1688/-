@@ -854,9 +854,19 @@ class ReplicaPage(QWidget):
         result.addWidget(self.cost_label)
 
         right.addWidget(self.result_card)
-        self.workflow_card, workflow, self.workflow_title = self._card('WORKFLOW')
+        self.workflow_card, workflow, self.workflow_title = self._card('WORKFLOW 三步完成复刻')
         self.workflow_card.setObjectName('replicaWorkflowCard')
         self.workflow_title.setObjectName('replicaWorkflowTitle')
+        workflow.removeWidget(self.workflow_title)
+        workflow_heading = QHBoxLayout()
+        workflow_heading.setSpacing(px(8))
+        workflow_heading.addWidget(self.workflow_title)
+        workflow_heading.addStretch(1)
+        self.workflow_model_badge = QLabel(self.workflow_card)
+        self.workflow_model_badge.setObjectName('replicaWorkflowModelBadge')
+        workflow_heading.addWidget(self.workflow_model_badge)
+        workflow.insertLayout(0, workflow_heading)
+        self._update_workflow_model_badge()
         self.workflow_steps = []
         workflow_steps_layout = WrapLayout(spacing=px(8), card_width=112, max_columns=3)
         for number, text, subtitle in (
@@ -965,6 +975,11 @@ class ReplicaPage(QWidget):
             self.model_hint.setText(tr('该模型已不再支持，请重新选择模型'))
         self._prompt_changed()
         self._update_editable()
+        self._update_workflow_model_badge()
+
+    def _update_workflow_model_badge(self):
+        text = self.model_combo.currentText().strip()
+        self.workflow_model_badge.setText(text or tr('未选择模型'))
 
     @staticmethod
     def _fill_combo(combo, values, preferred=None, suffix=''):
