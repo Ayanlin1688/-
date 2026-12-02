@@ -16,6 +16,8 @@ PROJECT_STATUSES = (
     'succeeded', 'failed', 'cancelled', 'uncertain',
 )
 ACTIVE_STATUSES = ('uploading', 'submitting', 'queued', 'processing', 'saving')
+SHOT_STATUSES = ('draft', 'submitting', 'queued', 'processing', 'succeeded', 'failed')
+RECOVERABLE_SHOT_STATUSES = ('submitting', 'queued', 'processing')
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS replica_projects (
@@ -42,6 +44,20 @@ CREATE TABLE IF NOT EXISTS replica_projects (
     claim_token TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_replica_updated ON replica_projects(updated_at DESC);
+CREATE TABLE IF NOT EXISTS replica_shots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id TEXT,
+    shot_index INTEGER,
+    start REAL,
+    duration REAL,
+    status TEXT DEFAULT 'draft',
+    task_id TEXT DEFAULT '',
+    result_path TEXT DEFAULT '',
+    error TEXT DEFAULT '',
+    updated_at TEXT,
+    UNIQUE(project_id, shot_index)
+);
+CREATE INDEX IF NOT EXISTS idx_replica_shots_project ON replica_shots(project_id, shot_index);
 """
 _EDITABLE = {
     'title', 'reference_video_path', 'product_images', 'prompt', 'model', 'ratio',
@@ -257,6 +273,81 @@ class ReplicaRepository:
             connection.execute('DELETE FROM replica_projects WHERE id=?', (str(project_id),))
             connection.commit()
         return True
+
+    def replace_shots(self, project_id, shots):
+        # shots: iterable of dict(index=int, start=float, duration=float); replaces all rows for the project.
+        if self.get(project_id) is None:
+            raise ValueError('复刻项目不存在，请刷新列表')
+        prepared = []
+        seen = set()
+        for shot in shots:
+            index = int(shot['index'])
+            if index in seen:
+                raise ValueError('镜头序号重复')
+            seen.add(index)
+            prepared.append((str(project_id), index, float(shot['start']), float(shot['duration'])))
+        stamp = _now()
+        with self.lock, self._connection() as connection:
+            with connection:
+                connection.execute('DELETE FROM replica_shots WHERE project_id=?', (str(project_id),))
+                connection.executemany(
+                    "INSERT INTO replica_shots(project_id, shot_index, start, duration, status, updated_at) "
+                    "VALUES(?,?,?,?,'draft',?)",
+                    [(*row, stamp) for row in prepared])
+        return self.list_shots(project_id)
+
+    def list_shots(self, project_id):
+        with self.lock, self._connection() as connection:
+            rows = connection.execute(
+                'SELECT * FROM replica_shots WHERE project_id=? ORDER BY shot_index ASC',
+                (str(project_id),)).fetchall()
+        return [dict(row) for row in rows]
+
+    def claim_shot(self, project_id, shot_index):
+        with self.lock, self._connection() as connection:
+            with connection:
+                changed = connection.execute(
+                    "UPDATE replica_shots SET status='submitting', error='', updated_at=? "
+                    "WHERE project_id=? AND shot_index=? AND status IN ('draft','failed')",
+                    (_now(), str(project_id), int(shot_index))).rowcount
+        return bool(changed)
+
+    def record_shot_task(self, project_id, shot_index, task_id):
+        with self.lock, self._connection() as connection:
+            with connection:
+                changed = connection.execute(
+                    "UPDATE replica_shots SET status='queued', task_id=?, error='', updated_at=? "
+                    'WHERE project_id=? AND shot_index=?',
+                    (str(task_id), _now(), str(project_id), int(shot_index))).rowcount
+        return bool(changed)
+
+    def update_shot(self, project_id, shot_index, **fields):
+        allowed = {'status', 'task_id', 'result_path', 'error', 'start', 'duration'}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError('镜头包含无法识别的字段')
+        values = dict(fields)
+        if 'status' in values and values['status'] not in SHOT_STATUSES:
+            raise ValueError('镜头状态无效')
+        if 'start' in values:
+            values['start'] = float(values['start'])
+        if 'duration' in values:
+            values['duration'] = float(values['duration'])
+        values['updated_at'] = _now()
+        assignments = ','.join(key + '=?' for key in values)
+        with self.lock, self._connection() as connection:
+            with connection:
+                changed = connection.execute(
+                    'UPDATE replica_shots SET ' + assignments + ' WHERE project_id=? AND shot_index=?',
+                    (*values.values(), str(project_id), int(shot_index))).rowcount
+        return bool(changed)
+
+    def recoverable_shots(self):
+        with self.lock, self._connection() as connection:
+            rows = connection.execute(
+                'SELECT * FROM replica_shots WHERE status IN (?,?,?) ORDER BY project_id, shot_index',
+                RECOVERABLE_SHOT_STATUSES).fetchall()
+        return [dict(row) for row in rows]
 
     def close(self):
         """Connections are scoped to each operation and have already been closed."""
