@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import subprocess
 import threading
 from urllib.parse import quote, urlsplit
 
@@ -12,7 +13,8 @@ from .api_errors import classify_connection_error, classify_http_error
 from .http_client import Cancelled, RequestError, extract, objects
 from .image_uploader import ImageUploader, upload_credentials
 from .line_routing import resolve_line
-from .media_transcode import MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_transcoded_video, compress_reference_video
+from .media_transcode import (MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_transcoded_video,
+                               compress_reference_video, ffmpeg_binary)
 from .replica_capabilities import build_payload, capabilities_for, validate_project
 from .replica_director import compile_prompt, plan_shots, probe_duration, submission_fingerprint
 from .replica_prompt import compose_prompt
@@ -348,7 +350,149 @@ class ReplicaService:
                 uploader.close()
             if client is not None:
                 client.close()
+        self._update(project_id, on_progress, status='queued', last_progress=0, error='')
         return self._project_with_shots(project_id)
+
+    def _merge_shots(self, project_id, paths):
+        """Concatenate finished shot files into final.mp4 without re-encoding.
+
+        Segments are preserved on any failure so the caller can retry the
+        merge or inspect the individual files.
+        """
+        if not paths or any(not path or not Path(path).is_file() for path in paths):
+            raise ReplicaError('分段结果缺失，无法合并，已保留分段文件')
+        executable = ffmpeg_binary()
+        if not executable:
+            raise ReplicaError('本机无法合并分段，请安装 ffmpeg 后重试，已保留分段文件')
+        folder = self.repository.project_dir(project_id)
+        folder.mkdir(parents=True, exist_ok=True)
+        final_path = folder / 'final.mp4'
+        list_file = folder / '.concat-list.txt'
+        try:
+            with list_file.open('w', encoding='utf-8') as stream:
+                for path in paths:
+                    resolved = Path(path).resolve().as_posix()
+                    if "'" in resolved:
+                        raise ReplicaError('分段文件路径包含单引号，无法安全处理')
+                    stream.write("file '" + resolved + "'\n")
+            flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+            command = [executable, '-hide_banner', '-loglevel', 'error', '-nostdin', '-y',
+                      '-f', 'concat', '-safe', '0', '-i', str(list_file), '-c', 'copy', str(final_path)]
+            result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, timeout=600, creationflags=flags)
+            if result.returncode != 0 or not final_path.is_file() or final_path.stat().st_size <= 0:
+                final_path.unlink(missing_ok=True)
+                raise ReplicaError('分段合并失败，已保留分段文件，请联系维护者核对')
+        finally:
+            list_file.unlink(missing_ok=True)
+        return str(final_path)
+
+    def refresh_shot_progress(self, project_id, check_cancel=None, on_progress=None):
+        """Query every unresolved shot once, save finished segments, and merge when all succeed.
+
+        Never re-submits a shot: a failed shot stays failed with a Chinese
+        error message, and its sibling shots are left untouched.
+        """
+        with self._lock:
+            lock = self._poll_locks.setdefault('shots:' + str(project_id), threading.Lock())
+        if not lock.acquire(blocking=False):
+            return self._project_with_shots(project_id)
+        client = None
+        try:
+            project = self.repository.get(project_id)
+            if project is None:
+                raise ReplicaError('复刻项目不存在，请刷新列表')
+            shots = self.repository.list_shots(project_id)
+            if not shots:
+                return self._project_with_shots(project_id)
+            if project['status'] in ('succeeded', 'failed', 'cancelled'):
+                return self._project_with_shots(project_id)
+            self._check(check_cancel)
+            client = self._client()
+            all_terminal = True
+            any_failed = False
+            for shot in shots:
+                self._check(check_cancel)
+                if shot['status'] in ('succeeded', 'failed'):
+                    any_failed = any_failed or shot['status'] == 'failed'
+                    continue
+                if not shot['task_id']:
+                    all_terminal = False
+                    continue
+                try:
+                    result = client.query_replica(shot['task_id'], project['model'], self.catalog)
+                except Exception as error:
+                    message = str(error) if isinstance(error, ReplicaError) else _safe_http_message(error)
+                    self.repository.update_shot(project_id, shot['shot_index'], error=message)
+                    all_terminal = False
+                    continue
+                status = result.get('status')
+                if status in ('queued', 'processing'):
+                    self.repository.update_shot(project_id, shot['shot_index'], status=status, error='')
+                    all_terminal = False
+                    continue
+                if status == 'failed':
+                    any_failed = True
+                    self.repository.update_shot(
+                        project_id, shot['shot_index'], status='failed',
+                        error=result.get('error') or '视频生成失败，请检查提示词和参考物料是否合规')
+                    continue
+                if status != 'completed':
+                    all_terminal = False
+                    continue
+                result_url = result.get('result_url')
+                if not result_url:
+                    all_terminal = False
+                    continue
+                self.repository.update_shot(project_id, shot['shot_index'], status='processing',
+                                            error='正在自动保存分段结果')
+                self._check(check_cancel)
+                downloader = self.downloader_factory(check_cancel=check_cancel, log=self._safe_log)
+                try:
+                    path = downloader.download_video(
+                        result_url, self.repository.project_dir(project_id),
+                        "shot-" + str(shot['shot_index']) + ".mp4",
+                        generation_key=['replica-shot', project_id, shot['task_id']])
+                except Cancelled:
+                    raise
+                except Exception:
+                    self.repository.update_shot(
+                        project_id, shot['shot_index'],
+                        error='分段结果下载失败，已保留任务编号，将继续尝试保存')
+                    all_terminal = False
+                    continue
+                finally:
+                    downloader.close()
+                self.repository.update_shot(project_id, shot['shot_index'], status='succeeded',
+                                            result_path=path, error='')
+                if callable(on_progress):
+                    on_progress(self._project_with_shots(project_id))
+            shots = self.repository.list_shots(project_id)
+            total = len(shots)
+            succeeded = [shot for shot in shots if shot['status'] == 'succeeded']
+            progress = round(100 * len(succeeded) / total) if total else 0
+            if total and len(succeeded) == total:
+                ordered = [shot['result_path'] for shot in sorted(shots, key=lambda shot: shot['shot_index'])]
+                try:
+                    final_path = self._merge_shots(project_id, ordered)
+                except ReplicaError as error:
+                    return self._update(project_id, on_progress, status='failed',
+                                        last_progress=progress, error=str(error))
+                return self._update(project_id, on_progress, status='succeeded', result_path=final_path,
+                                    last_progress=100, error='')
+            if any_failed and all_terminal:
+                return self._update(project_id, on_progress, status='failed', last_progress=progress,
+                                    error='部分镜头生成失败，请检查提示词和参考物料是否合规')
+            return self._update(project_id, on_progress, status='processing', last_progress=progress, error='')
+        except Cancelled:
+            return self._project_with_shots(project_id)
+        except Exception as error:
+            message = str(error) if isinstance(error, ReplicaError) else _safe_http_message(error)
+            return self._update(project_id, on_progress, error=message)
+        finally:
+            if client is not None:
+                client.close()
+            lock.release()
 
     def _project_with_shots(self, project_id):
         record = self.repository.get(project_id)
@@ -380,7 +524,7 @@ class ReplicaService:
                 return self._update(project_id, on_progress, status=status, last_progress=result.get('progress', 0), error='')
             if status == 'failed':
                 return self._update(project_id, on_progress, status='failed',
-                                    error=result.get('error') or '视频生成失败，请检查提示词与参考素材后联系维护者')
+                                    error=result.get('error') or '视频生成失败，请检查提示词和参考物料是否合规')
             if status != 'completed':
                 return self._update(project_id, on_progress, error='任务状态暂未确认，已保留任务编号，将继续查询')
             result_url = result.get('result_url') or project.get('result_url')
@@ -437,3 +581,7 @@ class _CancellationEvent:
             except Cancelled:
                 return True
         return False
+
+
+
+

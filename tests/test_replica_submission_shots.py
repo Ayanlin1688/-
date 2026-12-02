@@ -159,5 +159,50 @@ class ReplicaSubmissionShotsTests(unittest.TestCase):
         self.assertEqual(len(image_uploads), 2)
 
 
+    def _queued_shots(self):
+        project = self.project()
+        self.repository.replace_shots(project['id'], [
+            dict(index=1, start=0, duration=2), dict(index=2, start=2, duration=2)])
+        for index, task in ((1, 'task-1'), (2, 'task-2')):
+            self.repository.update_shot(project['id'], index, status='queued', task_id=task)
+        self.repository.update(project['id'], _internal=True, status='queued')
+        return project
+
+    def test_refresh_completes_all_shots_and_merges(self):
+        project = self._queued_shots()
+        client = mock.Mock()
+        client.query_replica.return_value = {'status': 'completed', 'result_url': 'https://cdn.invalid/shot.mp4'}
+        downloader = mock.Mock()
+
+        def download(_url, folder, name, **_kwargs):
+            path = Path(folder) / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'fixture')
+            return str(path)
+
+        downloader.download_video.side_effect = download
+        self.service.downloader_factory = lambda **_kwargs: downloader
+        with mock.patch.object(self.service, '_client', return_value=client), \
+                mock.patch.object(self.service, '_merge_shots', return_value='final.mp4'):
+            record = self.service.refresh_shot_progress(project['id'])
+        self.assertEqual(record['status'], 'succeeded')
+        self.assertEqual(record['result_path'], 'final.mp4')
+        self.assertEqual([shot['status'] for shot in self.repository.list_shots(project['id'])],
+                         ['succeeded', 'succeeded'])
+        client.close.assert_called_once()
+
+    def test_refresh_failed_shot_preserves_segments_without_merge(self):
+        project = self._queued_shots()
+        client = mock.Mock()
+        client.query_replica.return_value = {'status': 'failed', 'error': '上游拒绝'}
+        self.service.downloader_factory = lambda **_kwargs: mock.Mock()
+        with mock.patch.object(self.service, '_client', return_value=client), \
+                mock.patch.object(self.service, '_merge_shots') as merge:
+            record = self.service.refresh_shot_progress(project['id'])
+        self.assertEqual(record['status'], 'failed')
+        merge.assert_not_called()
+        self.assertTrue(all(shot['status'] == 'failed' for shot in self.repository.list_shots(project['id'])))
+
+
 if __name__ == '__main__':
     unittest.main()
