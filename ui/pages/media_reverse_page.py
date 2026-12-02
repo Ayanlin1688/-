@@ -1,6 +1,7 @@
 """Image/video reverse-analysis workspace powered by Gemini multimodal chat."""
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import threading
@@ -9,8 +10,8 @@ from pathlib import Path
 
 import requests
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
-from PyQt5.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget,
-                             QListWidgetItem, QPlainTextEdit, QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
+                             QListWidget, QListWidgetItem, QPlainTextEdit, QVBoxLayout, QWidget)
 from qfluentwidgets import ComboBox, LineEdit, PrimaryPushButton, PushButton
 
 from core.ecommerce.analysis import analyze_stream
@@ -23,13 +24,15 @@ from ..theme import style_controls, style_page
 from ..tokens import px
 
 _SYSTEM = (
-    '你是短视频与电商视觉拆解专家。只输出中文分析，按镜头/画面事实描述，'
-    '禁止编造未出现的品牌、价格、尺寸或功效。'
+    '你是短视频与电商视觉拆解专家。只描述画面中可验证的事实，禁止编造品牌、价格、'
+    '尺寸或功效。中文分析，图片必须覆盖主体、环境、动作动态、构图、光影、色彩调色、'
+    '材质纹理、VFX、氛围、相机设定十个维度；视频按镜头输出镜头类型、相机动作、'
+    '主体与动作、环境细节。每段最后给出可直接复用的英文 Image/Video Generation Prompt。'
 )
 _USER = (
-    '请分析参考素材：视频按镜头输出编号、镜头类型、运镜、主体动作、环境、光线、'
-    '可直接复用的生成提示词；图片输出主体、构图、光线、风格、可复用提示词。'
-    '用简洁分段，不要输出 JSON。'
+    '请反推参考素材。图片：按十个维度逐项分析，最后输出英文 Image Generation Prompt；'
+    '视频：逐镜【镜头 01】输出镜头类型、相机动作、主体与动作、环境细节，并在每镜后输出'
+    '英文 Video Generation Prompt。用清晰分段，不要输出 JSON。'
 )
 _GEMINI_FALLBACK = ('gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen',
                     'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.1-pro-preview')
@@ -170,6 +173,7 @@ class MediaReversePage(QWidget):
         self._files = []
         self._history = []
         self._history_path = Path(config_manager.path).with_name('media_reverse_history.json')
+        self.artifact_dir = Path(config_manager.path).with_name('media_reverse')
         self.skill_registry = SkillRegistry(Path(config_manager.path).with_name('skills.json'))
         self._ensure_default_skill()
         self._load_history()
@@ -286,6 +290,10 @@ class MediaReversePage(QWidget):
         analysis_box = QVBoxLayout()
         self.analysis_title = QLabel(tr('拆解分析'), self)
         analysis_box.addWidget(self.analysis_title)
+        self.copy_analysis_button = PushButton(tr('复制'), self)
+        self.copy_analysis_button.clicked.connect(
+            lambda: QApplication.clipboard().setText(self.analysis_edit.toPlainText()))
+        analysis_box.addWidget(self.copy_analysis_button, 0, Qt.AlignRight)
         self.analysis_edit = QPlainTextEdit(self)
         self.analysis_edit.setReadOnly(True)
         self.analysis_edit.setMinimumHeight(px(360))
@@ -293,6 +301,10 @@ class MediaReversePage(QWidget):
         prompt_box = QVBoxLayout()
         self.prompt_title = QLabel(tr('生成提示词'), self)
         prompt_box.addWidget(self.prompt_title)
+        self.copy_prompt_button = PushButton(tr('复制'), self)
+        self.copy_prompt_button.clicked.connect(
+            lambda: QApplication.clipboard().setText(self.prompt_result_edit.toPlainText()))
+        prompt_box.addWidget(self.copy_prompt_button, 0, Qt.AlignRight)
         self.prompt_result_edit = QPlainTextEdit(self)
         self.prompt_result_edit.setReadOnly(True)
         self.prompt_result_edit.setMinimumHeight(px(360))
@@ -396,9 +408,10 @@ class MediaReversePage(QWidget):
         analysis, prompt = self._split_result(text)
         self.analysis_edit.setPlainText(analysis)
         self.prompt_result_edit.setPlainText(prompt)
+        artifact = self._save_artifact(source, analysis, prompt)
         self._history.append({'time': time.strftime('%Y-%m-%d %H:%M:%S'),
                               'mode': self.mode_combo.currentData(),
-                              'source': source, 'text': text})
+                              'source': source, 'text': text, 'artifact_path': artifact})
         self._save_history()
         self._refresh_history()
         self.history_changed.emit()
@@ -410,6 +423,19 @@ class MediaReversePage(QWidget):
                               'source': '', 'text': '', 'status': 'failed', 'error': message})
         self._save_history()
         self._refresh_history()
+
+    def _save_artifact(self, source, analysis, prompt):
+        try:
+            self.artifact_dir.mkdir(parents=True, exist_ok=True)
+            suffix = Path(str(source).split('?', 1)[0]).suffix.lower() or '.txt'
+            digest = hashlib.sha1(str(source).encode('utf-8')).hexdigest()[:20]
+            target = self.artifact_dir / (digest + suffix)
+            target.write_text(json.dumps({'source': source, 'analysis': analysis,
+                                          'prompt': prompt}, ensure_ascii=False, indent=2),
+                              encoding='utf-8')
+            return str(target)
+        except OSError:
+            return ''
 
     def _refresh_history(self):
         self.history_list.clear()
