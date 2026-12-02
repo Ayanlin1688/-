@@ -20,6 +20,7 @@ from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, Lin
 from core.http_client import Cancelled
 from core.i18n import register_retranslate, tr
 from core.replica_capabilities import capabilities_for, replica_model_records, replica_models, validate_project
+from core.replica_errors import message_for, normalize
 from core.replica_repository import ReplicaRepository
 from core.replica_submission import ReplicaService
 from core.skill_registry import SkillRegistry, SkillRegistryError
@@ -48,6 +49,9 @@ def _status_text(status):
 
 
 def _safe_error(error):
+    code, message_text = normalize(error)
+    if code:
+        return message_for(code)
     message = str(error or '')
     if re.search(r'https?://|sk-[A-Za-z0-9]|Bearer\s', message, re.I):
         return tr('操作失败，请检查素材与连接后重试')

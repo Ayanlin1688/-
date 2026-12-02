@@ -244,7 +244,7 @@ class ReplicaService:
                 return self._update(project_id, on_progress, _claim_token=token, status='uncertain', error='创建结果待确认，请保留项目并核对任务')
             return self._update(project_id, on_progress, _claim_token=token, status='draft', error='素材处理已中止，可以继续制作')
         except SubmissionUncertain:
-            return self._update(project_id, on_progress, _claim_token=token, status='uncertain', error='创建结果待确认，请保留项目并联系维护者核对任务')
+            return self._update(project_id, on_progress, _claim_token=token, status='uncertain', error='SUBMISSION_UNKNOWN: 提交结果待确认，请保留项目并核对任务')
         except Exception as error:
             if creation_started and not isinstance(error, ReplicaError):
                 return self._update(project_id, on_progress, _claim_token=token, status='uncertain', error='创建结果待确认，请保留项目并联系维护者核对任务')
@@ -349,7 +349,7 @@ class ReplicaService:
                     raise
                 except SubmissionUncertain:
                     self.repository.update_shot(project_id, shot['shot_index'], status='uncertain',
-                                                error='创建结果待确认，请保留项目并联系维护者核对任务')
+                                                error='SUBMISSION_UNKNOWN: 提交结果待确认，请保留项目并核对任务')
                 except Exception as error:
                     if isinstance(error, (ReplicaError, ValueError)):
                         message = str(error)
@@ -401,7 +401,7 @@ class ReplicaService:
                                     stderr=subprocess.PIPE, timeout=600, creationflags=flags)
             if result.returncode != 0 or not final_path.is_file() or final_path.stat().st_size <= 0:
                 final_path.unlink(missing_ok=True)
-                raise ReplicaError('分段合并失败，已保留分段文件，请联系维护者核对')
+                raise ReplicaError('DELIVERY_VISUAL_UNPROVEN: 成片画面未通过核对，已保留分段')
         finally:
             list_file.unlink(missing_ok=True)
         return str(final_path)
@@ -440,9 +440,10 @@ class ReplicaService:
                     continue
                 try:
                     result = client.query_replica(shot['task_id'], project['model'], self.catalog)
-                except Exception as error:
-                    message = str(error) if isinstance(error, ReplicaError) else _safe_http_message(error)
-                    self.repository.update_shot(project_id, shot['shot_index'], error=message)
+                except Exception:
+                    self.repository.update_shot(
+                        project_id, shot['shot_index'],
+                        error='REMOTE_UNKNOWN: 任务状态暂未确认，已保留任务编号，将继续查询')
                     all_terminal = False
                     continue
                 status = result.get('status')
