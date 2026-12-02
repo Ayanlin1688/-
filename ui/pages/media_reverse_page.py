@@ -238,7 +238,19 @@ class MediaReversePage(QWidget):
         self.mode_combo = ComboBox(self)
         self.mode_combo.addItem(tr('视频反推'), userData='video')
         self.mode_combo.addItem(tr('图片反推'), userData='image')
-        tools.addWidget(self.mode_combo)
+        self.mode_combo.hide()
+        self._mode = 'video'
+        self.mode_video_button = PushButton(tr('视频反推'), self)
+        self.mode_video_button.setCheckable(True)
+        self.mode_video_button.setChecked(True)
+        self.mode_video_button.setObjectName('mediaReverseTabActive')
+        self.mode_video_button.clicked.connect(lambda: self._set_mode('video'))
+        tools.addWidget(self.mode_video_button)
+        self.mode_image_button = PushButton(tr('图片反推'), self)
+        self.mode_image_button.setCheckable(True)
+        self.mode_image_button.setObjectName('mediaReverseTab')
+        self.mode_image_button.clicked.connect(lambda: self._set_mode('image'))
+        tools.addWidget(self.mode_image_button)
         self.model_combo = ComboBox(self)
         self._set_model_names(_GEMINI_FALLBACK)
         tools.addWidget(self.model_combo)
@@ -332,8 +344,21 @@ class MediaReversePage(QWidget):
                 names.append(name)
         self._set_model_names(names or _GEMINI_FALLBACK)
 
+    def _set_mode(self, mode):
+        self._mode = mode
+        self.mode_video_button.setChecked(mode == 'video')
+        self.mode_image_button.setChecked(mode == 'image')
+        self.mode_video_button.setObjectName('mediaReverseTabActive' if mode == 'video' else 'mediaReverseTab')
+        self.mode_image_button.setObjectName('mediaReverseTabActive' if mode == 'image' else 'mediaReverseTab')
+        for button in (self.mode_video_button, self.mode_image_button):
+            button.style().unpolish(button)
+            button.style().polish(button)
+        index = self.mode_combo.findData(mode)
+        if index >= 0:
+            self.mode_combo.setCurrentIndex(index)
+
     def _pick(self):
-        mode = self.mode_combo.currentData()
+        mode = self._mode
         if mode == 'video':
             paths, _ = QFileDialog.getOpenFileNames(self, tr('选择视频'), '', 'Video (*.mp4 *.webm *.mov)')
         else:
@@ -388,7 +413,7 @@ class MediaReversePage(QWidget):
         self.status_label.setText(tr('正在分析：{name}').format(name=Path(source).name))
         self.analyze_button.setEnabled(False)
         worker = _AnalysisWorker(self.config_manager.config,
-                                 self.model_combo.currentData(), self.mode_combo.currentData(),
+                                 self.model_combo.currentData(), self._mode,
                                  source, self.skill_registry.enabled_instructions(1), self)
         self._worker = worker
         worker.success.connect(self._done)
@@ -410,7 +435,7 @@ class MediaReversePage(QWidget):
         self.prompt_result_edit.setPlainText(prompt)
         artifact = self._save_artifact(source, analysis, prompt)
         self._history.append({'time': time.strftime('%Y-%m-%d %H:%M:%S'),
-                              'mode': self.mode_combo.currentData(),
+                              'mode': self._mode,
                               'source': source, 'text': text, 'artifact_path': artifact})
         self._save_history()
         self._refresh_history()
@@ -419,7 +444,7 @@ class MediaReversePage(QWidget):
     def _failed(self, message):
         self.status_label.setText(tr('分析失败：{message}').format(message=message))
         self._history.append({'time': time.strftime('%Y-%m-%d %H:%M:%S'),
-                              'mode': self.mode_combo.currentData(),
+                              'mode': self._mode,
                               'source': '', 'text': '', 'status': 'failed', 'error': message})
         self._save_history()
         self._refresh_history()
@@ -477,6 +502,10 @@ class MediaReversePage(QWidget):
     def refresh_appearance(self):
         style_page(self)
         style_controls(self)
+        self.setStyleSheet(
+            '#mediaReverseTab {border-radius:14px; padding:4px 14px;}'
+            '#mediaReverseTabActive {border-radius:14px; padding:4px 14px; background:#3B82F6; color:#FFFFFF;}'
+        )
 
     refresh_colors = refresh_appearance
 
@@ -485,6 +514,8 @@ class MediaReversePage(QWidget):
         self.subtitle.setText(tr('上传图片或视频，AI 自动拆解视觉维度并生成可用提示词'))
         self.mode_combo.setItemText(0, tr('视频反推'))
         self.mode_combo.setItemText(1, tr('图片反推'))
+        self.mode_video_button.setText(tr('视频反推'))
+        self.mode_image_button.setText(tr('图片反推'))
         self.test_button.setText(tr('测试连通性'))
         self.path_edit.setPlaceholderText(tr('选择文件或粘贴图片/视频 URL'))
         self.pick_button.setText(tr('选择文件'))
