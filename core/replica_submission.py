@@ -264,7 +264,7 @@ class ReplicaService:
             if client is not None:
                 client.close()
 
-    def submit_shots(self, project_id, check_cancel=None, on_progress=None):
+    def submit_shots(self, project_id, check_cancel=None, on_progress=None, skill_text=''):
         project = self.repository.get(project_id)
         if project is None:
             raise ReplicaError('复刻项目不存在，请刷新列表')
@@ -319,6 +319,8 @@ class ReplicaService:
                                             shot=dict(index=shot['shot_index'], start=shot['start'],
                                                       duration=shot['duration']),
                                             shot_count=len(shot_rows))
+                    if skill_text:
+                        prompt = prompt + '\n\n' + skill_text
                     params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
                                   resolution=project['resolution'], generate_audio=False)
                     endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)

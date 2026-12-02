@@ -288,9 +288,10 @@ class _ServiceWorker(QThread):
     result = pyqtSignal(dict)
     failed = pyqtSignal(str)
 
-    def __init__(self, service, project_id, action, parent=None):
+    def __init__(self, service, project_id, action, parent=None, **kwargs):
         super().__init__(parent)
         self.service, self.project_id, self.action = service, project_id, action
+        self.extra_kwargs = kwargs
         self.cancel_event = threading.Event()
 
     def check_cancel(self):
@@ -300,7 +301,8 @@ class _ServiceWorker(QThread):
     def run(self):
         try:
             record = getattr(self.service, self.action)(
-                self.project_id, check_cancel=self.check_cancel, on_progress=self.progress.emit)
+                self.project_id, check_cancel=self.check_cancel, on_progress=self.progress.emit,
+                **self.extra_kwargs)
             if record:
                 self.result.emit(record)
         except Cancelled:
@@ -1431,12 +1433,17 @@ class ReplicaPage(QWidget):
             return
         self.message_label.hide()
         action = 'submit_shots' if isinstance(self.service, ReplicaService) else 'submit'
-        self._start_worker(project['id'], action)
+        worker_kwargs = {}
+        if action == 'submit_shots' and getattr(self, 'selected_skill_id', ''):
+            skill = self.skill_registry.get(self.selected_skill_id)
+            if skill is not None and skill.enabled:
+                worker_kwargs['skill_text'] = skill.instructions
+        self._start_worker(project['id'], action, **worker_kwargs)
 
-    def _start_worker(self, project_id, action):
+    def _start_worker(self, project_id, action, **kwargs):
         if self._closing or project_id in self._workers:
             return
-        worker = _ServiceWorker(self.service, project_id, action, self)
+        worker = _ServiceWorker(self.service, project_id, action, self, **kwargs)
         self._workers[project_id] = worker
         worker.progress.connect(self._project_progress)
         worker.result.connect(self._project_progress)
