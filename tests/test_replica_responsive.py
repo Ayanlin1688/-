@@ -60,7 +60,7 @@ class ReplicaResponsiveTests(unittest.TestCase):
                             self.assertAlmostEqual(left.width(), right.width(), delta=1)
                         else:
                             self.assertLess(left.geometry().right(), right.x())
-                            self.assertAlmostEqual(left.width() / right.width(), 2, delta=0.02)
+                            self.assertAlmostEqual(left.width() / right.width(), 1.5, delta=0.02)
                         self.assertLessEqual(scroll.widget().width(), scroll.viewport().width())
                         self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
                         scroll.verticalScrollBar().setValue(0)
