@@ -174,6 +174,7 @@ class MediaReversePage(QWidget):
         self._queue = []
         self._files = []
         self._history = []
+        self._selected_history_entry = None
         self._history_path = Path(config_manager.path).with_name('media_reverse_history.json')
         self.artifact_dir = Path(config_manager.path).with_name('media_reverse')
         self.skill_registry = SkillRegistry(Path(config_manager.path).with_name('skills.json'))
@@ -302,7 +303,8 @@ class MediaReversePage(QWidget):
         results_header.addWidget(self.results_title)
         results_header.addStretch(1)
         self.retry_button = PushButton(tr('重试'), self)
-        self.retry_button.clicked.connect(self._analyze)
+        self.retry_button.setEnabled(False)
+        self.retry_button.clicked.connect(self._retry_selected)
         results_header.addWidget(self.retry_button)
         right.addLayout(results_header)
         result_columns = QHBoxLayout()
@@ -383,6 +385,8 @@ class MediaReversePage(QWidget):
         self.analysis_edit.clear()
         self.prompt_result_edit.clear()
         self.status_label.setText(tr('已添加 0/8'))
+        self._selected_history_entry = None
+        self.retry_button.setEnabled(False)
 
     @staticmethod
     def _file_display_name(path):
@@ -509,20 +513,49 @@ class MediaReversePage(QWidget):
 
     def _refresh_history(self):
         self.history_list.clear()
-        for item in reversed(self._history[-50:]):
-            label = f"{item.get('time', '')}  {item.get('mode', '')}"
-            if item.get('status') == 'failed':
-                label += '  ' + tr('失败')
-            self.history_list.addItem(QListWidgetItem(label))
+        rows = list(reversed(self._history[-50:]))
+        current_date = None
+        mode_labels = {'video': tr('视频反推'), 'image': tr('图片反推')}
+        for index, entry in enumerate(rows):
+            time_value = str(entry.get('time') or '')
+            date = time_value[:10]
+            if date != current_date:
+                current_date = date
+                header = QListWidgetItem(date or tr('未知日期'))
+                header.setFlags(Qt.ItemIsEnabled)
+                header.setData(Qt.UserRole, None)
+                self.history_list.addItem(header)
+            mode_label = mode_labels.get(entry.get('mode'), entry.get('mode') or '')
+            time_label = time_value[11:16] if len(time_value) >= 16 else time_value
+            status_label = tr('失败') if entry.get('status') == 'failed' else tr('成功')
+            row_item = QListWidgetItem(f"{mode_label}  {time_label}  {status_label}")
+            row_item.setData(Qt.UserRole, index)
+            self.history_list.addItem(row_item)
 
     def _show_history(self, item):
-        index = self.history_list.row(item)
         rows = list(reversed(self._history[-50:]))
-        if 0 <= index < len(rows):
-            text = rows[index].get('text') or rows[index].get('error', '')
-            analysis, prompt = self._split_result(text)
-            self.analysis_edit.setPlainText(analysis)
-            self.prompt_result_edit.setPlainText(prompt)
+        index = item.data(Qt.UserRole)
+        if index is None or not (0 <= index < len(rows)):
+            return
+        entry = rows[index]
+        text = entry.get('text') or entry.get('error', '')
+        analysis, prompt = self._split_result(text)
+        self.analysis_edit.setPlainText(analysis)
+        self.prompt_result_edit.setPlainText(prompt)
+        self._selected_history_entry = entry
+        self.retry_button.setEnabled(bool(entry.get('source')))
+
+    def _retry_selected(self):
+        entry = getattr(self, '_selected_history_entry', None)
+        if not entry:
+            return
+        source = entry.get('source')
+        if not source:
+            return
+        if self._worker is not None and self._worker.isRunning():
+            return
+        self._queue = [source]
+        self._start_next()
 
     @staticmethod
     def _split_result(text):
