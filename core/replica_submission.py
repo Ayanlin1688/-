@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import threading
 from urllib.parse import quote, urlsplit
@@ -24,6 +25,30 @@ from .video_downloader import VideoDownloader
 
 class ReplicaError(RuntimeError):
     """A short Chinese message that is safe to display or persist."""
+
+
+def _final_video_has_audio(path):
+    """Return True/False when ffprobe can determine an audio stream, else None.
+
+    ``None`` means ffprobe itself is unavailable (not installed) or failed to
+    run at all; callers should treat that as "skip the check", never as a
+    missing audio track.
+    """
+    probe = shutil.which('ffprobe')
+    if not probe:
+        return None
+    try:
+        flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+        result = subprocess.run(
+            [probe, '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index',
+             '-of', 'csv=p=0', str(path)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, timeout=20, creationflags=flags, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return bool((result.stdout or '').strip())
 
 
 def _safe_http_message(error):
@@ -404,6 +429,12 @@ class ReplicaService:
                 raise ReplicaError('DELIVERY_VISUAL_UNPROVEN: 成片画面未通过核对，已保留分段')
         finally:
             list_file.unlink(missing_ok=True)
+        has_audio = _final_video_has_audio(final_path)
+        if has_audio is False:
+            final_path.unlink(missing_ok=True)
+            raise ReplicaError('AUDIO_MISSING: 成片缺少音频，已保留分段')
+        if has_audio is None:
+            self._safe_log('未检测到 ffprobe，跳过音频验收', level='info')
         return str(final_path)
 
     def refresh_shot_progress(self, project_id, check_cancel=None, on_progress=None):
