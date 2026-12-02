@@ -18,6 +18,7 @@ from .media_transcode import (MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_t
 from .replica_capabilities import build_payload, capabilities_for, validate_project
 from .replica_director import compile_prompt, plan_shots, probe_duration, submission_fingerprint
 from .replica_prompt import compose_prompt
+from .replica_strategy import decide_shot_strategy
 from .video_downloader import VideoDownloader
 
 
@@ -315,19 +316,35 @@ class ReplicaService:
                 if not self.repository.claim_shot(project_id, shot['shot_index']):
                     continue
                 try:
-                    prompt = compile_prompt(project['prompt'], len(images), project['model'],
-                                            shot=dict(index=shot['shot_index'], start=shot['start'],
-                                                      duration=shot['duration']),
-                                            shot_count=len(shot_rows))
-                    if skill_text:
-                        prompt = prompt + '\n\n' + skill_text
-                    params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
-                                  resolution=project['resolution'], generate_audio=False)
-                    endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
-                    receipt = submission_fingerprint(project_id, project['model'], prompt, image_urls, video_url,
-                                                     shot_index=shot['shot_index'])
-                    task_id = client.create_replica(endpoint, payload, idempotency_key=receipt)
-                    self.repository.record_shot_task(project_id, shot['shot_index'], task_id)
+                    shot_fields = dict(index=shot['shot_index'], start=shot['start'],
+                                       duration=shot['duration'])
+                    try:
+                        decision = decide_shot_strategy(
+                            shot_fields, product_changed=True, video_reference=True,
+                            is_end_card=False, is_static=False)
+                    except ValueError as error:
+                        if str(error) == 'FIRST_LAST_FRAME_REQUIRED':
+                            raise ReplicaError('该模型不支持视频参考，需要首帧和尾帧成对上传') from None
+                        raise
+                    strategy = decision['strategy']
+                    if strategy in ('local-composite', 'reuse-media-cut'):
+                        self._safe_log(f"分段{shot['shot_index']}采用本地策略: {strategy}", 'info')
+                        self.repository.update_shot(project_id, shot['shot_index'], status='succeeded',
+                                                    result_path='', error='')
+                    else:
+                        prompt = compile_prompt(project['prompt'], len(images), project['model'],
+                                                shot=dict(index=shot['shot_index'], start=shot['start'],
+                                                          duration=shot['duration']),
+                                                shot_count=len(shot_rows))
+                        if skill_text:
+                            prompt = prompt + '\n\n' + skill_text
+                        params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
+                                      resolution=project['resolution'], generate_audio=False)
+                        endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
+                        receipt = submission_fingerprint(project_id, project['model'], prompt, image_urls, video_url,
+                                                         shot_index=shot['shot_index'])
+                        task_id = client.create_replica(endpoint, payload, idempotency_key=receipt)
+                        self.repository.record_shot_task(project_id, shot['shot_index'], task_id)
                 except (Cancelled, TranscodeCancelled):
                     raise
                 except SubmissionUncertain:
