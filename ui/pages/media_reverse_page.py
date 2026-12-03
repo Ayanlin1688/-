@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import tempfile
 import threading
 import time
@@ -599,12 +600,21 @@ class MediaReversePage(QWidget):
         self._queue = [source]
         self._start_next()
 
+    _PROMPT_MARKER_RE = re.compile(
+        r'生成提示词|Image\s+Generation\s+Prompt|Video\s+Generation\s+Prompt|Prompt\s*[:：]',
+        re.IGNORECASE,
+    )
+
     @staticmethod
     def _split_result(text):
-        marker = text.find('生成提示词')
-        if marker > 0:
-            return text[:marker].strip(), text[marker:].strip()
-        return text.strip(), ''
+        match = MediaReversePage._PROMPT_MARKER_RE.search(text)
+        if not match or match.start() <= 0:
+            return text.strip(), ''
+        idx = match.start()
+        line_start = text.rfind('\n', 0, idx) + 1
+        prefix = text[line_start:idx]
+        split_pos = line_start if re.fullmatch(r'[#\s]*', prefix) else idx
+        return text[:split_pos].strip(), text[split_pos:].strip()
 
     def _test_connection(self):
         if getattr(self, '_probe', None) is not None and self._probe.isRunning():
