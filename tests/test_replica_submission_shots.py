@@ -203,6 +203,24 @@ class ReplicaSubmissionShotsTests(unittest.TestCase):
         merge.assert_not_called()
         self.assertTrue(all(shot['status'] == 'failed' for shot in self.repository.list_shots(project['id'])))
 
+    def test_submit_shots_zero_duration_raises_reference_unresolved(self):
+        project = self.project()
+        with mock.patch('core.replica_submission.validate_project'), \
+                mock.patch('core.replica_submission.probe_duration', return_value=0.0):
+            with mock.patch.dict(project, {'duration': 0}):
+                with mock.patch.object(self.repository, 'get', return_value=project):
+                    with self.assertRaises(Exception) as context:
+                        self.service.submit_shots(project['id'])
+                    self.assertIn('REFERENCE_UNRESOLVED', str(context.exception))
+
+    def test_submit_shots_empty_task_id_marks_submission_uncertain(self):
+        _ShotHandler.responses = [(200, {'id': ''})]
+        project = self.project()
+        with mock.patch('core.replica_submission.probe_duration', return_value=5.0):
+            record = self.service.submit_shots(project['id'])
+        self.assertTrue(any(shot.get('status') == 'uncertain' for shot in record.get('shots', [])))
+        self.assertTrue(any('SUBMISSION_UNKNOWN' in shot.get('error', '') for shot in record.get('shots', [])))
+
 
 if __name__ == '__main__':
     unittest.main()

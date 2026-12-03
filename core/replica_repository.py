@@ -16,8 +16,8 @@ PROJECT_STATUSES = (
     'succeeded', 'failed', 'cancelled', 'uncertain',
 )
 ACTIVE_STATUSES = ('uploading', 'submitting', 'queued', 'processing', 'saving')
-SHOT_STATUSES = ('draft', 'submitting', 'queued', 'processing', 'succeeded', 'failed')
-RECOVERABLE_SHOT_STATUSES = ('submitting', 'queued', 'processing')
+SHOT_STATUSES = ('draft', 'submitting', 'queued', 'processing', 'succeeded', 'failed', 'uncertain')
+RECOVERABLE_SHOT_STATUSES = ('submitting', 'queued', 'processing', 'uncertain')
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS replica_projects (
@@ -344,8 +344,9 @@ class ReplicaRepository:
 
     def recoverable_shots(self):
         with self.lock, self._connection() as connection:
+            placeholders = ','.join('?' for _ in RECOVERABLE_SHOT_STATUSES)
             rows = connection.execute(
-                'SELECT * FROM replica_shots WHERE status IN (?,?,?) ORDER BY project_id, shot_index',
+                f'SELECT * FROM replica_shots WHERE status IN ({placeholders}) ORDER BY project_id, shot_index',
                 RECOVERABLE_SHOT_STATUSES).fetchall()
         return [dict(row) for row in rows]
 

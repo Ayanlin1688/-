@@ -225,6 +225,9 @@ class ReplicaService:
             video = self.repository.copy_media(project_id, project['reference_video_path'], 'video')
             images = [self.repository.copy_media(project_id, path, 'image') for path in project['product_images']]
             self._update(project_id, on_progress, _claim_token=token, reference_video_path=video, product_images=images)
+            duration = probe_duration(video) or float(project['duration'])
+            if duration <= 0.0:
+                raise ReplicaError('REFERENCE_UNRESOLVED: 参考素材无法解析，请更换文件')
             uploader = self.uploader_factory(upload_url=upload_url, api_key=upload_key,
                                              check_cancel=check_cancel, log=self._safe_log)
             upload_video = video
@@ -261,6 +264,8 @@ class ReplicaService:
             receipt = submission_fingerprint(project_id, project['model'], prompt,
                                              image_urls, video_url)
             task_id = client.create_replica(endpoint, payload, idempotency_key=receipt)
+            if not task_id or not str(task_id).strip():
+                raise ReplicaError('RECEIPT_MISMATCH: 提交回执与远端不一致，请人工核对')
             record = self.repository.record_task(project_id, token, task_id)
             if callable(on_progress):
                 on_progress(record)
@@ -312,6 +317,8 @@ class ReplicaService:
             images = [self.repository.copy_media(project_id, path, 'image') for path in project['product_images']]
             project = self._update(project_id, on_progress, reference_video_path=video, product_images=images)
             duration = probe_duration(video) or float(project['duration'])
+            if duration <= 0.0:
+                raise ReplicaError('REFERENCE_UNRESOLVED: 参考素材无法解析，请更换文件')
             shots = plan_shots(duration)
             self.repository.replace_shots(project_id, shots)
             if callable(on_progress):
@@ -376,6 +383,8 @@ class ReplicaService:
                         receipt = submission_fingerprint(project_id, project['model'], prompt, image_urls, video_url,
                                                          shot_index=shot['shot_index'])
                         task_id = client.create_replica(endpoint, payload, idempotency_key=receipt)
+                        if not task_id or not str(task_id).strip():
+                            raise ReplicaError('RECEIPT_MISMATCH: 提交回执与远端不一致，请人工核对')
                         self.repository.record_shot_task(project_id, shot['shot_index'], task_id)
                 except (Cancelled, TranscodeCancelled):
                     raise
