@@ -19,6 +19,7 @@ from .media_transcode import (MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_t
 from .replica_capabilities import build_payload, capabilities_for, validate_project
 from .replica_director import compile_prompt, plan_shots, probe_duration, submission_fingerprint
 from .replica_prompt import compose_prompt
+from .replica_shot_flags import infer_shot_flags
 from .replica_strategy import decide_shot_strategy
 from .video_downloader import VideoDownloader
 
@@ -335,18 +336,24 @@ class ReplicaService:
                     raise ReplicaError('商品图上传失败，请重新选择素材后重试')
                 image_urls.append(url)
             client = self._client()
+            caps = capabilities_for(project['model'], self.catalog)
+            supports_video_ref = caps.get('max_videos', 0) > 0
             shot_rows = self.repository.list_shots(project_id)
-            for shot in shot_rows:
+            for idx, shot in enumerate(shot_rows):
                 self._check(check_cancel)
                 if not self.repository.claim_shot(project_id, shot['shot_index']):
                     continue
                 try:
                     shot_fields = dict(index=shot['shot_index'], start=shot['start'],
                                        duration=shot['duration'])
+                    is_last = idx == len(shot_rows) - 1
+                    flags = infer_shot_flags(shot_fields, product_image_count=len(images),
+                                              is_last=is_last, duration=shot['duration'])
                     try:
                         decision = decide_shot_strategy(
-                            shot_fields, product_changed=True, video_reference=True,
-                            is_end_card=False, is_static=False)
+                            shot_fields, product_changed=flags['product_changed'],
+                            video_reference=supports_video_ref,
+                            is_end_card=flags['is_end_card'], is_static=flags['is_static'])
                     except ValueError as error:
                         if str(error) == 'FIRST_LAST_FRAME_REQUIRED':
                             raise ReplicaError('该模型不支持视频参考，需要首帧和尾帧成对上传') from None
