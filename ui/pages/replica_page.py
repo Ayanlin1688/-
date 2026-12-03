@@ -12,7 +12,7 @@ from pathlib import Path
 from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices, QImageReader, QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QMessageBox,
+    QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QListWidget, QMessageBox,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
 )
 from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, LineEdit, PrimaryPushButton, PushButton, ToolButton
@@ -509,7 +509,20 @@ class ReplicaPage(QWidget):
         body.addWidget(self.stack)
         self._build_list()
         self._build_editor()
+        self._build_history()
         body.addStretch(1)
+
+    def _build_history(self):
+        self.history_page = QWidget(self)
+        layout = QVBoxLayout(self.history_page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(px(16))
+        layout.setAlignment(Qt.AlignTop)
+        self.history_list = QListWidget(self.history_page)
+        self.history_list.setMinimumWidth(0)
+        self.history_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        layout.addWidget(self.history_list)
+        self.stack.addWidget(self.history_page)
 
     def _build_list(self):
         self.list_page = QWidget(self)
