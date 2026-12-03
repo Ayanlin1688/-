@@ -12,7 +12,7 @@ from pathlib import Path
 from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices, QImageReader, QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QListWidget, QMessageBox,
+    QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
 )
 from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, LineEdit, PrimaryPushButton, PushButton, ToolButton
@@ -518,11 +518,52 @@ class ReplicaPage(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(px(16))
         layout.setAlignment(Qt.AlignTop)
+        header = WrapLayout(spacing=px(10))
+        self.history_title = QLabel(tr('复刻历史'), self.history_page)
+        self.history_title.setObjectName('replicaHistoryTitle')
+        header.addWidget(self.history_title)
+        self.history_back_button = PushButton(tr('返回项目'), self.history_page)
+        self.history_back_button.clicked.connect(self.show_projects)
+        header.addWidget(self.history_back_button)
+        layout.addLayout(header)
+        self.history_empty_label = QLabel(tr('还没有复刻历史'), self.history_page)
+        self.history_empty_label.setWordWrap(True)
+        self.history_empty_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(self.history_empty_label)
         self.history_list = QListWidget(self.history_page)
         self.history_list.setMinimumWidth(0)
         self.history_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.history_list.itemClicked.connect(self._history_item_clicked)
         layout.addWidget(self.history_list)
         self.stack.addWidget(self.history_page)
+
+    def _refresh_history_page(self):
+        self.history_list.clear()
+        try:
+            projects = self.repository.list_projects()
+        except Exception as error:
+            self._warning(_safe_error(error))
+            projects = []
+        projects = sorted(projects, key=lambda project: str(project.get('updated_at') or ''), reverse=True)
+        self.history_empty_label.setVisible(not projects)
+        self.history_list.setVisible(bool(projects))
+        for project in projects:
+            title = project.get('title') or tr('未命名的复刻项目')
+            status = _status_text(project.get('status'))
+            updated = str(project.get('updated_at') or project.get('created_at') or '')[:16]
+            item = QListWidgetItem(f'{title}    {status}    {updated}')
+            item.setData(Qt.UserRole, project.get('id'))
+            self.history_list.addItem(item)
+
+    def _history_item_clicked(self, item):
+        project_id = item.data(Qt.UserRole)
+        if project_id:
+            self.open_project(project_id)
+
+    def _show_history_page(self):
+        self.save_project()
+        self._refresh_history_page()
+        self.stack.setCurrentWidget(self.history_page)
 
     def _build_list(self):
         self.list_page = QWidget(self)
@@ -554,6 +595,9 @@ class ReplicaPage(QWidget):
         self.refresh_button = PushButton(tr('刷新'), self.list_content)
         self.refresh_button.clicked.connect(self.refresh_projects)
         controls.addWidget(self.refresh_button)
+        self.history_nav_button = PushButton(tr('历史'), self.list_content)
+        self.history_nav_button.clicked.connect(self._show_history_page)
+        controls.addWidget(self.history_nav_button)
         self.new_button = PrimaryPushButton(tr('新建复刻项目'), self.list_content)
         self.new_button.clicked.connect(self.new_project)
         controls.addWidget(self.new_button)
