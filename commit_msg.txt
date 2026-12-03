@@ -1,6 +1,0 @@
-fix: 优化媒体反转页提示词分割，支持多种提示词标记并避免误切英文正文
-
-- 将固定匹配的中文标记替换为正则，兼容生成提示词/Prompt:/Image(Video) Generation Prompt 等多种标记
-- 仅在标记独占一行（允许前导#与空白）时才在该行起始处切分，避免正文中出现同名词语时误切
-- 新增 tests/test_media_reverse_page.py 覆盖多种标记、大小写、中间出现与无标记场景
-- .gitignore 补充忽略本地 .workbuddy/ 目录

@@ -376,7 +376,7 @@ class _ProjectCard(QFrame):
         self.card_icon.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.card_icon.setStyleSheet(
             'QLabel#replicaCardGlyph {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
-            'stop:0 #FF6B6B, stop:1 #EE5A52); border-radius:%dpx; font-size:%dpx; color:white;}'
+            'stop:0 rgb(255,107,107), stop:1 rgb(238,90,82)); border-radius:%dpx; font-size:%dpx; color:white;}'
             % (px(8), px(20)))
         header_row.addWidget(self.card_icon, 0, Qt.AlignTop)
         title = QLabel(project.get('title') or tr('未命名复刻项目'), self)
