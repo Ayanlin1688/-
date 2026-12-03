@@ -11,9 +11,11 @@ from pathlib import Path
 
 import requests
 from PyQt5.QtCore import QSize, Qt, QThread, pyqtSignal
-from PyQt5.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
-                             QListView, QListWidget, QListWidgetItem, QPlainTextEdit,
-                             QVBoxLayout, QWidget)
+from PyQt5.QtWidgets import (
+    QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel,
+    QListView, QListWidget, QListWidgetItem, QPlainTextEdit,
+    QRadioButton, QButtonGroup, QVBoxLayout, QWidget,
+)
 from PyQt5.QtGui import QIcon, QPixmap
 from qfluentwidgets import ComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton, PushButton
 
@@ -304,20 +306,36 @@ class MediaReversePage(QWidget):
         self.test_button.clicked.connect(self._test_connection)
         tools.addWidget(self.test_button)
         right.addLayout(tools)
+        radio_row = QHBoxLayout()
+        radio_row.setSpacing(px(16))
+        self.radio_group = QButtonGroup(self)
+        self.radio_file = QRadioButton(tr('上传文件'), self)
+        self.radio_file.setChecked(True)
+        self.radio_url = QRadioButton(tr('填写URL'), self)
+        self.radio_group.addButton(self.radio_file, 0)
+        self.radio_group.addButton(self.radio_url, 1)
+        radio_row.addWidget(self.radio_file)
+        radio_row.addWidget(self.radio_url)
+        radio_row.addStretch(1)
+        right.addLayout(radio_row)
         upload = QHBoxLayout()
         self.path_edit = LineEdit(self)
-        self.path_edit.setPlaceholderText(tr('选择文件或粘贴图片/视频 URL'))
+        self.path_edit.setPlaceholderText(tr('输入图片或视频公开直链 URL'))
         upload.addWidget(self.path_edit, 1)
-        self.pick_button = PushButton(tr('选择文件'), self)
-        self.pick_button.clicked.connect(self._pick)
-        upload.addWidget(self.pick_button)
         self.add_url_button = PushButton(tr('添加 URL'), self)
         self.add_url_button.clicked.connect(self._add_url)
         upload.addWidget(self.add_url_button)
-        self.analyze_button = PrimaryPushButton(tr('分析全部'), self)
+        self.pick_button = PushButton(tr('选择文件'), self)
+        self.pick_button.clicked.connect(self._pick)
+        upload.addWidget(self.pick_button)
+        self.analyze_button = PrimaryPushButton(tr('▶ 分析全部'), self)
         self.analyze_button.clicked.connect(self._analyze)
         upload.addWidget(self.analyze_button)
-        right.addLayout(upload)
+        self.upload_container = QWidget(self)
+        self.upload_container.setLayout(upload)
+        self.upload_container.hide()
+        right.addWidget(self.upload_container)
+        self.radio_file.toggled.connect(self._on_source_type_toggled)
         self.drop_zone = _MediaDropZone(self)
         drop_layout = QVBoxLayout(self.drop_zone)
         drop_layout.setContentsMargins(px(12), px(10), px(12), px(10))
@@ -336,10 +354,35 @@ class MediaReversePage(QWidget):
         self.files_list.setWrapping(True)
         self.files_list.setSpacing(6)
         self.files_list.setMaximumHeight(px(140))
+        self.files_list.itemClicked.connect(self._on_file_item_clicked)
         right.addWidget(self.files_list)
         self.status_label = QLabel(self)
         self.status_label.setWordWrap(True)
         right.addWidget(self.status_label)
+        self.progress_bar_widget = QWidget(self)
+        progress_layout = QVBoxLayout(self.progress_bar_widget)
+        progress_layout.setContentsMargins(0, px(8), 0, px(8))
+        progress_layout.setSpacing(px(8))
+        chips_row = QHBoxLayout()
+        chips_row.setSpacing(px(8))
+        self.queue_pills_container = QWidget(self.progress_bar_widget)
+        self.queue_pills_layout = QHBoxLayout(self.queue_pills_container)
+        self.queue_pills_layout.setContentsMargins(0, 0, 0, 0)
+        self.queue_pills_layout.setSpacing(px(6))
+        chips_row.addWidget(self.queue_pills_container)
+        self.stop_button = PushButton(tr('■ 停止'), self.progress_bar_widget)
+        self.stop_button.setObjectName('mediaReverseStopButton')
+        self.stop_button.setStyleSheet('QPushButton#mediaReverseStopButton {background:rgb(239,68,68); color:white; border-radius:12px; padding:3px 12px;}')
+        self.stop_button.clicked.connect(self._stop_analysis)
+        chips_row.addWidget(self.stop_button)
+        chips_row.addStretch(1)
+        progress_layout.addLayout(chips_row)
+        self.loading_indicator = QLabel(tr('● ● ●\n正在分析，请稍候...'), self.progress_bar_widget)
+        self.loading_indicator.setAlignment(Qt.AlignCenter)
+        self.loading_indicator.setStyleSheet('color:rgb(59,130,246); font-weight:600;')
+        progress_layout.addWidget(self.loading_indicator)
+        self.progress_bar_widget.hide()
+        right.addWidget(self.progress_bar_widget)
         results_header = QHBoxLayout()
         self.results_title = QLabel(tr('分析结果'), self)
         self.results_title.setObjectName('mediaReverseResultsTitle')
@@ -410,6 +453,28 @@ class MediaReversePage(QWidget):
         if index >= 0:
             self.mode_combo.setCurrentIndex(index)
 
+    def _on_source_type_toggled(self):
+        is_file = self.radio_file.isChecked()
+        self.upload_container.setVisible(not is_file)
+        self.drop_zone.setVisible(is_file)
+
+    def _ensure_add_more_item(self):
+        count = self.files_list.count()
+        if count > 0 and self.files_list.item(count - 1).data(Qt.UserRole) == '__add_more__':
+            if len(self._files) >= 8:
+                self.files_list.takeItem(count - 1)
+            return
+        if len(self._files) < 8 and self._files:
+            more_item = QListWidgetItem(tr('+ 继续添加'))
+            more_item.setIcon(FIF.ADD.icon())
+            more_item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
+            more_item.setData(Qt.UserRole, '__add_more__')
+            self.files_list.addItem(more_item)
+
+    def _on_file_item_clicked(self, item):
+        if item.data(Qt.UserRole) == '__add_more__':
+            self._pick()
+
     def _pick(self):
         mode = self._mode
         if mode == 'video':
@@ -475,7 +540,12 @@ class MediaReversePage(QWidget):
         item = QListWidgetItem(self._file_display_name(path))
         item.setIcon(self._file_icon(path))
         item.setTextAlignment(Qt.AlignHCenter | Qt.AlignBottom)
-        self.files_list.addItem(item)
+        count = self.files_list.count()
+        if count > 0 and self.files_list.item(count - 1).data(Qt.UserRole) == '__add_more__':
+            self.files_list.insertItem(count - 1, item)
+        else:
+            self.files_list.addItem(item)
+        self._ensure_add_more_item()
         self.status_label.setText(tr('已添加 {count}/8').format(count=len(self._files)))
 
     def _add_url(self):
@@ -486,6 +556,32 @@ class MediaReversePage(QWidget):
         self._add_file(value)
         self.path_edit.clear()
 
+    def _stop_analysis(self):
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.terminate()
+            self._worker = None
+        self._queue.clear()
+        self.progress_bar_widget.hide()
+        self.analyze_button.setEnabled(True)
+        self.status_label.setText(tr('分析已停止'))
+
+    def _update_queue_pills(self, total_count, current_idx, failed_idx=None):
+        while self.queue_pills_layout.count() > 0:
+            item = self.queue_pills_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+        for i in range(1, total_count + 1):
+            if failed_idx and i in failed_idx:
+                lbl = QLabel(f'{i} ✕', self.queue_pills_container)
+                lbl.setStyleSheet('background:rgb(254,242,242); color:rgb(239,68,68); border:1px solid rgb(252,165,165); border-radius:10px; padding:2px 8px; font-weight:600;')
+            elif i < current_idx:
+                lbl = QLabel(f'{i} ✔', self.queue_pills_container)
+                lbl.setStyleSheet('background:rgb(240,253,244); color:rgb(34,197,94); border:1px solid rgb(187,247,208); border-radius:10px; padding:2px 8px; font-weight:600;')
+            else:
+                lbl = QLabel(f'{i} ⏳', self.queue_pills_container)
+                lbl.setStyleSheet('background:rgb(254,243,199); color:rgb(217,119,6); border:1px solid rgb(253,230,138); border-radius:10px; padding:2px 8px; font-weight:600;')
+            self.queue_pills_layout.addWidget(lbl)
+
     def _analyze(self):
         if self._worker is not None and self._worker.isRunning():
             return
@@ -493,13 +589,20 @@ class MediaReversePage(QWidget):
             self.status_label.setText(tr('请先选择文件或添加 URL'))
             return
         self._queue = list(self._files)
+        self._total_queue_count = len(self._queue)
+        self._processed_count = 0
+        self._failed_indices = set()
+        self.progress_bar_widget.show()
         self._start_next()
 
     def _start_next(self):
         if not self._queue:
             self.analyze_button.setEnabled(True)
+            self.progress_bar_widget.hide()
             self.status_label.setText(tr('分析完成'))
             return
+        self._processed_count += 1
+        self._update_queue_pills(self._total_queue_count, self._processed_count, self._failed_indices)
         source = self._queue.pop(0)
         self._current_source = source
         self.status_label.setText(tr('正在分析：{name}').format(name=Path(source).name))
@@ -534,6 +637,7 @@ class MediaReversePage(QWidget):
         self.history_changed.emit()
 
     def _failed(self, message):
+        self._failed_indices.add(self._processed_count)
         self.status_label.setText(tr('分析失败：{message}').format(message=message))
         self._history.append({'time': time.strftime('%Y-%m-%d %H:%M:%S'),
                               'mode': self._mode,
