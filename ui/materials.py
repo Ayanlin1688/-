@@ -313,8 +313,8 @@ def frost_texture():
 
 def paint_surface(widget, painter, elevated=False, hover=0):
     painter.setRenderHint(QPainter.Antialiasing)
-    rect = QRectF(widget.rect()).adjusted(1, 1, -1, -1)
-    radius = RADIUS['container']
+    rect = QRectF(widget.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+    radius = px(16)
     path = QPainterPath(); path.addRoundedRect(rect, radius, radius)
     painter.save(); painter.setClipPath(path)
     painter.fillPath(path, surface_fill(hover))
@@ -324,15 +324,15 @@ def paint_surface(widget, painter, elevated=False, hover=0):
         # Qt QSS has no inset box-shadow. Paint a soft 20px inset explicitly.
         _ar = THEME['accent_rgb']
         for inset in range(px(20), 0, -1):
-            alpha = round(26 * math.exp(-inset/max(1, px(5))))
-            color = (QColor(*THEME['ink'], round(alpha * 1.4)) if LIGHT_MODE
+            alpha = round(22 * math.exp(-inset/max(1, px(5))))
+            color = (QColor(*THEME['ink'], round(alpha * 1.1)) if LIGHT_MODE
                      else QColor(_ar[0], _ar[1], _ar[2], alpha))
             painter.setPen(QPen(color, 1))
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(rect.adjusted(inset, inset, -inset, -inset), radius, radius)
     painter.restore()
     painter.setBrush(Qt.NoBrush)
-    painter.setPen(QPen(surface_border(hover, elevated), 1))
+    painter.setPen(QPen(surface_border(hover, elevated), 0.8 if LIGHT_MODE else 1.0))
     painter.drawRoundedRect(rect, radius, radius)
     # A fine upper highlight gives the translucent surface a lit edge.
     highlight = QLinearGradient(rect.topLeft(), rect.topRight())
@@ -340,7 +340,7 @@ def paint_surface(widget, painter, elevated=False, hover=0):
     highlight.setColorAt(.45, QColor(255, 255, 255, THEME['highlight']))
     highlight.setColorAt(1, QColor(255, 255, 255, 0))
     painter.setPen(QPen(highlight, 1))
-    painter.drawLine(QPointF(px(14), 1), QPointF(widget.width()-px(14), 1))
+    painter.drawLine(QPointF(px(16), 1), QPointF(widget.width()-px(16), 1))
 
 
 @lru_cache(maxsize=24)
@@ -468,11 +468,11 @@ MONITOR = {
 ECOMMERCE_UI = {
     # 单个制作页：浅色参考布局与深色主题共用语义键。
     'single_card': ('#FFFFFF', '#111A31'),
-    'single_card_border': ('#E4E7EE', '#253052'),
+    'single_card_border': ('#E2E8F0', '#253052'),
     'selector_shadow': ('#40000000', '#80000000'),
-    'single_button_border': ('#E4E7EE', '#253052'),
-    'single_button_text': ('#3F5D8F', '#7893C4'),
-    'single_button_hover': ('#E9EDF5', '#1B2440'),
+    'single_button_border': ('#E2E8F0', '#253052'),
+    'single_button_text': ('#2563EB', '#7893C4'),
+    'single_button_hover': ('#EFF6FF', '#1B2440'),
     'single_empty_icon': ('#8E94AE', '#8E94AE'),
     'single_empty_text': ('#5A6076', '#B8C0D4'),
     'single_empty_secondary': ('#9C9CB8', '#8E94AE'),
@@ -539,37 +539,37 @@ ECOMMERCE_UI = {
     'preview_hint': ('#9CA3AF', '#9CA3AF'),
     # 独立图片生成页
     'image_generation_surface': ('#FFFFFF', '#111A31'),
-    'image_generation_input': ('#F5F6FA', '#16203B'),
-    'image_generation_border': ('#E4E7EE', '#253052'),
-    'image_generation_primary': ('#3F5D8F', '#7893C4'),
-    'image_generation_primary_soft': ('#E9EDF5', '#1B2440'),
-    'image_generation_submit': ('#3F5D8F', '#5C77AA'),
-    'image_generation_submit_hover': ('#516E9E', '#7893C4'),
-    'image_generation_submit_pressed': ('#324B75', '#4A6391'),
-    'image_generation_submit_disabled': ('#E4E7EE', '#253052'),
-    'image_generation_cta_start': ('#3F5D8F', '#5C77AA'),
-    'image_generation_cta_end': ('#3F5D8F', '#5C77AA'),
-    'image_generation_hint': ('#5A6076', '#8E94AE'),
-    'image_generation_error': ('#CB3C45', '#FF9EA6'),
+    'image_generation_input': ('#F8FAFC', '#16203B'),
+    'image_generation_border': ('#E2E8F0', '#253052'),
+    'image_generation_primary': ('#2563EB', '#7893C4'),
+    'image_generation_primary_soft': ('#EFF6FF', '#1B2440'),
+    'image_generation_submit': ('#2563EB', '#5C77AA'),
+    'image_generation_submit_hover': ('#3B82F6', '#7893C4'),
+    'image_generation_submit_pressed': ('#1D4ED8', '#4A6391'),
+    'image_generation_submit_disabled': ('#E2E8F0', '#253052'),
+    'image_generation_cta_start': ('#2563EB', '#5C77AA'),
+    'image_generation_cta_end': ('#4F46E5', '#5C77AA'),
+    'image_generation_hint': ('#64748B', '#8E94AE'),
+    'image_generation_error': ('#DC2626', '#FF9EA6'),
     # 独立视频制作页
     'video_creation_surface': ('#FFFFFF', '#111A31'),
-    'video_creation_input': ('#F5F6FA', '#16203B'),
-    'video_creation_border': ('#E4E7EE', '#253052'),
-    'video_creation_primary': ('#3F5D8F', '#7893C4'),
-    'video_creation_primary_soft': ('#E9EDF5', '#1B2440'),
-    'video_creation_info_bg': ('#E9EDF5', '#1B2440'),
-    'video_creation_preview_bg': ('#111827', '#0B1020'),
+    'video_creation_input': ('#F8FAFC', '#16203B'),
+    'video_creation_border': ('#E2E8F0', '#253052'),
+    'video_creation_primary': ('#2563EB', '#7893C4'),
+    'video_creation_primary_soft': ('#EFF6FF', '#1B2440'),
+    'video_creation_info_bg': ('#EFF6FF', '#1B2440'),
+    'video_creation_preview_bg': ('#0F172A', '#0B1020'),
     'video_creation_preview_text': ('#F8FAFC', '#F8FAFC'),
-    'video_creation_success': ('#22A65B', '#7FD69C'),
-    'video_creation_error': ('#CB3C45', '#FF9EA6'),
-    'video_creation_muted': ('#5A6076', '#8E94AE'),
-    'history_type_bg': ('rgba(63,93,143,0.12)', '#1B2440'),
-    'history_type_fg': ('#3F5D8F', '#7893C4'),
-    'history_replica_type_bg': ('rgba(63,93,143,0.14)', '#1B2440'),
-    'history_replica_type_fg': ('#3F5D8F', '#9DB4DE'),
-    'navigation_selected': ('#E9EDF5', '#1B2440'),
-    'navigation_selected_text': ('#3F5D8F', '#EEF1F8'),
-    'navigation_hover': ('#EFF2F8', '#16203B'),
+    'video_creation_success': ('#16A34A', '#7FD69C'),
+    'video_creation_error': ('#DC2626', '#FF9EA6'),
+    'video_creation_muted': ('#64748B', '#8E94AE'),
+    'history_type_bg': ('rgba(37,99,235,0.10)', '#1B2440'),
+    'history_type_fg': ('#2563EB', '#7893C4'),
+    'history_replica_type_bg': ('rgba(79,70,229,0.10)', '#1B2440'),
+    'history_replica_type_fg': ('#4F46E5', '#9DB4DE'),
+    'navigation_selected': ('#EFF6FF', '#1B2440'),
+    'navigation_selected_text': ('#2563EB', '#EEF1F8'),
+    'navigation_hover': ('#F1F5F9', '#16203B'),
     # 电商任务列表
     'task_border': ('#E9EDF5', '#303545'),
     'task_done': ('#16A34A', '#7EDC9F'),

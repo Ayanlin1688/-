@@ -933,7 +933,7 @@ class MainWindow(FluentWindow):
             if inner.isSelected or inner.isEnter:
                 painter.setBrush(QColor(materials.ecommerce_color(
                     'navigation_selected' if inner.isSelected else 'navigation_hover')))
-                painter.drawRoundedRect(QRectF(inner.rect()), px(8), px(8))
+                painter.drawRoundedRect(QRectF(inner.rect()), px(10), px(10))
             color = (materials.ecommerce_color('navigation_selected_text')
                      if inner.isSelected else materials.text_color(1))
             # Keep a readable physical minimum for thin SVG strokes.  At

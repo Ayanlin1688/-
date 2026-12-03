@@ -107,48 +107,49 @@ def _theme_rules(kind, th=None):
         return 'rgba(%d,%d,%d,%s)' % (r, g, b, a)
 
     if kind == 'primary':
-        border = rgba(ar, ag, ab, '0.6' if light else '0.55')
-        hover = rgba(ar, ag, ab, '0.9' if light else '0.85')
+        border = rgba(ar, ag, ab, '0.65' if light else '0.55')
+        hover = rgba(ar, ag, ab, '0.95' if light else '0.88')
+        grad_end = th.get('accent2', th['accent'])
         if light:
-            disabled = ('background:%s; color:rgba(255,255,255,0.75); border-color:%s;'
-                        % (rgba(ar, ag, ab, '0.28'), rgba(ar, ag, ab, '0.3')))
+            disabled = ('background:%s; color:rgba(255,255,255,0.8); border-color:%s;'
+                        % (rgba(ar, ag, ab, '0.32'), rgba(ar, ag, ab, '0.32')))
         else:
-            disabled = ('background:%s; color:rgba(255,255,255,0.4); border-color:rgba(255,255,255,0.08);'
-                        % rgba(ar, ag, ab, '0.16'))
-        return ('PrimaryPushButton {background:%s;'
-                ' color:white; border:1px solid %s; border-radius:8px;}'
-                ' PrimaryPushButton:hover {border-color:%s;}'
-                ' PrimaryPushButton:disabled {%s}') % (th['accent'], border, hover, disabled)
+            disabled = ('background:%s; color:rgba(255,255,255,0.42); border-color:rgba(255,255,255,0.08);'
+                        % rgba(ar, ag, ab, '0.18'))
+        return ('PrimaryPushButton {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);'
+                ' color:white; border:1px solid %s; border-radius:10px; font-weight:600;}'
+                ' PrimaryPushButton:hover {border-color:%s; background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);}'
+                ' PrimaryPushButton:disabled {%s}') % (th['accent'], grad_end, border, hover, grad_end, th['accent'], disabled)
     if kind == 'push':
         if light:
-            return ('PushButton {border-radius:8px; background:%s; border:1px solid %s; color:%s;}'
+            return ('PushButton {border-radius:10px; background:#FFFFFF; border:1px solid %s; color:%s; font-weight:500;}'
                     ' PushButton:hover {background:%s; border-color:%s;}'
                     ' PushButton:disabled {color:%s; background:%s;}') % (
-                rgba(lr, lg, lb, '0.06'), rgba(lr, lg, lb, '0.16'), t1,
-                rgba(lr, lg, lb, '0.1'), rgba(lr, lg, lb, '0.3'),
-                rgba(ir, ig, ib, '0.35'), rgba(ir, ig, ib, '0.04'))
-        return ('PushButton {border-radius:8px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.12); color:white;}'
-                ' PushButton:hover {background:rgba(255,255,255,0.09); border-color:rgba(255,255,255,0.2);}'
+                rgba(lr, lg, lb, '0.24'), t1,
+                rgba(ar, ag, ab, '0.06'), rgba(ar, ag, ab, '0.35'),
+                rgba(ir, ig, ib, '0.38'), rgba(ir, ig, ib, '0.04'))
+        return ('PushButton {border-radius:10px; background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.13); color:white; font-weight:500;}'
+                ' PushButton:hover {background:rgba(255,255,255,0.11); border-color:rgba(255,255,255,0.22);}'
                 ' PushButton:disabled {color:rgba(255,255,255,0.4); background:rgba(255,255,255,0.02);}')
     if kind == 'input':
-        focus = rgba(ar, ag, ab, '0.9')
+        focus = rgba(ar, ag, ab, '0.88')
         if light:
-            return ('LineEdit, SpinBox, ComboBox {border-radius:8px; background:rgba(255,255,255,0.78); color:%s; border:1px solid %s;}'
-                    ' LineEdit:focus, SpinBox:focus {border:1px solid %s; background:rgba(255,255,255,0.96);}'
-                    ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:%s;}'
+            return ('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.92); color:%s; border:1px solid %s;}'
+                    ' LineEdit:focus, SpinBox:focus {border:1.5px solid %s; background:#FFFFFF;}'
+                    ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:%s; background:rgba(241,245,249,0.8);}'
                     ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}') % (
-                t1, rgba(lr, lg, lb, '0.16'), focus, rgba(ir, ig, ib, '0.4'), rgba(ar, ag, ab, '0.16'))
-        return ('LineEdit, SpinBox, ComboBox {border-radius:8px; background:rgba(255,255,255,0.06); color:white; border:1px solid rgba(255,255,255,0.12);}'
-                ' LineEdit:focus, SpinBox:focus {border:1px solid %s; background:rgba(255,255,255,0.08);}'
+                t1, rgba(lr, lg, lb, '0.24'), focus, rgba(ir, ig, ib, '0.42'), rgba(ar, ag, ab, '0.14'))
+        return ('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.07); color:white; border:1px solid rgba(255,255,255,0.13);}'
+                ' LineEdit:focus, SpinBox:focus {border:1.5px solid %s; background:rgba(255,255,255,0.1);}'
                 ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:rgba(255,255,255,0.4);}'
                 ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}') % (focus, rgba(ar, ag, ab, '0.18'))
     if kind == 'card':
-        return 'SettingCard {background:transparent; border:0; border-radius:12px;}'
+        return 'SettingCard {background:transparent; border:0; border-radius:16px;}'
     if kind == 'browser':
         if light:
-            return ('TextBrowser {background:rgba(255,255,255,0.55); color:%s; border:1px solid %s; border-radius:12px;}'
-                    % (th['text2'], rgba(lr, lg, lb, '0.12')))
-        return 'TextBrowser {background:rgba(0,0,0,0.38); color:rgba(255,255,255,0.72); border:1px solid rgba(255,255,255,0.08); border-radius:12px;}'
+            return ('TextBrowser {background:rgba(255,255,255,0.88); color:%s; border:1px solid %s; border-radius:14px;}'
+                    % (th['text2'], rgba(lr, lg, lb, '0.2')))
+        return 'TextBrowser {background:rgba(0,0,0,0.38); color:rgba(255,255,255,0.78); border:1px solid rgba(255,255,255,0.1); border-radius:14px;}'
     return ''
 
 
@@ -314,8 +315,8 @@ class SettingSurface:
                 from PyQt5.QtCore import Qt as _Qt, QRectF as _QRectF
                 painter.setRenderHint(QPainter.Antialiasing)
                 painter.setPen(_Qt.NoPen)
-                painter.setBrush(QColor(255, 255, 255, 96))
-                painter.drawRoundedRect(_QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), RADIUS['container'], RADIUS['container'])
+                painter.setBrush(QColor(255, 255, 255, 110))
+                painter.drawRoundedRect(_QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 16, 16)
         except Exception:
             pass
 

@@ -10,9 +10,10 @@ import urllib.request
 from pathlib import Path
 
 from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt5.QtGui import QDesktopServices, QImageReader, QPixmap
+from PyQt5.QtGui import QColor, QDesktopServices, QImageReader, QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QBoxLayout, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QApplication, QBoxLayout, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
 )
 from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, LineEdit, PrimaryPushButton, PushButton, ToolButton
@@ -359,11 +360,12 @@ class _ProjectCard(QFrame):
         super().__init__(page.cards_host)
         self.setObjectName('replicaCard')
         self.setMinimumWidth(0)
+        self.setCursor(Qt.PointingHandCursor)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(px(18), px(18), px(18), px(18))
-        layout.setSpacing(px(7))
+        layout.setContentsMargins(px(18), px(18), px(18), px(16))
+        layout.setSpacing(px(8))
         header_row = QHBoxLayout()
-        header_row.setSpacing(px(8))
+        header_row.setSpacing(px(10))
         try:
             shot_count = len(page.repository.list_shots(project['id']) or [])
         except Exception:
@@ -373,30 +375,51 @@ class _ProjectCard(QFrame):
         self.card_icon_frame.setObjectName('replicaCardIconFrame')
         self.card_icon_frame.setFixedSize(px(40), px(40))
         self.card_icon_frame.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.card_icon_frame.setStyleSheet(
-            'QFrame#replicaCardIconFrame {background:rgb(244,246,251); border:1px solid rgb(226,232,240); border-radius:%dpx;}'
-            % px(8))
         icon_layout = QVBoxLayout(self.card_icon_frame)
         icon_layout.setContentsMargins(0, 0, 0, 0)
         self.card_icon = IconWidget(FIF.MOVIE, self.card_icon_frame)
-        self.card_icon.setFixedSize(px(24), px(24))
+        self.card_icon.setFixedSize(px(20), px(20))
         self.card_icon.setAttribute(Qt.WA_TransparentForMouseEvents)
         icon_layout.addWidget(self.card_icon, 0, Qt.AlignCenter)
         header_row.addWidget(self.card_icon_frame, 0, Qt.AlignTop)
+
+        title_col = QVBoxLayout()
+        title_col.setContentsMargins(0, 0, 0, 0)
+        title_col.setSpacing(px(3))
         title = QLabel(project.get('title') or tr('未命名复刻项目'), self)
         title.setObjectName('replicaProjectTitle')
         title.setWordWrap(True)
         title.setMinimumWidth(0)
         title.setAttribute(Qt.WA_TransparentForMouseEvents)
-        header_row.addWidget(title, 1)
+        title_col.addWidget(title)
+        ratio_language = f"{project.get('ratio') or '9:16'} · {project.get('language') or 'zh-CN'}"
+        ratio_label = QLabel(ratio_language, self)
+        ratio_label.setObjectName('replicaProjectRatioLanguage')
+        ratio_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        title_col.addWidget(ratio_label)
+        header_row.addLayout(title_col, 1)
+
+        meta_col = QVBoxLayout()
+        meta_col.setContentsMargins(0, 0, 0, 0)
+        meta_col.setSpacing(px(4))
         self.shots_label = QLabel(shots_text, self)
         self.shots_label.setObjectName('replicaProjectShots')
+        self.shots_label.setAlignment(Qt.AlignCenter)
         self.shots_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        header_row.addWidget(self.shots_label, 0, Qt.AlignTop)
+        meta_col.addWidget(self.shots_label, 0, Qt.AlignRight)
+        status_key = str(project.get('status') or 'draft')
+        self.status_label = QLabel(_status_text(status_key), self)
+        self.status_label.setObjectName('replicaProjectStatus')
+        self.status_label.setProperty('statusTone', status_key)
+        self.status_label.setAlignment(Qt.AlignCenter)
+        self.status_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        meta_col.addWidget(self.status_label, 0, Qt.AlignRight)
+        header_row.addLayout(meta_col, 0)
         layout.addLayout(header_row)
+
         summary = ' '.join(str(project.get('prompt') or '').split())
-        if len(summary) > 58:
-            summary = summary[:57].rstrip() + '…'
+        if len(summary) > 64:
+            summary = summary[:63].rstrip() + '…'
         self.prompt_summary = QLabel(summary or tr('尚未填写创作要求'), self)
         self.prompt_summary.setObjectName('replicaPromptSummary')
         self.prompt_summary.setWordWrap(True)
@@ -404,49 +427,60 @@ class _ProjectCard(QFrame):
         self.prompt_summary.setMaximumHeight(px(42))
         self.prompt_summary.setAttribute(Qt.WA_TransparentForMouseEvents)
         layout.addWidget(self.prompt_summary)
-        # Keep the machine-readable status/model available to the existing
-        # project-card tests and accessibility tooling without adding a second
-        # visible row to the reference layout.
-        self.status_label = QLabel(_status_text(project.get('status')), self)
-        self.status_label.setObjectName('replicaProjectStatus')
-        self.status_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        layout.addWidget(self.status_label)
+
         self.model_label = QLabel(project.get('model') or tr('尚未选择模型'), self)
         self.model_label.setObjectName('replicaProjectModel')
         self.model_label.setToolTip(project.get('model') or '')
         self.model_label.hide()
         layout.addWidget(self.model_label)
-        ratio_language = f"{project.get('ratio') or '9:16'} · {project.get('language') or 'zh-CN'}"
-        ratio_label = QLabel(ratio_language, self)
-        ratio_label.setObjectName('replicaProjectRatioLanguage')
-        ratio_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        layout.addWidget(ratio_label)
+
+        layout.addStretch(1)
+
+        footer_row = QHBoxLayout()
+        footer_row.setContentsMargins(0, px(4), 0, 0)
+        footer_row.setSpacing(px(6))
         timestamp = str(project.get('updated_at') or project.get('created_at') or '')[:16]
         time_label = QLabel(timestamp, self)
         time_label.setObjectName('replicaProjectTime')
         time_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        layout.addWidget(time_label)
-        layout.addStretch(1)
-        actions = WrapLayout(spacing=px(8))
-        self.continue_button = PushButton(tr('继续制作'), self)
+        footer_row.addWidget(time_label, 1, Qt.AlignVCenter)
+
+        self._actions_host = QWidget(self)
+        self._actions_host.setObjectName('replicaCardActionsHost')
+        actions = QHBoxLayout(self._actions_host)
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(px(6))
+        self.continue_button = PushButton(tr('继续制作'), self._actions_host)
         self.continue_button.clicked.connect(lambda: page.open_project(project['id']))
         actions.addWidget(self.continue_button)
-        self.open_button = ToolButton(FIF.DOWNLOAD, self)
+        self.open_button = ToolButton(FIF.DOWNLOAD, self._actions_host)
         self.open_button.setToolTip(tr('打开文件'))
         self.open_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
         self.open_button.clicked.connect(lambda: page.open_result(project))
         actions.addWidget(self.open_button)
-        self.copy_button = ToolButton(FIF.COPY, self)
+        self.copy_button = ToolButton(FIF.COPY, self._actions_host)
         self.copy_button.setToolTip(tr('拷贝链接'))
         self.copy_button.setEnabled(bool(project.get('result_url') or project.get('result_path')))
         self.copy_button.clicked.connect(lambda: page.copy_project_result(project))
         actions.addWidget(self.copy_button)
-        self.delete_button = ToolButton(FIF.DELETE, self)
+        self.delete_button = ToolButton(FIF.DELETE, self._actions_host)
         self.delete_button.setToolTip(tr('删除'))
         self.delete_button.setEnabled(project['id'] not in page._workers and project.get('status') not in {'uploading', 'submitting'})
         self.delete_button.clicked.connect(lambda: page.delete_project(project['id']))
         actions.addWidget(self.delete_button)
-        layout.addLayout(actions)
+        footer_row.addWidget(self._actions_host, 0, Qt.AlignRight)
+        layout.addLayout(footer_row)
+
+        self._card_shadow = QGraphicsDropShadowEffect(self)
+        self._card_shadow.setBlurRadius(px(14))
+        self._card_shadow.setOffset(0, px(3))
+        self._card_shadow.setColor(QColor(15, 23, 42, 14))
+        self.setGraphicsEffect(self._card_shadow)
+
+        self._actions_opacity = QGraphicsOpacityEffect(self._actions_host)
+        self._actions_opacity.setOpacity(0.72)
+        self._actions_host.setGraphicsEffect(self._actions_opacity)
+
         # 已按 px() 设定尺寸，避免全局缩放再次缩放。
         self.setProperty('studioManagedScale', True)
         self.prompt_summary.setProperty('studioManagedScale', True)
@@ -455,6 +489,20 @@ class _ProjectCard(QFrame):
         style_controls(self)
         self._project_id = project['id']
         self._page = page
+
+    def enterEvent(self, event):
+        self._card_shadow.setBlurRadius(px(26))
+        self._card_shadow.setOffset(0, px(8))
+        self._card_shadow.setColor(QColor(37, 99, 235, 34))
+        self._actions_opacity.setOpacity(1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._card_shadow.setBlurRadius(px(14))
+        self._card_shadow.setOffset(0, px(3))
+        self._card_shadow.setColor(QColor(15, 23, 42, 14))
+        self._actions_opacity.setOpacity(0.72)
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -915,6 +963,8 @@ class ReplicaPage(QWidget):
         self.resolution_combo = self._parameter_combo('分辨率', parameters)
         self.generation_action = self._parameter_host('')
         self.generate_button = PrimaryPushButton(tr('开始复刻'), self.generation_action)
+        self.generate_button.setObjectName('replicaGenerateBtn')
+        self.generate_button.setMinimumHeight(px(38))
         self.generate_button.clicked.connect(self.submit_generation)
         self.generation_action.layout().addWidget(self.generate_button)
         self.model_hint = QLabel(self.prompt_card)
@@ -1432,10 +1482,13 @@ class ReplicaPage(QWidget):
         self._image_widgets = []
         for index, path in enumerate(self.product_images):
             frame = QFrame(self.images_host)
+            frame.setObjectName('replicaThumbCard')
             frame.setMinimumWidth(0)
             column = QVBoxLayout(frame)
-            column.setContentsMargins(0, 0, 0, 0)
+            column.setContentsMargins(px(8), px(8), px(8), px(8))
+            column.setSpacing(px(6))
             preview = PushButton(f'@图片{index + 1}', frame)
+            preview.setObjectName('replicaThumbPreviewBtn')
             pixmap = QPixmap(path)
             if not pixmap.isNull():
                 from PyQt5.QtGui import QIcon
@@ -1447,19 +1500,31 @@ class ReplicaPage(QWidget):
             preview.setFixedHeight(px(105))
             preview.clicked.connect(lambda checked=False, i=index: ImageLightbox.show_images(self, self.product_images, i))
             column.addWidget(preview)
+            top_meta = QHBoxLayout()
+            top_meta.setContentsMargins(0, 0, 0, 0)
+            top_meta.setSpacing(px(4))
+            index_badge = QLabel(f'@{index + 1}', frame)
+            index_badge.setObjectName('replicaThumbIndex')
+            top_meta.addWidget(index_badge, 0, Qt.AlignLeft)
+            top_meta.addStretch(1)
             synced = QLabel(tr('已同步'), frame)
             synced.setObjectName('replicaSyncedBadge')
             synced.setAlignment(Qt.AlignCenter)
-            column.addWidget(synced, 0, Qt.AlignRight)
+            top_meta.addWidget(synced, 0, Qt.AlignRight)
+            column.addLayout(top_meta)
             actions = WrapLayout(spacing=px(4))
             for text, delta in (('←', -1), ('→', 1)):
                 button = PushButton(text, frame)
+                button.setObjectName('replicaThumbActionBtn')
                 button.setProperty('studioManagedScale', True)
                 button.setFixedWidth(px(34))
                 button.setEnabled(self._can_edit_inputs() and 0 <= index + delta < len(self.product_images))
                 button.clicked.connect(lambda checked=False, i=index, offset=delta: self.move_product_image(i, offset))
                 actions.addWidget(button)
             remove = PushButton('×', frame)
+            remove.setObjectName('replicaThumbRemoveBtn')
+            remove.setProperty('studioManagedScale', True)
+            remove.setFixedWidth(px(34))
             remove.setEnabled(self._can_edit_inputs())
             remove.clicked.connect(lambda checked=False, i=index: self.remove_product_image(i))
             actions.addWidget(remove)
@@ -1735,38 +1800,114 @@ class ReplicaPage(QWidget):
         style_page(self)
         style_controls(self)
         colors = materials.palette()
+        dark = not bool(colors.get('light'))
         surface = materials.rgba(colors['surface'])
+        surface_alt = materials.rgba(colors.get('surface_alt', colors['surface']))
         border = materials.rgba(colors['border'])
+        accent = colors['accent']
+        accent2 = colors.get('accent2', accent)
+        text1 = materials.text_color(1)
+        text2 = materials.text_color(2)
+        text3 = materials.text_color(3)
+        banner_bg = (
+            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30,41,59,0.92), stop:1 rgba(37,99,235,0.22))'
+            if dark else
+            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgb(239,246,255), stop:0.55 rgb(245,243,255), stop:1 rgb(248,250,252))'
+        )
+        icon_bg = (
+            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(59,130,246,0.24), stop:1 rgba(139,92,246,0.22))'
+            if dark else
+            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgb(239,246,255), stop:1 rgb(238,242,255))'
+        )
+        drop_bg = 'rgba(255,255,255,0.03)' if dark else 'rgb(248,250,252)'
+        drop_border = 'rgba(148,163,184,0.34)' if dark else 'rgb(203,213,225)'
+        workflow_bg = (
+            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30,41,59,0.94), stop:1 rgba(15,23,42,0.96))'
+            if dark else
+            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgb(244,248,255), stop:1 rgb(248,250,252))'
+        )
+        step_active_bg = 'rgba(37,99,235,0.18)' if dark else 'rgb(239,246,255)'
+        pill_bg = 'rgba(59,130,246,0.16)' if dark else 'rgb(239,246,255)'
+        thumb_bg = 'rgba(15,23,42,0.55)' if dark else 'rgb(248,250,252)'
+        synced_bg = 'rgba(16,185,129,0.18)' if dark else 'rgb(236,253,245)'
+        synced_fg = 'rgb(52,211,153)' if dark else 'rgb(5,150,105)'
+        danger_bg = 'rgba(239,68,68,0.14)' if dark else 'rgb(254,242,242)'
+        danger_fg = 'rgb(248,113,113)' if dark else 'rgb(220,38,38)'
+        preview_bg = 'rgba(15,23,42,0.88)' if dark else 'rgba(241,245,249,0.99)'
+
         self.body_content.setStyleSheet(
-            'QFrame#replicaEditorBanner {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
-            'stop:0 #EAF3FF, stop:1 #F3ECFF); border:1px solid %s; border-radius:%dpx;}'
-            'QLabel#replicaBannerTitle {font-size:%dpx; font-weight:700; color:#172033;}'
-            'QLabel#replicaBannerSubtitle {font-size:%dpx; color:#5B6475;}'
+            'QFrame#replicaEditorBanner {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaBannerTitle {font-size:%dpx; font-weight:700; color:%s;}'
+            'QLabel#replicaBannerSubtitle {font-size:%dpx; color:%s;}'
             'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
-            'QFrame#replicaDropZone {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
-            'QFrame#replicaEmptyState {background:transparent; border:1px dashed %s; border-radius:%dpx;}'
-            'QFrame#replicaWorkflowCard {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
-            'stop:0 #EAF3FF, stop:1 #F5F7FF); border:1px solid %s; border-radius:%dpx;}'
-            'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle, QLabel#replicaCostHint {color:%s; font-size:%dpx;}'
+            'QFrame#replicaCard:hover {border:1px solid %s;}'
+            'QFrame#replicaCardIconFrame {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaProjectTitle {font-size:%dpx; font-weight:700; color:%s;}'
+            'QLabel#replicaProjectRatioLanguage, QLabel#replicaProjectTime {font-size:%dpx; color:%s;}'
+            'QLabel#replicaPromptSummary {font-size:%dpx; color:%s; line-height:1.4;}'
+            'QLabel#replicaProjectShots {background:%s; color:%s; border-radius:%dpx; padding:%dpx %dpx; font-size:%dpx; font-weight:600;}'
+            'QLabel#replicaProjectStatus {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx %dpx; font-size:%dpx; font-weight:600;}'
+            'QLabel#replicaProjectStatus[statusTone="succeeded"] {background:%s; color:%s; border-color:%s;}'
+            'QLabel#replicaProjectStatus[statusTone="failed"], QLabel#replicaProjectStatus[statusTone="cancelled"] {background:%s; color:%s; border-color:%s;}'
+            'QLabel#replicaProjectStatus[statusTone="queued"], QLabel#replicaProjectStatus[statusTone="processing"], QLabel#replicaProjectStatus[statusTone="uploading"], QLabel#replicaProjectStatus[statusTone="submitting"], QLabel#replicaProjectStatus[statusTone="saving"] {background:%s; color:%s; border-color:%s;}'
+            'QFrame#replicaDropZone, QFrame#replicaEmptyState {background:%s; border:1.5px dashed %s; border-radius:%dpx;}'
+            'QFrame#replicaThumbCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaThumbIndex {background:%s; color:%s; border-radius:%dpx; padding:%dpx %dpx; font-size:%dpx; font-weight:700;}'
+            'QLabel#replicaSyncedBadge {background:%s; color:%s; border-radius:%dpx; padding:%dpx %dpx; font-size:%dpx; font-weight:600;}'
+            'QPushButton#replicaThumbPreviewBtn {background:%s; border:1px solid %s; border-radius:%dpx; text-align:left; padding:%dpx;}'
+            'QPushButton#replicaThumbActionBtn {background:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
+            'QPushButton#replicaThumbRemoveBtn {background:%s; color:%s; border:1px solid transparent; border-radius:%dpx; padding:%dpx; font-weight:700;}'
+            'QFrame#replicaWorkflowCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaWorkflowModelBadge {background:%s; color:%s; border-radius:%dpx; padding:%dpx %dpx; font-size:%dpx; font-weight:600;}'
+            'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle, QLabel#replicaCostHint, QLabel#replicaMaterialFooterHint {color:%s; font-size:%dpx;}'
             'QFrame#replicaPreview {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowStep {background:%s; border:1px solid %s; border-radius:%dpx;}'
-            'QFrame#replicaWorkflowStepActive {background:#E3F0FF; border:1px solid #3B82F6; border-radius:12px;}'
-            'QLabel#replicaWorkflowNumber {color:%s; font-weight:600;}'
-            'QLabel#replicaSectionNumber {color:%s; font-size:%dpx; font-weight:700;}'
-            'QLabel#replicaSectionTitle {font-size:%dpx; font-weight:600;}'
-            'QLabel#replicaTitle {font-size:%dpx; font-weight:600;}'
+            'QFrame#replicaWorkflowStepActive {background:%s; border:1.5px solid %s; border-radius:%dpx;}'
+            'QLabel#replicaWorkflowNumber {color:%s; font-weight:700; font-size:%dpx;}'
+            'QLabel#replicaSectionNumber {background:%s; color:%s; border-radius:%dpx; padding:%dpx %dpx; font-size:%dpx; font-weight:700;}'
+            'QLabel#replicaSectionTitle {font-size:%dpx; font-weight:700; color:%s;}'
+            'QLabel#replicaTitle {font-size:%dpx; font-weight:700; color:%s;}'
             'QLabel#replicaMessage {color:%s; padding:%dpx;}'
             'QPlainTextEdit {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
-            % (border, px(10), px(22), px(13),
-               surface, border, px(28),
-               border, px(12),
-               border, px(12),
-               border, px(20),
-               materials.text_color(2), px(12),
+            'QPlainTextEdit:focus {border:1.5px solid %s;}'
+            'QPushButton#replicaGenerateBtn {background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %s, stop:1 %s); color:white; border:none; border-radius:%dpx; padding:%dpx %dpx; font-weight:600;}'
+            'QPushButton#replicaGenerateBtn:disabled {background:%s; color:%s;}'
+            % (banner_bg, border, px(16),
+               px(20), text1,
+               px(13), text2,
+               surface, border, px(16),
+               accent,
+               icon_bg, border, px(12),
+               px(15), text1,
+               px(12), text3,
+               px(13), text2,
+               pill_bg, accent, px(7), px(2), px(8), px(11),
+               surface_alt, text2, border, px(7), px(2), px(8), px(11),
+               synced_bg, synced_fg, synced_fg,
+               danger_bg, danger_fg, danger_fg,
+               pill_bg, accent, accent,
+               drop_bg, drop_border, px(14),
+               thumb_bg, border, px(12),
+               pill_bg, accent, px(6), px(2), px(6), px(11),
+               synced_bg, synced_fg, px(6), px(2), px(6), px(11),
+               surface, border, px(10), px(6),
+               surface, border, px(8), px(2),
+               danger_bg, danger_fg, px(8), px(2),
+               workflow_bg, border, px(16),
+               pill_bg, accent, px(8), px(3), px(10), px(11),
+               text2, px(12),
+               preview_bg, border, px(14),
                surface, border, px(12),
-               materials.rgba(colors.get('surface_alt', colors['surface'])), border, px(8),
-               colors['accent'], colors['accent'], px(20), px(19), px(25),
-               colors.get('warning', '#E8AB61'), px(8), surface, materials.text_color(1), border, px(7), px(8)))
+               step_active_bg, accent, px(12),
+               accent, px(13),
+               pill_bg, accent, px(8), px(3), px(9), px(13),
+               px(17), text1,
+               px(24), text1,
+               colors.get('warning', accent), px(8),
+               surface, text1, border, px(10), px(10),
+               accent,
+               accent, accent2, px(10), px(8), px(18),
+               surface_alt, text3))
         self._layout_call.schedule()
         self._update_workflow_highlight()
 
