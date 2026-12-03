@@ -364,14 +364,31 @@ class _ProjectCard(QFrame):
         layout.setSpacing(px(7))
         header_row = QHBoxLayout()
         header_row.setSpacing(px(8))
-        self.folder_icon = IconWidget(FIF.FOLDER, self)
-        self.folder_icon.setFixedSize(px(26), px(26))
-        header_row.addWidget(self.folder_icon, 0, Qt.AlignTop)
+        try:
+            shot_count = len(page.repository.list_shots(project['id']) or [])
+        except Exception:
+            shot_count = 0
+        shots_text = tr('{count} 镜').format(count=shot_count if shot_count else 1)
+        self.card_icon = QLabel('🔥', self)
+        self.card_icon.setObjectName('replicaCardGlyph')
+        self.card_icon.setFixedSize(px(44), px(44))
+        self.card_icon.setAlignment(Qt.AlignCenter)
+        self.card_icon.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.card_icon.setStyleSheet(
+            'QLabel#replicaCardGlyph {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
+            'stop:0 #FF6B6B, stop:1 #EE5A52); border-radius:%dpx; font-size:%dpx; color:white;}'
+            % (px(8), px(20)))
+        header_row.addWidget(self.card_icon, 0, Qt.AlignTop)
         title = QLabel(project.get('title') or tr('未命名复刻项目'), self)
         title.setObjectName('replicaProjectTitle')
         title.setWordWrap(True)
         title.setMinimumWidth(0)
+        title.setAttribute(Qt.WA_TransparentForMouseEvents)
         header_row.addWidget(title, 1)
+        self.shots_label = QLabel(shots_text, self)
+        self.shots_label.setObjectName('replicaProjectShots')
+        self.shots_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        header_row.addWidget(self.shots_label, 0, Qt.AlignTop)
         layout.addLayout(header_row)
         summary = ' '.join(str(project.get('prompt') or '').split())
         if len(summary) > 58:
@@ -381,12 +398,14 @@ class _ProjectCard(QFrame):
         self.prompt_summary.setWordWrap(True)
         self.prompt_summary.setMinimumWidth(0)
         self.prompt_summary.setMaximumHeight(px(42))
+        self.prompt_summary.setAttribute(Qt.WA_TransparentForMouseEvents)
         layout.addWidget(self.prompt_summary)
         # Keep the machine-readable status/model available to the existing
         # project-card tests and accessibility tooling without adding a second
         # visible row to the reference layout.
         self.status_label = QLabel(_status_text(project.get('status')), self)
         self.status_label.setObjectName('replicaProjectStatus')
+        self.status_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         layout.addWidget(self.status_label)
         self.model_label = QLabel(project.get('model') or tr('尚未选择模型'), self)
         self.model_label.setObjectName('replicaProjectModel')
@@ -396,10 +415,12 @@ class _ProjectCard(QFrame):
         ratio_language = f"{project.get('ratio') or '9:16'} · {project.get('language') or 'zh-CN'}"
         ratio_label = QLabel(ratio_language, self)
         ratio_label.setObjectName('replicaProjectRatioLanguage')
+        ratio_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         layout.addWidget(ratio_label)
         timestamp = str(project.get('updated_at') or project.get('created_at') or '')[:16]
         time_label = QLabel(timestamp, self)
         time_label.setObjectName('replicaProjectTime')
+        time_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         layout.addWidget(time_label)
         layout.addStretch(1)
         actions = WrapLayout(spacing=px(8))
@@ -428,6 +449,15 @@ class _ProjectCard(QFrame):
         self.setMinimumHeight(px(210))
         self.setMaximumHeight(px(240))
         style_controls(self)
+        self._project_id = project['id']
+        self._page = page
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton:
+            self._page.open_project(self._project_id)
+            event.accept()
+            return
+        super().mousePressEvent(event)
 
 
 class ReplicaPage(QWidget):
@@ -602,7 +632,7 @@ class ReplicaPage(QWidget):
         self.new_button.clicked.connect(self.new_project)
         controls.addWidget(self.new_button)
         content_layout.addLayout(controls)
-        self.empty_label = QLabel(tr('还没有复刻项目，点击新建开始制作。'), self.list_content)
+        self.empty_label = QLabel(tr('新建后上传原片，系统会自动拆镜并给出结构模板。'), self.list_content)
         self.empty_label.setWordWrap(True)
         self.empty_label.setAlignment(Qt.AlignCenter)
         content_layout.addWidget(self.empty_label)
@@ -1748,7 +1778,7 @@ class ReplicaPage(QWidget):
         self.project_title_edit.setPlaceholderText(tr('项目标题'))
         self.prompt_edit.setPlaceholderText(tr('描述商品替换、镜头、动作与节奏要求。'))
         self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
-        self.empty_label.setText(tr('还没有复刻项目，点击新建开始制作。'))
+        self.empty_label.setText(tr('新建后上传原片，系统会自动拆镜并给出结构模板。'))
         self.video_hint.setText(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'))
         self.images_url_button.setText(tr('导入'))
         self.result_hint.setText(tr('结果会自动保存到项目目录，可打开文件或复制结果链接。'))
