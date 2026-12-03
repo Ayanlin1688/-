@@ -369,16 +369,20 @@ class _ProjectCard(QFrame):
         except Exception:
             shot_count = 0
         shots_text = tr('{count} 镜').format(count=shot_count if shot_count else 1)
-        self.card_icon = QLabel('🔥', self)
-        self.card_icon.setObjectName('replicaCardGlyph')
-        self.card_icon.setFixedSize(px(44), px(44))
-        self.card_icon.setAlignment(Qt.AlignCenter)
+        self.card_icon_frame = QFrame(self)
+        self.card_icon_frame.setObjectName('replicaCardIconFrame')
+        self.card_icon_frame.setFixedSize(px(40), px(40))
+        self.card_icon_frame.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.card_icon_frame.setStyleSheet(
+            'QFrame#replicaCardIconFrame {background:rgb(244,246,251); border:1px solid rgb(226,232,240); border-radius:%dpx;}'
+            % px(8))
+        icon_layout = QVBoxLayout(self.card_icon_frame)
+        icon_layout.setContentsMargins(0, 0, 0, 0)
+        self.card_icon = IconWidget(FIF.MOVIE, self.card_icon_frame)
+        self.card_icon.setFixedSize(px(24), px(24))
         self.card_icon.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.card_icon.setStyleSheet(
-            'QLabel#replicaCardGlyph {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,'
-            'stop:0 rgb(255,107,107), stop:1 rgb(238,90,82)); border-radius:%dpx; font-size:%dpx; color:white;}'
-            % (px(8), px(20)))
-        header_row.addWidget(self.card_icon, 0, Qt.AlignTop)
+        icon_layout.addWidget(self.card_icon, 0, Qt.AlignCenter)
+        header_row.addWidget(self.card_icon_frame, 0, Qt.AlignTop)
         title = QLabel(project.get('title') or tr('未命名复刻项目'), self)
         title.setObjectName('replicaProjectTitle')
         title.setWordWrap(True)
@@ -393,7 +397,7 @@ class _ProjectCard(QFrame):
         summary = ' '.join(str(project.get('prompt') or '').split())
         if len(summary) > 58:
             summary = summary[:57].rstrip() + '…'
-        self.prompt_summary = QLabel(summary or tr('尚未填写复刻要求'), self)
+        self.prompt_summary = QLabel(summary or tr('尚未填写创作要求'), self)
         self.prompt_summary.setObjectName('replicaPromptSummary')
         self.prompt_summary.setWordWrap(True)
         self.prompt_summary.setMinimumWidth(0)
@@ -525,7 +529,7 @@ class ReplicaPage(QWidget):
         self.title_label = QLabel(tr('爆款复刻'), self)
         self.title_label.setObjectName('replicaTitle')
         body.addWidget(self.title_label)
-        self.caption_label = QLabel(tr('上传参考视频与商品图，用你的要求制作复刻视频。'), self)
+        self.caption_label = QLabel(tr('导入参考视频和商品图片，选择模型生成复刻视频'), self)
         self.caption_label.setWordWrap(True)
         body.addWidget(self.caption_label)
         self.message_label = QLabel(self)
@@ -590,6 +594,12 @@ class ReplicaPage(QWidget):
         if project_id:
             self.open_project(project_id)
 
+    def _show_active_projects(self):
+        self.show_projects()
+        idx = self.status_filter.findData('active')
+        if idx >= 0:
+            self.status_filter.setCurrentIndex(idx)
+
     def _show_history_page(self):
         self.save_project()
         self._refresh_history_page()
@@ -610,7 +620,7 @@ class ReplicaPage(QWidget):
         content_layout.setSpacing(px(16))
         controls = WrapLayout(spacing=px(10))
         self.search_edit = LineEdit(self.list_content)
-        self.search_edit.setPlaceholderText(tr('搜索项目'))
+        self.search_edit.setPlaceholderText(tr('搜索项目名称与创作要求'))
         self.search_edit.setMinimumWidth(0)
         self.search_edit.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.search_edit.textChanged.connect(self.refresh_projects)
@@ -684,6 +694,8 @@ class ReplicaPage(QWidget):
         self.reference_preview.setVisible(has_video)
         self.images_empty.setVisible(not has_images)
         self.images_host.setVisible(has_images)
+        if hasattr(self, 'choose_video_button'):
+            self.choose_video_button.setText(tr('更换') if has_video else tr('手动上传'))
 
     def _card(self, title, section_number=None):
         frame = QFrame(self.editor_page)
@@ -727,9 +739,12 @@ class ReplicaPage(QWidget):
         self.save_button = PushButton(tr('保存项目'), self.editor_page)
         self.save_button.clicked.connect(self.save_project)
         header.addWidget(self.save_button)
-        self.history_button = PushButton(tr('任务历史'), self.editor_page)
+        self.history_button = PushButton(tr('历史任务'), self.editor_page)
         self.history_button.clicked.connect(self._open_history)
         header.addWidget(self.history_button)
+        self.active_projects_button = PushButton(tr('进行中的项目'), self.editor_page)
+        self.active_projects_button.clicked.connect(self._show_active_projects)
+        header.addWidget(self.active_projects_button)
         self.version_label = QLabel(f'v{APP_VERSION}', self.editor_page)
         self.version_label.setObjectName('replicaVersionLabel')
         header.addWidget(self.version_label)
@@ -767,8 +782,8 @@ class ReplicaPage(QWidget):
         left = QVBoxLayout(self.left_column)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(px(16))
-        self.materials_card, material, self.materials_title = self._card('素材', '01')
-        self.materials_sync_label = QLabel(tr('本地即可用，远端自动同步'), self.materials_card)
+        self.materials_card, material, self.materials_title = self._card('参考素材', '01')
+        self.materials_sync_label = QLabel(tr('本地立即可用，远端自动同步'), self.materials_card)
         self.materials_sync_label.setObjectName('replicaMaterialsSync')
         self.materials_sync_label.setAlignment(Qt.AlignRight)
         material.addWidget(self.materials_sync_label)
@@ -845,11 +860,19 @@ class ReplicaPage(QWidget):
         self.material_columns.addWidget(video_panel, 1)
         self.material_columns.addWidget(image_panel, 1)
         material.addLayout(self.material_columns)
+        self.material_footer_hint = QLabel(tr('提交时自动同步图床，然后通过当前客户端网关生成。'), self.materials_card)
+        self.material_footer_hint.setObjectName('replicaMaterialFooterHint')
+        self.material_footer_hint.setWordWrap(True)
+        material.addWidget(self.material_footer_hint)
         left.addWidget(self.materials_card)
-        self.prompt_card, prompt, self.prompt_title = self._card('指令', '02')
+        self.prompt_card, prompt, self.prompt_title = self._card('复刻要求', '02')
+        self.prompt_hint_label = QLabel(tr('字幕和声音可按提示词自由处理'), self.prompt_card)
+        self.prompt_hint_label.setObjectName('replicaMaterialsSync')
+        self.prompt_hint_label.setAlignment(Qt.AlignRight)
+        prompt.addWidget(self.prompt_hint_label)
         self.prompt_edit = QPlainTextEdit(self.prompt_card)
         self.prompt_edit.setObjectName('replicaPrompt')
-        self.prompt_edit.setPlaceholderText(tr('描述商品替换、镜头、动作与节奏要求。'))
+        self.prompt_edit.setPlaceholderText(tr('例如：保持参考视频的动作、镜头和节奏，将原商品全部替换为参考商品；禁止原商品出现在尾帧、边缘、遮挡区域、反射和残影中。'))
         self.prompt_edit.setFixedHeight(px(170))
         self.prompt_edit.textChanged.connect(self._prompt_changed)
         prompt.addWidget(self.prompt_edit)
@@ -909,7 +932,7 @@ class ReplicaPage(QWidget):
         right = QVBoxLayout(self.right_column)
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(px(16))
-        self.result_card, result, self.result_title = self._card('结果', '03')
+        self.result_card, result, self.result_title = self._card('生成预览', '03')
         self.result_preview = _AspectPreview(
             '▶\n生成结果会显示在这里\n提交后可在此预览视频', self.result_card)
         self.result_preview.setStyleSheet('QFrame#replicaPreview {border-style:dashed;}')
@@ -1206,8 +1229,9 @@ class ReplicaPage(QWidget):
             self._save_timer.start()
 
     def _open_history(self):
-        # 先保存当前项目，再进入统一任务历史。
+        # 先保存当前项目，再进入内部任务历史页并同时通知全局导航信号。
         self.save_project()
+        self._show_history_page()
         self.navigate_history.emit()
 
     def save_project(self):
@@ -1761,7 +1785,7 @@ class ReplicaPage(QWidget):
         self.replica_goal_hint.setText(
             tr('商品外观参考商品图，镜头、动作与节奏参考视频。生成后可对照参考视频与生成预览检查商品外观和视频风格的一致性；一致程度以实际预览为准。无参考素材时显示占位画面，开始生成仍需参考视频与至少1张商品图。')
         )
-        self.choose_video_button.setText(tr('手动上传'))
+        self.choose_video_button.setText(tr('更换') if getattr(self, 'reference_video_path', '') else tr('手动上传'))
         for empty in (self.video_empty, self.images_empty, self.result_empty):
             empty.title_label.setText(tr(empty.title_source))
             empty.subtitle_label.setText(tr(empty.subtitle_source))
@@ -1771,12 +1795,13 @@ class ReplicaPage(QWidget):
         self.video_url_button.setText(tr('导入'))
         self.images_url_button.setText(tr('导入'))
         self.generate_button.setText(tr('开始复刻'))
-        self.materials_title.setText(tr('素材'))
-        self.prompt_title.setText(tr('指令'))
-        self.result_title.setText(tr('结果'))
+        self.materials_title.setText(tr('参考素材'))
+        self.prompt_title.setText(tr('复刻要求'))
+        self.result_title.setText(tr('生成预览'))
         self.parameters_title.setText(tr('模型与参数'))
         self.project_title_edit.setPlaceholderText(tr('项目标题'))
-        self.prompt_edit.setPlaceholderText(tr('描述商品替换、镜头、动作与节奏要求。'))
+        self.prompt_edit.setPlaceholderText(
+            tr('例如：保持参考视频的动作、镜头和节奏，将原商品全部替换为参考商品；禁止原商品出现在尾帧、边缘、遮挡区域、反射和残影中。'))
         self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
         self.empty_label.setText(tr('新建后上传原片，系统会自动拆镜并给出结构模板。'))
         self.video_hint.setText(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'))
