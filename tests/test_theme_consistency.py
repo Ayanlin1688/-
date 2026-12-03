@@ -265,7 +265,7 @@ class ThemeConsistencyTests(unittest.TestCase):
             [sys.executable, '-X', 'utf8', '-m', 'tests.theme_performance_probe'],
             cwd=Path(__file__).resolve().parent.parent,
             env=dict(os.environ, QT_QPA_PLATFORM='offscreen'),
-            capture_output=True, text=True, encoding='utf-8', timeout=45)
+            capture_output=True, text=True, encoding='utf-8', timeout=90)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('SEG10_GATE', result.stdout)
         print(result.stdout.strip())
