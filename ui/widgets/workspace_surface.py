@@ -355,7 +355,13 @@ class ImagePreview(StudioDialog):
         self.size_label = label(f'{self.original.width()} × {self.original.height()}  ·  ' + tr('原始图片'), 12)
         heading.addWidget(self.size_label); layout.addLayout(heading)
         self.area = ScrollArea(); self.area.setWidgetResizable(False)
-        self.area.setStyleSheet('QScrollArea {background:#0c0e14; border:1px solid rgba(255,255,255,0.08); border-radius:12px;}')
+        from ..materials import is_light, palette, rgba
+        from ..tokens import RADIUS
+        th = palette()
+        area_bg = th['bg2'] if is_light() else th['bg1']
+        self.area.setStyleSheet(
+            f'QScrollArea {{background:{area_bg}; border:1px solid {rgba(th["border"])}; border-radius:{RADIUS["container"]}px;}}'
+        )
         self.area.setAlignment(Qt.AlignCenter)
         self.image = ImageLabel(); self.image.setBorderRadius(8, 8, 8, 8)
         self.area.setWidget(self.image); layout.addWidget(self.area, 1)

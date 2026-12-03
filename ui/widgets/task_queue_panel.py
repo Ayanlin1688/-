@@ -96,11 +96,9 @@ class TaskQueuePanel(QWidget):
         self.list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.list.setSelectionMode(QListWidget.SingleSelection)
         self.list.setSpacing(2)
-        self.list.setStyleSheet(
-            "QListWidget { background: rgba(0,0,0,0.15); border: 1px solid rgba(255,255,255,0.08); border-radius:12px; }"
-            "QListWidget::item { background: transparent; border-radius: 8px; }"
-            "QListWidget::item:selected { background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba(64,158,255,0.5),stop:1 rgba(64,158,255,0.18)); }"
-        )
+        self._apply_list_style()
+        from ..materials import register_theme_callback
+        register_theme_callback(self._refresh_list_style)
         self.list.currentItemChanged.connect(self._selection_color)
         self.list.currentItemChanged.connect(self._selected_task_changed)
         self.list.itemClicked.connect(self._item_clicked)
@@ -139,6 +137,25 @@ class TaskQueuePanel(QWidget):
         self._task_items = {}
         self._group_items = {}
         self._collapsed = set()
+
+    def _apply_list_style(self):
+        from ..materials import is_light, palette, rgba
+        from ..tokens import RADIUS
+        th = palette()
+        bg = 'rgba(15,26,52,0.04)' if is_light() else 'rgba(0,0,0,0.15)'
+        border = rgba(th['border'])
+        ar, ag, ab = th['accent_rgb']
+        self.list.setStyleSheet(
+            f"QListWidget {{ background: {bg}; border: 1px solid {border}; border-radius: {RADIUS['container']}px; }}"
+            f"QListWidget::item {{ background: transparent; border-radius: {RADIUS['control']}px; }}"
+            f"QListWidget::item:selected {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba({ar},{ag},{ab},0.38),stop:1 rgba({ar},{ag},{ab},0.14)); }}"
+        )
+
+    def _refresh_list_style(self):
+        try:
+            self._apply_list_style()
+        except RuntimeError:
+            pass
 
     def _filter(self, status):
         group_matches = {}

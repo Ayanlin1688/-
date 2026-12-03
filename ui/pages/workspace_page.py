@@ -153,10 +153,12 @@ class WorkspacePage(QWidget):
         self.title_label = label(tr('工作台'), 22, '#F4F5F7', True)
         header.addWidget(self.title_label)
         self.navigation_tabs = {}
+        from ..materials import palette
+        _tab_th = palette()
         for key, text in [('workspace', tr('工作台')), ('history', tr('任务历史')), ('settings', tr('设置'))]:
             button = PushButton(text); button.setProperty('studioStyled', True); button.setFixedSize(76, 44)
-            button.setStyleSheet('QPushButton {color:' + ('#f5f5f5' if key == 'workspace' else '#71717a') +
-                                 '; background:transparent; border:0; border-bottom:' + ('2px solid #5B8DEF' if key == 'workspace' else '2px solid transparent') + '; font-size:12px;} QPushButton:hover {color:white;}')
+            button.setStyleSheet('QPushButton {color:' + (_tab_th['text1'] if key == 'workspace' else _tab_th['text2']) +
+                                 '; background:transparent; border:0; border-bottom:' + (f'2px solid {_tab_th["accent"]}' if key == 'workspace' else '2px solid transparent') + '; font-size:12px;} QPushButton:hover {color:' + _tab_th['text1'] + ';}')
             button.clicked.connect(lambda checked=False, route=key: self.navigation_requested.emit(route))
             self.navigation_tabs[key] = button; header.addWidget(button)
         for button in self.navigation_tabs.values():
@@ -168,7 +170,9 @@ class WorkspacePage(QWidget):
         self.concurrent_status = label(f"{tr('并发')} 0", 12, '#9CA3AF'); self.elapsed_status = label(f"{tr('已运行')} 00:00:00", 12, '#9CA3AF', mono=True)
         # 状态胶囊：就绪/运行 与 已运行时长 合并为一条胶囊；产品/任务/并发数字改由概览卡区承载。
         self.status_pill = QFrame(); self.status_pill.setObjectName('statusPill'); self.status_pill.setFixedHeight(28)
-        self.status_pill.setStyleSheet('#statusPill{background:rgba(91,141,239,.10); border:1px solid rgba(91,141,239,.28); border-radius:14px;}')
+        self._apply_pill_style()
+        from ..materials import register_theme_callback
+        register_theme_callback(self._refresh_pill_style)
         pill_layout = QHBoxLayout(self.status_pill); pill_layout.setContentsMargins(12, 0, 14, 0); pill_layout.setSpacing(7)
         pill_layout.addWidget(self.status_dot); pill_layout.addWidget(self.status_text); pill_layout.addWidget(self.elapsed_status)
         self.status_line.addWidget(self.status_pill)
@@ -312,6 +316,22 @@ class WorkspacePage(QWidget):
             if self._interactive_scan_busy:
                 self.data_source.status_label.setText(tr('正在扫描匹配...'))
                 self.status_text.setText(tr('正在扫描匹配...'))
+        except RuntimeError:
+            pass
+
+    def _apply_pill_style(self):
+        from ..materials import palette
+        from ..tokens import RADIUS
+        th = palette()
+        ar, ag, ab = th['accent_rgb']
+        self.status_pill.setStyleSheet(
+            f'#statusPill{{background:rgba({ar},{ag},{ab},.10); border:1px solid rgba({ar},{ag},{ab},.28); '
+            f'border-radius:{RADIUS["container"]}px;}}'
+        )
+
+    def _refresh_pill_style(self):
+        try:
+            self._apply_pill_style()
         except RuntimeError:
             pass
 

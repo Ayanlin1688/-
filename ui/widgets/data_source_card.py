@@ -57,8 +57,11 @@ class DataSourceCard(QWidget):
             row.addWidget(choose, 0, Qt.AlignVCenter)
             self.choose_buttons.append(choose)
             layout.addLayout(row)
-        divider = QWidget(); divider.setFixedHeight(1); divider.setStyleSheet('background:rgba(255,255,255,0.08);')
-        layout.addSpacing(2); layout.addWidget(divider); layout.addSpacing(2)
+        self._divider = QWidget(); self._divider.setFixedHeight(1)
+        self._apply_divider_style()
+        from ..materials import register_theme_callback
+        register_theme_callback(self._refresh_divider_style)
+        layout.addSpacing(2); layout.addWidget(self._divider); layout.addSpacing(2)
         status_row = QHBoxLayout()
         self.status_label = CaptionLabel(tr('请选择提示词与图片目录'))
         self.status_label.setWordWrap(True)
@@ -71,6 +74,16 @@ class DataSourceCard(QWidget):
         self._match_counts = None
         self._status_override = None
         self._busy = False
+
+    def _apply_divider_style(self):
+        from ..materials import palette, rgba
+        self._divider.setStyleSheet(f'background:{rgba(palette()["border"])};')
+
+    def _refresh_divider_style(self):
+        try:
+            self._apply_divider_style()
+        except RuntimeError:
+            pass
 
     def _choose(self, key: str, field: LineEdit) -> None:
         directory = QFileDialog.getExistingDirectory(self, tr('选择目录'), self.config_manager.config['paths'].get(key, ''))

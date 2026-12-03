@@ -45,11 +45,9 @@ class RecentCompletedPanel(QWidget):
         self.heading = StrongBodyLabel(tr("最近完成")); root.addWidget(self.heading)
         self.list = QListWidget()
         self.list.setSpacing(2)
-        self.list.setStyleSheet(
-            "QListWidget { background: rgba(0,0,0,0.15); border: 1px solid rgba(255,255,255,0.08); border-radius:12px; }"
-            "QListWidget::item { background: transparent; border-radius: 8px; }"
-            "QListWidget::item:selected { background: rgba(64,158,255,0.3); }"
-        )
+        self._apply_list_style()
+        from ..materials import register_theme_callback
+        register_theme_callback(self._refresh_list_style)
         root.addWidget(self.list, 1)
         self.empty_state = QWidget()
         self.empty_state.setObjectName('recentEmptyState')
@@ -63,6 +61,25 @@ class RecentCompletedPanel(QWidget):
         empty.addStretch(1)
         root.addWidget(self.empty_state, 1)
         self.update_history([])
+
+    def _apply_list_style(self):
+        from ..materials import is_light, palette, rgba
+        from ..tokens import RADIUS
+        th = palette()
+        bg = 'rgba(15,26,52,0.04)' if is_light() else 'rgba(0,0,0,0.15)'
+        border = rgba(th['border'])
+        ar, ag, ab = th['accent_rgb']
+        self.list.setStyleSheet(
+            f"QListWidget {{ background: {bg}; border: 1px solid {border}; border-radius: {RADIUS['container']}px; }}"
+            f"QListWidget::item {{ background: transparent; border-radius: {RADIUS['control']}px; }}"
+            f"QListWidget::item:selected {{ background: rgba({ar},{ag},{ab},0.22); }}"
+        )
+
+    def _refresh_list_style(self):
+        try:
+            self._apply_list_style()
+        except RuntimeError:
+            pass
 
     def update_history(self, records):
         records = sorted((r for r in records if r.get('status') == 'completed' and r.get('result_path')),

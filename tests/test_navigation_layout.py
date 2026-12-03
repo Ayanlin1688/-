@@ -84,8 +84,12 @@ class NavigationLayoutTests(unittest.TestCase):
         self.assertEqual(len({rect.height() for rect in rects}), 1)
         self.assertEqual(len({rect.x() for rect in rects}), 1)
         gaps = [right.y() - left.y() for left, right in zip(rects, rects[1:])]
-        self.assertEqual(gaps, [px(44) + px(4)] * 5
-                         + [px(44) + px(16) + px(1), px(44) + px(4)])
+        self.assertEqual(
+            gaps,
+            [px(44) + px(16) + px(1)]
+            + [px(44) + px(4)] * 4
+            + [px(44) + px(16) + px(1), px(44) + px(4)],
+        )
         panel = nav.panel
         for item in items:
             inner = item.itemWidget
@@ -109,7 +113,8 @@ class NavigationLayoutTests(unittest.TestCase):
                     px(38), drawn_icon.right() + max(1, px(2))))
                 self.assertGreaterEqual(inner.textRect().left() - drawn_icon.right(), max(1, px(2)))
                 self.assertGreaterEqual(inner.textRect().width(), inner.fontMetrics().horizontalAdvance(inner.text()))
-        self.assertEqual(self.window._nav_group_line.height(), px(1))
+        for line in self.window._nav_group_lines:
+            self.assertEqual(line.height(), px(1))
         settings_bottom = items[-1].mapTo(panel, QPoint(0, items[-1].height())).y()
         self.assertGreaterEqual(self.window.user_avatar.mapTo(panel, QPoint()).y() - settings_bottom, px(12))
 
@@ -152,9 +157,9 @@ class NavigationLayoutTests(unittest.TestCase):
                     with self.subTest(scale=scale, theme=mode, collapsed=collapsed):
                         self._set_collapsed(collapsed)
                         self._assert_geometry(self.ZH_LABELS)
-                        line = self.window._nav_group_line
-                        self.assertTrue(line.isVisible())
-                        self.assertIn(materials.rgba(materials.palette()['border']), line.styleSheet())
+                        for line in self.window._nav_group_lines:
+                            self.assertTrue(line.isVisible())
+                            self.assertIn(materials.rgba(materials.palette()['border']), line.styleSheet())
 
     def test_selection_is_immediate_and_filled_in_both_modes(self):
         for collapsed in (True, False):

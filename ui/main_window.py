@@ -511,9 +511,9 @@ class MainWindow(FluentWindow):
                  '{background:%s; border:0; padding:0; border-radius:12px;}'
                  % materials.nav_background())
         setCustomStyleSheet(self.navigationInterface.panel, style, style)
-        separator = getattr(self, '_nav_group_line', None)
-        if separator is not None:
-            separator.setStyleSheet('background:%s;' % materials.rgba(materials.palette()['border']))
+        border_rgba = materials.rgba(materials.palette()['border'])
+        for separator in getattr(self, '_nav_group_lines', ()):
+            separator.setStyleSheet('background:%s;' % border_rgba)
 
     def _apply_blur_setting(self, config=None):
         if getattr(self, '_closing', False):
@@ -666,25 +666,40 @@ class MainWindow(FluentWindow):
         self._nav_rows_layout = QVBoxLayout(self._nav_rows)
         self._nav_rows_layout.setContentsMargins(8, 0, 8, 0)
         self._nav_rows_layout.setSpacing(4)
-        self._nav_group_separator = QWidget(self._nav_rows)
-        self._nav_group_separator.setObjectName('navigationGroupSeparator')
-        # 4px layout spacing + 9px separator + 4px spacing = 16px + 1px line.
-        self._nav_group_separator.setFixedHeight(9)
-        line_layout = QVBoxLayout(self._nav_group_separator)
-        line_layout.setContentsMargins(0, 4, 0, 4)
-        self._nav_group_line = QWidget(self._nav_group_separator)
-        self._nav_group_line.setObjectName('navigationGroupLine')
-        line_layout.addWidget(self._nav_group_line)
+        self._nav_group_separators = []
+        self._nav_group_lines = []
+
+        def _make_group_separator():
+            sep = QWidget(self._nav_rows)
+            sep.setObjectName('navigationGroupSeparator')
+            # 4px layout spacing + 9px separator + 4px spacing = 16px + 1px line.
+            sep.setFixedHeight(9)
+            line_layout = QVBoxLayout(sep)
+            line_layout.setContentsMargins(0, 4, 0, 4)
+            line = QWidget(sep)
+            line.setObjectName('navigationGroupLine')
+            line_layout.addWidget(line)
+            self._nav_group_separators.append(sep)
+            self._nav_group_lines.append(line)
+            return sep, line
+
+        self._nav_creation_separator, self._nav_creation_line = _make_group_separator()
+        self._nav_group_separator, self._nav_group_line = _make_group_separator()
         self._nav_primary_count = len(routes) - 1
         for route in routes[:-1]:
             item = self.navigationInterface.widget(route)
             panel.topLayout.removeWidget(item)
-            if route == self.history_page.objectName():
+            if route == self.image_generation_page.objectName():
+                self._nav_rows_layout.addWidget(self._nav_creation_separator)
+            elif route == self.history_page.objectName():
                 self._nav_rows_layout.addWidget(self._nav_group_separator)
             self._nav_rows_layout.addWidget(item)
         panel.topLayout.addWidget(self._nav_rows)
+        separator_count = len(self._nav_group_separators)
         self._nav_rows.setFixedHeight(
-            self._nav_primary_count * 44 + (self._nav_primary_count - 2) * 4 + 16 + 1)
+            self._nav_primary_count * 44
+            + (self._nav_primary_count - 1 - separator_count) * 4
+            + separator_count * (16 + 1))
         # 应用初始折叠样式。
         self._sync_nav_pane(True)
         # 恢复上次的展开状态（记忆化）。
@@ -862,15 +877,21 @@ class MainWindow(FluentWindow):
             pass
         rows = getattr(self, '_nav_rows', None)
         if rows is not None:
+            separators = getattr(self, '_nav_group_separators', ())
+            separator_count = len(separators)
             rows.setFixedHeight(
                 self._nav_primary_count * px(44)
-                + (self._nav_primary_count - 2) * px(4) + px(16) + px(1))
+                + (self._nav_primary_count - 1 - separator_count) * px(4)
+                + separator_count * (px(16) + px(1)))
             self._nav_rows_layout.setContentsMargins(px(8), 0, px(8), 0)
             self._nav_rows_layout.setSpacing(px(4))
-            self._nav_group_separator.setFixedHeight(px(16) + px(1) - 2 * px(4))
-            self._nav_group_separator.layout().setContentsMargins(0, px(4), 0, px(4))
+            for sep in separators:
+                sep.setFixedHeight(px(16) + px(1) - 2 * px(4))
+                sep.layout().setContentsMargins(0, px(4), 0, px(4))
             from . import materials
-            self._nav_group_line.setStyleSheet('background:%s;' % materials.rgba(materials.palette()['border']))
+            border_rgba = materials.rgba(materials.palette()['border'])
+            for line in getattr(self, '_nav_group_lines', ()):
+                line.setStyleSheet('background:%s;' % border_rgba)
             self.user_avatar.setFixedWidth(px(48))
         try:
             brand = getattr(self, 'brand_logo', None)

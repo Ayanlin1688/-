@@ -119,14 +119,20 @@ class TaskMonitorBar(QFrame):
             light = is_light()
         except Exception:
             light = False
+        from ..materials import palette
+        from ..tokens import RADIUS
+        th = palette()
+        ar, ag, ab = th['accent_rgb']
+        r_box = RADIUS['container']
+        r_ctrl = RADIUS['control']
         if light:
             self.setStyleSheet(
-                '#taskMonitorBar{background:rgba(62,99,200,.07); border:1px solid rgba(62,99,200,.22); border-radius:10px;}'
-                'QLabel#monitorChip{background:rgba(0,0,0,.04); border:1px solid rgba(0,0,0,.12); border-radius:6px; padding:2px 8px;}')
+                f'#taskMonitorBar{{background:rgba({ar},{ag},{ab},.07); border:1px solid rgba({ar},{ag},{ab},.22); border-radius:{r_box}px;}}'
+                f'QLabel#monitorChip{{background:rgba(15,26,52,.05); border:1px solid rgba(15,26,52,.12); border-radius:{r_ctrl}px; padding:2px 8px;}}')
         else:
             self.setStyleSheet(
-                '#taskMonitorBar{background:rgba(91,141,239,.10); border:1px solid rgba(91,141,239,.30); border-radius:10px;}'
-                'QLabel#monitorChip{background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.16); border-radius:6px; padding:2px 8px;}')
+                f'#taskMonitorBar{{background:rgba({ar},{ag},{ab},.10); border:1px solid rgba({ar},{ag},{ab},.30); border-radius:{r_box}px;}}'
+                f'QLabel#monitorChip{{background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.16); border-radius:{r_ctrl}px; padding:2px 8px;}}')
 
     def _refresh_style(self):
         try:

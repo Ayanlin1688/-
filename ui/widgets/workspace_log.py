@@ -82,25 +82,27 @@ class FilterTabs(QWidget):
             self.setCurrentText('全部')
 
     def _apply(self):
-        from ..materials import is_light, palette
+        from ..materials import is_light, palette, rgba
+        from ..tokens import RADIUS
         light = is_light()
         th = palette()
+        r_ctrl = RADIUS['control']
         for name, chip in self._buttons.items():
             if name == self._current:
                 chip.setStyleSheet(
                     ('QPushButton {background:%s;'
-                     ' color:#FFFFFF; border:0; border-radius:6px; padding:0 10px; font-size:12px; font-weight:500;}'
-                     ' QPushButton:hover {padding:0 10px;}') % (th['accent'],))
+                     ' color:#FFFFFF; border:0; border-radius:%dpx; padding:0 10px; font-size:12px; font-weight:500;}'
+                     ' QPushButton:hover {padding:0 10px;}') % (th['accent'], r_ctrl))
             elif light:
                 chip.setStyleSheet(
-                    'QPushButton {background:rgba(15,26,52,0.05); color:#4F586A; border:1px solid rgba(15,26,52,0.14);'
-                    ' border-radius:6px; padding:0 10px; font-size:12px;}'
-                    ' QPushButton:hover {color:#1A1D24; background:rgba(15,26,52,0.09);}')
+                    f'QPushButton {{background:rgba(15,26,52,0.05); color:{th["text2"]}; border:1px solid {rgba(th["border"])};'
+                    f' border-radius:{r_ctrl}px; padding:0 10px; font-size:12px;}}'
+                    f' QPushButton:hover {{color:{th["text1"]}; background:rgba(15,26,52,0.09);}}')
             else:
                 chip.setStyleSheet(
-                    'QPushButton {background:rgba(255,255,255,0.06); color:#A9B1C1; border:1px solid rgba(255,255,255,0.12);'
-                    ' border-radius:6px; padding:0 10px; font-size:12px;}'
-                    ' QPushButton:hover {color:#F4F5F7; background:rgba(255,255,255,0.10);}')
+                    f'QPushButton {{background:rgba(255,255,255,0.06); color:{th["text2"]}; border:1px solid {rgba(th["border"])};'
+                    f' border-radius:{r_ctrl}px; padding:0 10px; font-size:12px;}}'
+                    f' QPushButton:hover {{color:{th["text1"]}; background:rgba(255,255,255,0.10);}}')
 
 
 class WorkspaceLog(LogDrawer):
@@ -112,7 +114,6 @@ class WorkspaceLog(LogDrawer):
     def _build_ui(self):
         self.setObjectName('workspaceLog')
         self.setAttribute(Qt.WA_StyledBackground)
-        self.setStyleSheet('#workspaceLog {background:rgba(15,16,26,0.55); border:1px solid rgba(255,255,255,0.10); border-top-left-radius:14px; border-top-right-radius:14px;}')
         root = QVBoxLayout(self); root.setContentsMargins(18, 10, 18, 10); root.setSpacing(8)
         header = WrapLayout(spacing=8); self.header = header
         self.heading = label(tr('执行日志'), 13, '#F4F5F7', True)
@@ -153,17 +154,26 @@ class WorkspaceLog(LogDrawer):
 
     def _apply_mode_style(self):
         try:
-            from ..materials import is_light, palette
+            from ..materials import is_light, palette, rgba
+            from ..tokens import RADIUS
             th = palette()
+            r_box = RADIUS['container']
+            border = rgba(th['border'])
             if is_light():
                 surface = th['surface']
                 alpha = (surface[3] / 255.0) if isinstance(surface, (tuple, list)) and len(surface) == 4 else 0.66
-                self.setStyleSheet(f'#workspaceLog {{background:rgba(255,255,255,{alpha:.2f}); border:1px solid rgba(15,26,52,0.12); border-top-left-radius:14px; border-top-right-radius:14px;}}')
-                self.browser.setStyleSheet('TextBrowser {background:transparent; border:0; color:#2A2F3A; font-family:"Cascadia Mono","Consolas"; font-size:13px;}')
+                self.setStyleSheet(
+                    f'#workspaceLog {{background:rgba(255,255,255,{alpha:.2f}); border:1px solid {border}; '
+                    f'border-top-left-radius:{r_box}px; border-top-right-radius:{r_box}px;}}'
+                )
+                self.browser.setStyleSheet(f'TextBrowser {{background:transparent; border:0; color:{th["text1"]}; font-family:"Cascadia Mono","Consolas"; font-size:13px;}}')
             else:
                 c = QColor(th['bg2'])
-                self.setStyleSheet('#workspaceLog {background:rgba(%d,%d,%d,0.55); border:1px solid rgba(255,255,255,0.10); border-top-left-radius:14px; border-top-right-radius:14px;}' % (c.red(), c.green(), c.blue()))
-                self.browser.setStyleSheet('TextBrowser {background:transparent; border:0; color:#E5E7EB; font-family:"Cascadia Mono","Consolas"; font-size:13px;}')
+                self.setStyleSheet(
+                    f'#workspaceLog {{background:rgba({c.red()},{c.green()},{c.blue()},0.55); border:1px solid {border}; '
+                    f'border-top-left-radius:{r_box}px; border-top-right-radius:{r_box}px;}}'
+                )
+                self.browser.setStyleSheet(f'TextBrowser {{background:transparent; border:0; color:{th["text1"]}; font-family:"Cascadia Mono","Consolas"; font-size:13px;}}')
             try:
                 self.filter_box._apply()
             except Exception:

@@ -449,12 +449,11 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------
     def _build_rail(self):
         rail = QWidget(); rail.setObjectName('settingsRail')
-        rail.setStyleSheet(
-            '#settingsRail {background:transparent; border-right:1px solid rgba(255,255,255,0.07);}'
-            '#settingsRail QPushButton {border:0; border-radius:8px; text-align:left; padding:10px 14px;'
-            ' color:#9CA3AF; font-size:13px; background:transparent;}'
-            '#settingsRail QPushButton:hover {background:rgba(255,255,255,0.06); color:#E5E7EB;}'
-            '#settingsRail QPushButton[railActive="true"] {background:rgba(91,141,239,0.14); color:#FFFFFF; font-weight:600;}')
+        self._rail = rail
+        self._rail_heads = []
+        self._apply_rail_style()
+        from ..materials import register_theme_callback
+        register_theme_callback(self._refresh_rail_style)
         layout = QVBoxLayout(rail); layout.setContentsMargins(18, 24, 16, 28); layout.setSpacing(5)
         self._rail_buttons = {}
         self._page_buttons = {}
@@ -471,7 +470,9 @@ class SettingsPage(QWidget):
 
         def add_head(text):
             head = CaptionLabel(tr(text))
-            head.setStyleSheet('color:rgba(237,237,240,0.55); font-size:11px; letter-spacing:0.08em; padding-left:6px;')
+            from ..materials import palette
+            head.setStyleSheet(f'color:{palette()["text3"]}; font-size:11px; letter-spacing:0.08em; padding-left:6px;')
+            self._rail_heads.append(head)
             layout.addWidget(head); layout.addSpacing(4)
 
         # —— 账号与许可 ——
@@ -498,6 +499,32 @@ class SettingsPage(QWidget):
         add_entry('定时执行', 'schedule')
         layout.addStretch(1)
         return rail
+
+    def _apply_rail_style(self):
+        from ..materials import is_light, palette, rgba
+        from ..tokens import RADIUS
+        th = palette()
+        ar, ag, ab = th['accent_rgb']
+        hover_bg = 'rgba(15,26,52,0.06)' if is_light() else 'rgba(255,255,255,0.06)'
+        active_text = th['accent'] if is_light() else '#FFFFFF'
+        self._rail.setStyleSheet(
+            f'#settingsRail {{background:transparent; border-right:1px solid {rgba(th["border"])};}}'
+            f'#settingsRail QPushButton {{border:0; border-radius:{RADIUS["control"]}px; text-align:left; padding:10px 14px;'
+            f' color:{th["text2"]}; font-size:13px; background:transparent;}}'
+            f'#settingsRail QPushButton:hover {{background:{hover_bg}; color:{th["text1"]};}}'
+            f'#settingsRail QPushButton[railActive="true"] {{background:rgba({ar},{ag},{ab},0.14); color:{active_text}; font-weight:600;}}'
+        )
+        for head in getattr(self, '_rail_heads', ()):
+            try:
+                head.setStyleSheet(f'color:{th["text3"]}; font-size:11px; letter-spacing:0.08em; padding-left:6px;')
+            except RuntimeError:
+                pass
+
+    def _refresh_rail_style(self):
+        try:
+            self._apply_rail_style()
+        except RuntimeError:
+            pass
 
     def _jump_to_group(self, target, button=None):
         key = target if isinstance(target, str) else self._page_key_for_widget(target)
