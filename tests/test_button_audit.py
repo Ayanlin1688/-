@@ -273,7 +273,7 @@ class ButtonAuditTests(unittest.TestCase):
         self.assertIs(self.window.stackedWidget.currentWidget(), self.window.workspace_page)
         about_badges = []
         def inspect_about(dialog):
-            self.assertIn('Yanlin Smart-Creation Matrix', dialog.titleLabel.text())
+            self.assertIn('LIN AIGC 自动化客户端', dialog.titleLabel.text())
             self.assertNotIn('言林智创矩阵', dialog.titleLabel.text())
             self.assertFalse(dialog.windowIcon().isNull())
             about_badges.append(dialog.textLayout.itemAt(0).widget())

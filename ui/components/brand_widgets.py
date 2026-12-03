@@ -10,9 +10,14 @@ from ..tokens import px
 def logo_pixmap(size=64, compact=False):
     """Load the transparent LIN tile at four device pixels per logical pixel."""
     name = 'app-small.png' if compact else ('app.png' if size <= 64 else 'app-512.png')
-    pixmap = QPixmap(str(asset_path(name)))
-    pixmap = pixmap.scaled(size * 4, size * 4, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-    pixmap.setDevicePixelRatio(4)
+    path = asset_path(name)
+    pixmap = QPixmap(str(path)) if path.is_file() else QPixmap()
+    if pixmap.isNull():
+        fallback = asset_path('app.png')
+        pixmap = QPixmap(str(fallback)) if fallback.is_file() else QPixmap()
+    if not pixmap.isNull():
+        pixmap = pixmap.scaled(size * 4, size * 4, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        pixmap.setDevicePixelRatio(4)
     return pixmap
 
 

@@ -11,16 +11,16 @@ from .palettes import THEMES, resolve as resolve_theme
 from .tokens import RADIUS, px
 from .fonts import resolve_font_families
 
-ACCENT = '#5B8DEF'
-BRAND_START = '#5B8DEF'
-BRAND_END = '#7C6CF0'
+ACCENT = '#3F5D8F'
+BRAND_START = '#3F5D8F'
+BRAND_END = '#5C77AA'
 SUCCESS = '#22c55e'
 WARNING = '#f59e0b'
 ERROR = '#f56c6c'
-SECONDARY = QColor('#9CA3AF')
-TERTIARY = QColor('#6B7280')
-TEXT_PRIMARY = '#F4F5F7'
-BG_BASE = '#0A0B12'
+SECONDARY = QColor('#5A6076')
+TERTIARY = QColor('#8E94AE')
+TEXT_PRIMARY = '#EEF1F8'
+BG_BASE = '#090D1A'
 
 # ---------------------------------------------------------------------------
 # 多主题：所有面板 / 文字 / 描边 / 光晕颜色都从当前主题调色板取，
@@ -467,34 +467,34 @@ MONITOR = {
 # 任务列表与平台预览统一使用双色语义 token，组件经 ecommerce_color() 取用。
 ECOMMERCE_UI = {
     # 单个制作页：浅色参考布局与深色主题共用语义键。
-    'single_card': ('#FFFFFF', '#181C28'),
-    'single_card_border': ('#E9EDF5', '#303545'),
+    'single_card': ('#FFFFFF', '#111A31'),
+    'single_card_border': ('#E4E7EE', '#253052'),
     'selector_shadow': ('#40000000', '#80000000'),
-    'single_button_border': ('#E5E8EF', '#41485B'),
-    'single_button_text': ('#1677FF', '#8DBBFF'),
-    'single_button_hover': ('#F0F6FF', '#25364F'),
-    'single_empty_icon': ('#94A3B8', '#9BAAC3'),
-    'single_empty_text': ('#7F8A9C', '#BBC4D4'),
-    'single_empty_secondary': ('#98A1B2', '#A6AFC0'),
-    'step_active': ('#1677FF', '#8DBBFF'),
+    'single_button_border': ('#E4E7EE', '#253052'),
+    'single_button_text': ('#3F5D8F', '#7893C4'),
+    'single_button_hover': ('#E9EDF5', '#1B2440'),
+    'single_empty_icon': ('#8E94AE', '#8E94AE'),
+    'single_empty_text': ('#5A6076', '#B8C0D4'),
+    'single_empty_secondary': ('#9C9CB8', '#8E94AE'),
+    'step_active': ('#3F5D8F', '#7893C4'),
     'step_done': ('#22A65B', '#238447'),
-    'step_pending': ('#6B7A90', '#A9B4C8'),
-    'step_line': ('#E5E8EF', '#41485B'),
+    'step_pending': ('#5A6076', '#8E94AE'),
+    'step_line': ('#E4E7EE', '#253052'),
     'step_text_on_color': ('#FFFFFF', '#FFFFFF'),
     # 单页 AI 分析状态卡：主动、完成、失败和空闲四种语义。
-    'analysis_active': ('#1677FF', '#8DBBFF'),
-    'analysis_active_bg': ('#EAF3FF', '#1D3154'),
-    'analysis_active_border': ('#8DBBFF', '#3E69A7'),
+    'analysis_active': ('#3F5D8F', '#7893C4'),
+    'analysis_active_bg': ('#E9EDF5', '#1B2440'),
+    'analysis_active_border': ('#9FB3D6', '#3A4F7A'),
     'analysis_finished': ('#22A65B', '#7EDC9F'),
     'analysis_finished_bg': ('#ECF9F1', '#1D3B2A'),
     'analysis_finished_border': ('#8FD3A7', '#3E8C5D'),
     'analysis_failed': ('#CB3C45', '#FF9EA6'),
     'analysis_failed_bg': ('#FFF0F0', '#42242C'),
     'analysis_failed_border': ('#E8A1A6', '#8D4B55'),
-    'analysis_idle': ('#6B7A90', '#A9B4C8'),
-    'analysis_idle_bg': ('#F5F7FA', '#202633'),
-    'analysis_idle_border': ('#D5DBE5', '#414B60'),
-    'analysis_retry_bg': ('#1677FF', '#3E78C8'),
+    'analysis_idle': ('#5A6076', '#8E94AE'),
+    'analysis_idle_bg': ('#F5F6FA', '#16203B'),
+    'analysis_idle_border': ('#E4E7EE', '#253052'),
+    'analysis_retry_bg': ('#3F5D8F', '#5C77AA'),
     'submit_pending_bg': ('#F6F8FB', '#202431'),
     'submit_running_bg': ('#EDF5FF', '#20324D'),
     'submit_failed_bg': ('#FFF0F0', '#3F242C'),
@@ -538,38 +538,38 @@ ECOMMERCE_UI = {
     'preview_unchecked_bg': ('rgba(0,0,0,0.28)', 'rgba(0,0,0,0.28)'),
     'preview_hint': ('#9CA3AF', '#9CA3AF'),
     # 独立图片生成页
-    'image_generation_surface': ('#FFFFFF', '#181C28'),
-    'image_generation_input': ('#F7F8FA', '#202431'),
-    'image_generation_border': ('#E5E8EF', '#41485B'),
-    'image_generation_primary': ('#7C3AED', '#A78BFA'),
-    'image_generation_primary_soft': ('#F3EEFF', '#35264F'),
-    'image_generation_submit': ('#1677FF', '#1677FF'),
-    'image_generation_submit_hover': ('#4096FF', '#4096FF'),
-    'image_generation_submit_pressed': ('#0958D9', '#0958D9'),
-    'image_generation_submit_disabled': ('#E5E7EB', '#353B48'),
-    'image_generation_cta_start': ('#667EEA', '#667EEA'),
-    'image_generation_cta_end': ('#764BA2', '#764BA2'),
-    'image_generation_hint': ('#64748B', '#A9B1C1'),
+    'image_generation_surface': ('#FFFFFF', '#111A31'),
+    'image_generation_input': ('#F5F6FA', '#16203B'),
+    'image_generation_border': ('#E4E7EE', '#253052'),
+    'image_generation_primary': ('#3F5D8F', '#7893C4'),
+    'image_generation_primary_soft': ('#E9EDF5', '#1B2440'),
+    'image_generation_submit': ('#3F5D8F', '#5C77AA'),
+    'image_generation_submit_hover': ('#516E9E', '#7893C4'),
+    'image_generation_submit_pressed': ('#324B75', '#4A6391'),
+    'image_generation_submit_disabled': ('#E4E7EE', '#253052'),
+    'image_generation_cta_start': ('#3F5D8F', '#5C77AA'),
+    'image_generation_cta_end': ('#3F5D8F', '#5C77AA'),
+    'image_generation_hint': ('#5A6076', '#8E94AE'),
     'image_generation_error': ('#CB3C45', '#FF9EA6'),
     # 独立视频制作页
-    'video_creation_surface': ('#FFFFFF', '#181C28'),
-    'video_creation_input': ('#F7F8FA', '#202431'),
-    'video_creation_border': ('#E5E8EF', '#41485B'),
-    'video_creation_primary': ('#2F7CF6', '#78AFFF'),
-    'video_creation_primary_soft': ('#EAF2FF', '#213B65'),
-    'video_creation_info_bg': ('#EFF8FF', '#1D3048'),
+    'video_creation_surface': ('#FFFFFF', '#111A31'),
+    'video_creation_input': ('#F5F6FA', '#16203B'),
+    'video_creation_border': ('#E4E7EE', '#253052'),
+    'video_creation_primary': ('#3F5D8F', '#7893C4'),
+    'video_creation_primary_soft': ('#E9EDF5', '#1B2440'),
+    'video_creation_info_bg': ('#E9EDF5', '#1B2440'),
     'video_creation_preview_bg': ('#111827', '#0B1020'),
     'video_creation_preview_text': ('#F8FAFC', '#F8FAFC'),
     'video_creation_success': ('#22A65B', '#7FD69C'),
     'video_creation_error': ('#CB3C45', '#FF9EA6'),
-    'video_creation_muted': ('#64748B', '#A9B1C1'),
-    'history_type_bg': ('rgba(47,124,246,0.12)', '#213B65'),
-    'history_type_fg': ('#1677FF', '#8ABBFF'),
-    'history_replica_type_bg': ('rgba(124,58,237,0.12)', '#35264F'),
-    'history_replica_type_fg': ('#7C3AED', '#C4B5FD'),
-    'navigation_selected': ('#1677FF', '#1677FF'),
-    'navigation_selected_text': ('#FFFFFF', '#FFFFFF'),
-    'navigation_hover': ('#EAF2FF', '#213B65'),
+    'video_creation_muted': ('#5A6076', '#8E94AE'),
+    'history_type_bg': ('rgba(63,93,143,0.12)', '#1B2440'),
+    'history_type_fg': ('#3F5D8F', '#7893C4'),
+    'history_replica_type_bg': ('rgba(63,93,143,0.14)', '#1B2440'),
+    'history_replica_type_fg': ('#3F5D8F', '#9DB4DE'),
+    'navigation_selected': ('#E9EDF5', '#1B2440'),
+    'navigation_selected_text': ('#3F5D8F', '#EEF1F8'),
+    'navigation_hover': ('#EFF2F8', '#16203B'),
     # 电商任务列表
     'task_border': ('#E9EDF5', '#303545'),
     'task_done': ('#16A34A', '#7EDC9F'),

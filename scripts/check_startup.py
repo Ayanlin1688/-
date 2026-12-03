@@ -15,7 +15,7 @@ with tempfile.TemporaryDirectory(prefix='studio-startup-') as folder:
     env['YANLIN_CONFIG_DIR'] = str(checkout / 'data')
     # Copy source only so legacy migration cannot consume production credentials.
     shutil.copy2(root / 'main.py', checkout / 'main.py')
-    for name in ('core', 'ui'):
+    for name in ('core', 'ui', 'assets'):
         shutil.copytree(root / name, checkout / name, ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     process = subprocess.Popen([sys.executable, '-u', 'main.py'], cwd=checkout, env=env,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)

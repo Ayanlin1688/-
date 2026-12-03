@@ -43,7 +43,7 @@ class UiSmokeTests(unittest.TestCase):
 
     def test_window_contains_navigation_pages_and_workspace_controls(self):
         window = self.window
-        self.assertEqual(window.windowTitle(), "Yanlin Smart-Creation Matrix")
+        self.assertEqual(window.windowTitle(), "LIN AIGC 自动化客户端")
         self.assertEqual(window.brand_logo.title_text, window.windowTitle())
         self.assertFalse(window.windowIcon().isNull())
         self.assertTrue(hasattr(window, "workspace_page"))
@@ -130,7 +130,7 @@ class UiSmokeTests(unittest.TestCase):
             self.window._sync_nav_pane(collapsed)
             self.assertEqual(self.window.brand_logo._expanded, not collapsed)
             self.assertEqual(sum(label.isVisible() for label in labels), int(collapsed))
-            self.assertEqual(self.window.brand_logo.title_text, 'Yanlin Smart-Creation Matrix')
+            self.assertEqual(self.window.brand_logo.title_text, 'LIN AIGC 自动化客户端')
 
     def test_advanced_parameters_toggle_with_collapsible_state(self):
         window = self.window

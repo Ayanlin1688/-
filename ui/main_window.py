@@ -611,7 +611,7 @@ class MainWindow(FluentWindow):
         self.navigationInterface.insertWidget(0, 'brandLogo', self.brand_logo,
                                               onClick=lambda: self.switchTo(self.workspace_page),
                                               position=NavigationItemPosition.TOP,
-                                              tooltip='Yanlin Smart-Creation Matrix')
+                                              tooltip=APP_NAME)
         self.user_avatar = UserAvatar(self)
         self.navigationInterface.addWidget('userAvatar', self.user_avatar, onClick=self.show_about,
                                            position=NavigationItemPosition.BOTTOM,

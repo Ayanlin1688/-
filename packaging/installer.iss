@@ -4,7 +4,7 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
-#define AppName "Yanlin Smart-Creation Matrix"
+#define AppName "LIN AIGC 自动化客户端"
 #define ExeName "YanlinMatrix.exe"
 
 [Setup]
