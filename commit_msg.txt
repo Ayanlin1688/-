@@ -1,3 +1,0 @@
-feat: 复刻界面新增历史记录占位页与列表控件
-
-在 replica_page 的 _build_ui 中调用 _build_history，新增 history_page 与 history_list 承载后续历史记录视图。
