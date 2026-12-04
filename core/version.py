@@ -2,4 +2,4 @@
 
 APP_NAME = 'LIN AIGC 自动化客户端'
 APP_NAME_CN = 'LIN AIGC 自动化客户端'
-APP_VERSION = '3.7.0'
+APP_VERSION = '3.7.1'
