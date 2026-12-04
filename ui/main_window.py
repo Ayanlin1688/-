@@ -20,6 +20,7 @@ from core.version import APP_NAME, APP_VERSION
 from core.network_clock import NetworkClock
 from core.scheduler import ScheduleEngine
 from .components.custom_widgets import ensure_ui_font
+from .components.glass_surface import SlidingIndicator
 from .assets import asset_path
 from .components.studio_dialog import safe_delete_dialog
 from .pages.history_page import HistoryPage
@@ -193,6 +194,7 @@ class MainWindow(FluentWindow):
         interface.installEventFilter(self)
         super().switchTo(interface)
         interface.update()
+        QTimer.singleShot(0, self._update_nav_sliding_indicator)
 
     def eventFilter(self, watched, event):
         pending = getattr(self, '_first_frame_target', None)
@@ -695,6 +697,9 @@ class MainWindow(FluentWindow):
                 self._nav_rows_layout.addWidget(self._nav_group_separator)
             self._nav_rows_layout.addWidget(item)
         panel.topLayout.addWidget(self._nav_rows)
+        self._nav_sliding_indicator = SlidingIndicator(self._nav_rows)
+        self._nav_sliding_indicator.lower()
+        QTimer.singleShot(150, lambda: self._update_nav_sliding_indicator(animate=False))
         separator_count = len(self._nav_group_separators)
         self._nav_rows.setFixedHeight(
             self._nav_primary_count * 44
@@ -822,12 +827,37 @@ class MainWindow(FluentWindow):
         # 动画结束后再落一次样式，避免被原生 setCompacted 的固定尺寸覆盖。
         QTimer.singleShot(320, self._settle_nav_pane)
 
+    def _update_nav_sliding_indicator(self, animate: bool = True) -> None:
+        """把液态玻璃滑动指示条移动到当前选中导航项的位置（220-260ms 缓动）。"""
+        indicator = getattr(self, '_nav_sliding_indicator', None)
+        rows = getattr(self, '_nav_rows', None)
+        if indicator is None or rows is None:
+            return
+        target = None
+        for item, inner, _original in getattr(self, '_nav_rail_items', []):
+            if getattr(inner, 'isSelected', False):
+                target = item
+                break
+        if target is None:
+            indicator.hide()
+            return
+        try:
+            top_left = target.mapTo(rows, target.rect().topLeft())
+        except (RuntimeError, AttributeError):
+            return
+        bar_width = max(1, px(3))
+        bar_height = max(2, px(16))
+        rect = QRect(top_left.x(), top_left.y() + (target.height() - bar_height) // 2,
+                     bar_width, bar_height)
+        indicator.move_to(rect, animate=animate)
+
     def _settle_nav_pane(self) -> None:
         try:
             self._sync_nav_pane(self.navigationInterface.panel.isCollapsed())
         except Exception:
             pass
         self._integrity_repaint()
+        self._update_nav_sliding_indicator(animate=False)
 
     def _on_nav_display_mode_changed(self, mode=None) -> None:
         # 原生在发出信号后还会执行 setCompacted（会重置尺寸），延后一拍再同步。
@@ -1165,6 +1195,7 @@ class MainWindow(FluentWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        QTimer.singleShot(0, lambda: self._update_nav_sliding_indicator(animate=False))
         self._sync_window_frame(native=False)
         app = QApplication.instance()
         if (getattr(self, '_auto_scale_resize', None) is not None
