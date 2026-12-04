@@ -5,13 +5,16 @@ import os
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize
+from PyQt5.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem
 from ..responsive import CoalescedCall, WrapLayout, scrollable_body
 from ..tokens import px
-from qfluentwidgets import CheckBox, ComboBox, InfoBar, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF
+from qfluentwidgets import CheckBox, ComboBox, InfoBar, LineEdit, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF
 from core.background import BackgroundJobs
 from core.task_manager import STATUS_TEXT
 from core.i18n import tr
+from ..i18n_extra import install as _install_extra_i18n
+_install_extra_i18n()
 from ..i18n_helpers import retranslate_tree
 from ..file_actions import open_local
 from ..history_cleanup import DELETABLE_STATUSES, output_summary
@@ -136,6 +139,13 @@ class HistoryPage(QWidget):
         caption.setWordWrap(True)
         title_box.addWidget(caption)
         header.addLayout(title_box); header.addStretch(1)
+        self.search_edit = LineEdit()
+        self.search_edit.setPlaceholderText(tr('搜索任务名 / 产品 / 模型'))
+        self.search_edit.setFixedHeight(px(34))
+        self.search_edit.setMinimumWidth(px(180))
+        self.search_edit.setMaximumWidth(px(280))
+        self.search_edit.textChanged.connect(lambda *_: self._filter(self.filter_box.currentText()))
+        header.addWidget(self.search_edit)
         self.filter_box = ComboBox(); self.filter_box.addItems([tr('全部状态'), tr('等待中'), tr('生成中'), tr('上传中'), tr('提交中'), tr('下载中'), tr('重试中'), tr('等待冷却'), tr('已暂停'), tr('已完成'), tr('失败'), tr('重复'), tr('提交待确认'), tr('已取消'), tr('已跳过'), tr('部分完成')]); self.filter_box.setFixedHeight(32); self.filter_box.setMaximumWidth(180); header.addWidget(self.filter_box)
         self.type_filter_box = ComboBox(); self.type_filter_box.addItems([tr('全部类型'), tr('自动化视频'), tr('图片生成'), tr('视频制作'), tr('电商图制作'), tr('爆款复刻')]); self.type_filter_box.setFixedHeight(32); self.type_filter_box.setMaximumWidth(150); header.addWidget(self.type_filter_box)
         self.open_button = PushButton(FIF.FOLDER, tr('打开输出文件夹'))
@@ -155,6 +165,24 @@ class HistoryPage(QWidget):
         actions.addWidget(self.clean_cache_button)
         actions.addStretch(1)
         root.addLayout(actions)
+        # 高保真筛选胶囊：全部 / 视频 / 图片 / 电商 / 复刻。
+        from .. import hifidelity as hf
+        pills_row = QHBoxLayout()
+        pills_row.setContentsMargins(0, 0, 0, 0)
+        pills_row.setSpacing(px(8))
+        self.type_pills = {}
+        for label, value in (
+                (tr('全部'), tr('全部类型')),
+                (tr('视频'), tr('自动化视频')),
+                (tr('图片'), tr('图片生成')),
+                (tr('电商'), tr('电商图制作')),
+                (tr('复刻'), tr('爆款复刻'))):
+            button = hf.pill(label)
+            button.clicked.connect(lambda checked=False, v=value: self._select_type_pill(v))
+            self.type_pills[value] = button
+            pills_row.addWidget(button)
+        pills_row.addStretch(1)
+        root.addLayout(pills_row)
         columns = ['', tr('序号'), tr('类型'), tr('产品'), tr('任务名'), tr('模型'), tr('状态'), tr('提交时间'), tr('完成时间'), tr('文件大小'), tr('操作')]
         self.table = TableWidget()
         self.table.setItemDelegate(HistoryItemDelegate(self.table))
@@ -174,7 +202,12 @@ class HistoryPage(QWidget):
                 header_item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
             else:
                 header_item.setTextAlignment(Qt.AlignCenter)
-        self.table.setBorderVisible(True); self.table.setBorderRadius(8); self.table.setEditTriggers(self.table.NoEditTriggers)
+        # 卡片化列表：关闭原生边框/网格/行号列，避免出现白色残留块与文字叠影。
+        self.table.setBorderVisible(False); self.table.setBorderRadius(14)
+        self.table.setShowGrid(False)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setIconSize(QSize(px(32), px(32)))
+        self.table.setEditTriggers(self.table.NoEditTriggers)
         self.table.setWordWrap(False)  # 单行显示：长内容截断而不折行（行高恒定 54）
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
@@ -197,6 +230,7 @@ class HistoryPage(QWidget):
         self.filter_box.currentTextChanged.connect(self._filter)
         self.type_filter_box.currentTextChanged.connect(lambda *_: self._filter(self.filter_box.currentText()))
         self.refresh_records()
+        self.refresh_colors()
         materials.register_theme_callback(self.refresh_colors)
 
     def resizeEvent(self, event):
@@ -255,6 +289,36 @@ class HistoryPage(QWidget):
         column.addWidget(self.empty_action, 0, Qt.AlignHCenter)
         column.addStretch(1)
         return view
+
+    @staticmethod
+    def _thumbnail_icon(task):
+        """圆角类型缩略方块：让历史列表更接近设计稿的卡片行。"""
+        if HistoryPage._is_replica(task):
+            glyph, color = '复', '#8B5CF6'
+        elif HistoryPage._is_ecommerce(task):
+            glyph, color = '电', '#F59E0B'
+        elif HistoryPage._is_manual_image(task):
+            glyph, color = '图', '#2563EB'
+        elif HistoryPage._is_manual_video(task):
+            glyph, color = '视', '#0D9488'
+        else:
+            glyph, color = '视', '#3B82F6'
+        size = 32
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.transparent)
+        painter = QPainter(pixmap)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setBrush(QBrush(QColor(color)))
+        painter.setPen(Qt.NoPen)
+        painter.drawRoundedRect(0, 0, size, size, 8, 8)
+        font = QFont()
+        font.setPixelSize(14)
+        font.setBold(True)
+        painter.setFont(font)
+        painter.setPen(QColor('#FFFFFF'))
+        painter.drawText(pixmap.rect(), Qt.AlignCenter, glyph)
+        painter.end()
+        return QIcon(pixmap)
 
     @staticmethod
     def _tag_colors(status):
@@ -695,12 +759,16 @@ class HistoryPage(QWidget):
                     else:
                         bg, fg = self._tag_colors(task.get('status'))
                         tag.setObjectName('historyStatusTag')
-                    tag.setStyleSheet(f'color:{fg}; background:{bg}; border-radius:6px; padding:2px 10px;')
-                    wrap = QWidget(); wrap_row = QHBoxLayout(wrap); wrap_row.setContentsMargins(0, 6, 0, 6)
+                    tag.setStyleSheet(f'color:{fg}; background:{bg}; border-radius:6px; padding:2px 10px; font-size:{px(12)}px; font-weight:500;')
+                    tag.setFixedHeight(px(24))
+                    wrap = QWidget(); wrap.setAttribute(Qt.WA_TranslucentBackground, True)
+                    wrap_row = QHBoxLayout(wrap); wrap_row.setContentsMargins(0, 4, 0, 4)
                     wrap_row.addWidget(tag, 0, Qt.AlignCenter)
                     self.table.setCellWidget(row, column, wrap)
                     continue
                 item = QTableWidgetItem(value)
+                if column == 3:
+                    item.setIcon(self._thumbnail_icon(task))
                 if column in (3, 4, 5):
                     item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
                 elif column in (7, 8, 9):
@@ -736,18 +804,21 @@ class HistoryPage(QWidget):
 
     @classmethod
     def _status_text(cls, task):
+        raw = str(task.get('status') or '')
+        if raw == 'succeeded':
+            return tr('已完成')
         if cls._is_manual_image(task):
-            return tr(STATUS_TEXT.get(task.get('status'), task.get('status', '—')))
+            return tr(STATUS_TEXT.get(raw, raw or '—'))
         if cls._is_manual_video(task):
-            return tr(STATUS_TEXT.get(task.get('status'), task.get('status', '—')))
-        if cls._is_replica(task) and task.get('status') == 'waiting':
+            return tr(STATUS_TEXT.get(raw, raw or '—'))
+        if cls._is_replica(task) and raw == 'waiting':
             return tr('等待中')
         if cls._is_ecommerce(task):
-            if task.get('status') == 'ec_partial':
+            if raw == 'ec_partial':
                 return tr('部分完成')
-            if task.get('status') == 'ec_running':
+            if raw == 'ec_running':
                 return tr('生成中')
-        return tr(STATUS_TEXT.get(task.get('status'), task.get('status', '—')))
+        return tr(STATUS_TEXT.get(raw, raw or '—'))
 
     @classmethod
     def _type_text(cls, task):
@@ -770,13 +841,30 @@ class HistoryPage(QWidget):
                 materials.ecommerce_color('history_type_fg'))
 
     def refresh_colors(self):
+        from .. import hifidelity as hf
+        c = hf.colors()
+        self.table.setAlternatingRowColors(False)
+        # 整表是一张圆角卡片容器：统一不透明底色、消除行白块与透明区割裂，
+        # 单元格背景透明，只保留细分隔线，从而彻底去掉旧版表格的「重影」。
+        self.table.setStyleSheet(
+            'TableWidget {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            ' QHeaderView::section {background:transparent; color:%s; border:0; '
+            'border-bottom:1px solid %s; padding:%dpx %dpx; font-weight:600;}'
+            ' QTableView::item {background:transparent; color:%s; border:0; '
+            'border-bottom:1px solid %s; padding:%dpx %dpx;}'
+            ' QTableView::item:selected {background:%s;}'
+            ' QTableView::item:hover {background:%s;}'
+            % (c['surface'], c['border'], px(14),
+               c['text3'], c['border'], px(10), px(6),
+               c['text1'], c['border'], px(6), px(6),
+               c['accent_rgba'], c['surface_alt']))
         for row, task in enumerate(self.records):
             for column, colors in ((2, self._type_colors(task)), (6, self._tag_colors(task.get('status')))):
                 wrapper = self.table.cellWidget(row, column)
                 if wrapper is not None:
                     bg, fg = colors
                     wrapper.findChild(QLabel).setStyleSheet(
-                        f'color:{fg}; background:{bg}; border-radius:6px; padding:2px 10px;')
+                        f'color:{fg}; background:{bg}; border-radius:6px; padding:2px 10px; font-size:{px(12)}px; font-weight:500;')
 
     @staticmethod
     def _cell_tooltip(task, column):
@@ -940,6 +1028,8 @@ class HistoryPage(QWidget):
                 item = self.table.item(row, column)
                 if item is not None:
                     item.setText(value)
+                    if column == 3:
+                        item.setIcon(self._thumbnail_icon(task))
                     item.setToolTip(self._cell_tooltip(task, column))
             action = self.table.cellWidget(row, len(values) + 1)
             if action is not None:
@@ -1265,16 +1355,31 @@ class HistoryPage(QWidget):
         QApplication.clipboard().setText(value)
         InfoBar.success(tr('链接已复制'), tr('视频链接已复制到剪贴板'), parent=self, duration=2500)
 
+    def _select_type_pill(self, value):
+        self.type_filter_box.setCurrentText(value)
+        self._sync_type_pills()
+
+    def _sync_type_pills(self):
+        from .. import hifidelity as hf
+        selected = self.type_filter_box.currentText()
+        for value, button in getattr(self, 'type_pills', {}).items():
+            hf.repaint_pill(button, value == selected or selected not in self.type_pills)
+
     def _filter(self, status):
         statuses = getattr(self, '_row_status', [])
         selected_type = self.type_filter_box.currentText()
+        needle = (self.search_edit.text() if hasattr(self, 'search_edit') else '').strip().lower()
         for row in range(self.table.rowCount()):
             text = statuses[row] if row < len(statuses) else ''
             task = self.records[row] if row < len(self.records) else {}
             type_text = self._type_text(task)
             status_matches = status == tr('全部状态') or text == status
             type_matches = selected_type == tr('全部类型') or type_text == selected_type
-            self.table.setRowHidden(row, not status_matches or not type_matches)
+            haystack = ' '.join(str(task.get(key) or '') for key in
+                                ('product', 'prompt_name', 'model', 'task_id', 'prompt'))
+            search_matches = not needle or needle in haystack.lower()
+            self.table.setRowHidden(row, not (status_matches and type_matches and search_matches))
+        self._sync_type_pills()
         self._sync_selection()
 
     def showEvent(self, event):

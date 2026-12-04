@@ -1,19 +1,20 @@
 """Fluent setting cards backed by the application's JSON config."""
 
 from PyQt5.QtCore import Qt, QPoint, QSize, QEvent, pyqtSignal, QTime, QSignalBlocker, QTimer
-from PyQt5.QtWidgets import QFileDialog, QHBoxLayout, QBoxLayout, QLayout, QProgressBar, QScrollArea, QVBoxLayout, QWidget, QPushButton, QSizePolicy, QStackedWidget
+from PyQt5.QtWidgets import QFileDialog, QFrame, QGridLayout, QHBoxLayout, QBoxLayout, QLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget, QPushButton, QSizePolicy, QStackedWidget
 from ..responsive import CoalescedCall, ContentHeight, WrapLayout
 from ..tokens import px
 from qfluentwidgets import (
     CheckBox, ComboBox, ComboBoxSettingCard, FluentIcon as FIF, LineEdit,
     OptionsConfigItem, OptionsValidator, PushButton, SettingCard, SettingCardGroup,
     SegmentedWidget, SpinBox, SwitchSettingCard, CaptionLabel, TitleLabel,
-    TransparentToolButton, ScrollArea, TimePicker, InfoBar, InfoBarIcon, InfoBarPosition,
+    TransparentToolButton, ScrollArea, SwitchButton, TimePicker, InfoBar, InfoBarIcon, InfoBarPosition,
 )
 from ..components.custom_widgets import make_card
 from ..widgets.workspace_surface import label
 from ..widgets.status_dot import Dot, dot_icon
 from ..theme import SettingSurface, style_controls
+from .. import materials
 from core.background import BackgroundJobs
 from core.api_client import ApiClient
 from core.image_uploader import ImageUploader
@@ -22,6 +23,8 @@ from core.repository_sync import RepositorySync, repository_secrets, default_rep
 from core.version import APP_NAME, APP_VERSION
 from core.licensing import license_status
 from core.i18n import translate_text, tr
+from ..i18n_extra import install as _install_extra_i18n
+_install_extra_i18n()
 from ..i18n_helpers import register_item_sources, retranslate_tree, translate_multiline
 from core.api_errors import classify_connection_error, classify_http_error
 from core.line_routing import normalize_base_url, resolve_line
@@ -355,6 +358,16 @@ class SettingsPage(QWidget):
         self.root = self._make_page('sync')
         self._page_title(self.root, 'GitHub 同步', '把代码改动同步到你的私人仓库')
         self._build_sync(); self.root.addStretch(1)
+        # 高保真「设置中心」总览页：主题磁贴 / 强调色 / 任务偏好。
+        self.root = self._make_page('overview')
+        self._page_order.remove('overview')
+        self._page_order.insert(0, 'overview')
+        overview_area = self._pages['overview'][0]
+        self.page_stack.removeWidget(overview_area)
+        self.page_stack.insertWidget(0, overview_area)
+        self._build_overview(self.root)
+        self.root.setContentsMargins(px(20), px(20), px(20), px(32))
+        self.root.addStretch(1)
         self.scroll = self._SettingsScrollProxy(self)
         self._rail_buttons = {}
         self.rail = self._build_rail()
@@ -414,9 +427,16 @@ class SettingsPage(QWidget):
         if highlight:
             self._highlight_rail(key)
 
+    def show_center(self):
+        """用户点击主导航「设置」时优先进入高保真设置中心。"""
+        self._switch_page('overview', highlight=True)
+
     def _highlight_rail(self, key):
         button = self._page_buttons.get(key)
         candidates = list(getattr(self, '_rail_buttons', {}).values())
+        overview = getattr(self, '_page_buttons', {}).get('overview')
+        if overview is not None:
+            candidates.append(overview)
         candidates += list(getattr(self, '_station_nav_buttons', {}).values())
         if hasattr(self, '_station_nav_add'):
             candidates.append(self._station_nav_add)
@@ -443,6 +463,229 @@ class SettingsPage(QWidget):
         self.root.addWidget(group)
         self.groups.append(group)
         return group
+
+    # ------------------------------------------------------------------
+    # 高保真设置中心总览
+    # ------------------------------------------------------------------
+    def _build_overview(self, layout):
+        from .. import hifidelity as hf
+        header = QWidget()
+        header_row = QHBoxLayout(header)
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(px(16))
+        header_row.addWidget(hf.section_title(header, tr('设置中心'),
+                                              tr('把常用外观与任务偏好调成你喜欢的样子')), 1)
+        self.save_center_button = PushButton(tr('保存更改'), header)
+        self.save_center_button.setObjectName('saveCenterButton')
+        self.save_center_button.setMinimumHeight(px(36))
+        self.save_center_button.setMinimumWidth(px(88))
+        self.save_center_button.clicked.connect(self._save_center)
+        header_row.addWidget(self.save_center_button, 0, Qt.AlignTop)
+        layout.addWidget(header)
+
+        # 主题模式：三张大卡片
+        theme_card = hf.card_frame()
+        theme_layout = theme_card._hi_layout
+        theme_layout.setSpacing(px(12))
+        theme_head = QWidget()
+        head_row = QHBoxLayout(theme_head)
+        head_row.setContentsMargins(0, 0, 0, 0)
+        head_row.addWidget(self._overview_heading(theme_head, tr('主题模式'),
+                                                  tr('选择界面的整体明暗与跟随策略')))
+        theme_layout.addWidget(theme_head)
+        tiles_row = WrapLayout(spacing=px(12), card_width=150, max_columns=3, stretch_cards=True)
+        self.theme_tiles = {}
+        tile_specs = (
+            ('light', tr('浅色 · 默认'), tr('柔和浅灰白底，适合明亮环境'), '#F5F7FA'),
+            ('dark', tr('深色'), tr('深海军蓝底，专注夜间创作'), '#0B0F1D'),
+            ('auto', tr('跟随系统'), tr('自动匹配操作系统外观'), '#7C8AA5'),
+        )
+        for theme_id, title, subtitle, preview in tile_specs:
+            tile = hf.theme_tile(theme_card, theme_id, title, subtitle, preview)
+            tile.setMinimumWidth(0)
+            tile.clicked.connect(lambda checked=False, value=theme_id: self._set_theme_mode(value))
+            self.theme_tiles[theme_id] = tile
+            tiles_row.addWidget(tile, 1)
+        theme_layout.addLayout(tiles_row)
+        layout.addWidget(theme_card)
+
+        # 强调色：四颗圆形切换球
+        accent_card = hf.card_frame()
+        accent_layout = accent_card._hi_layout
+        accent_layout.setSpacing(px(12))
+        accent_layout.addWidget(self._overview_heading(
+            accent_card, tr('强调色'), tr('一键切换主色，按钮与状态同步更新')))
+        orb_row = WrapLayout(spacing=px(4), card_width=30, max_columns=4, stretch_cards=False)
+        self.accent_orbs = {}
+        for theme_id, color, label in (
+                ('light', '#2563EB', tr('经典蓝')),
+                ('midnight', '#6366F1', tr('靛蓝')),
+                ('nebula', '#A855F7', tr('星云紫')),
+                ('abyss', '#0D9488', tr('青绿'))):
+            orb = hf.accent_orb(accent_card, color, label)
+            orb.clicked.connect(lambda checked=False, value=theme_id: self._set_accent_theme(value))
+            self.accent_orbs[theme_id] = orb
+            # 球与标签纵向成组：窄窗口下四个强调色仍可并排，不触发横向滚动。
+            cell = QWidget(accent_card)
+            cell_layout = QVBoxLayout(cell)
+            cell_layout.setContentsMargins(0, 0, 0, 0)
+            cell_layout.setSpacing(px(4))
+            cell_layout.addWidget(orb, 0, Qt.AlignHCenter)
+            name = QLabel(label, cell)
+            name.setAlignment(Qt.AlignHCenter)
+            name.setMinimumWidth(0)
+            name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            name.setStyleSheet('color:%s; font-size:%dpx; background:transparent;'
+                               % (hf.colors()['text2'], px(10)))
+            cell_layout.addWidget(name)
+            orb_row.addWidget(cell)
+        accent_layout.addLayout(orb_row)
+        layout.addWidget(accent_card)
+
+        # 任务偏好：常用开关卡片
+        pref_card = hf.card_frame()
+        pref_layout = pref_card._hi_layout
+        pref_layout.setSpacing(px(4))
+        pref_layout.addWidget(self._overview_heading(
+            pref_card, tr('任务偏好'), tr('这些开关会立即应用到生成队列')))
+        self.overview_switches = {}
+        self.overview_pref_rows = []
+        for key, title, description in (
+                ('detect', tr('自动识别模型'), tr('从提示词推断最合适的模型与分辨率')),
+                ('retry', tr('失败自动重试'), tr('网络波动时自动重试，不中断队列')),
+                ('open_folder', tr('完成后打开文件夹'), tr('任务成功时自动展示输出目录'))):
+            row = QFrame(pref_card)
+            row.setObjectName('overviewPrefRow')
+            row.setAttribute(Qt.WA_StyledBackground, True)
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(px(10), px(10), px(10), px(10))
+            text = QVBoxLayout()
+            text.setSpacing(px(2))
+            title_label = QLabel(title, row)
+            title_label.setMinimumWidth(0)
+            title_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            title_label.setStyleSheet('color:%s; font-size:%dpx; font-weight:600; background:transparent;'
+                                      % (hf.colors()['text1'], px(13)))
+            desc_label = QLabel(description, row)
+            desc_label.setMinimumWidth(0)
+            desc_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            desc_label.setStyleSheet('color:%s; font-size:%dpx; background:transparent;'
+                                     % (hf.colors()['text3'], px(11)))
+            text.addWidget(title_label)
+            text.addWidget(desc_label)
+            row_layout.addLayout(text, 1)
+            switch = SwitchButton(row)
+            switch.setOnText(tr('开'))
+            switch.setOffText(tr('关'))
+            row_layout.addWidget(switch, 0, Qt.AlignRight)
+            self.overview_switches[key] = switch
+            self.overview_pref_rows.append(row)
+            pref_layout.addWidget(row)
+            switch.checkedChanged.connect(lambda checked, k=key: self._overview_switch_changed(k, checked))
+        self._refresh_overview_pref_rows()
+        layout.addWidget(pref_card)
+        self._sync_overview_state()
+        from ..materials import register_theme_callback
+        register_theme_callback(self._refresh_overview_style)
+
+    def _refresh_overview_pref_rows(self):
+        """偏好开关行：独立圆角容器 + hover 高亮，和主题/强调色卡片保持同一套卡片语言。"""
+        from .. import hifidelity as hf
+        c = hf.colors()
+        hover_bg = c['accent_rgba']
+        for row in getattr(self, 'overview_pref_rows', []):
+            row.setStyleSheet(
+                '#overviewPrefRow {background:%s; border:1px solid transparent; border-radius:%dpx;}'
+                '#overviewPrefRow:hover {background:%s; border:1px solid %s;}'
+                % (c['surface_alt'], px(12), hover_bg, c['border']))
+
+    def _overview_heading(self, parent, title, subtitle=None):
+        from .. import hifidelity as hf
+        host = QWidget(parent)
+        column = QVBoxLayout(host)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(px(2))
+        label = QLabel(title, host)
+        label.setMinimumWidth(0)
+        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        label.setStyleSheet('color:%s; font-size:%dpx; font-weight:700; background:transparent;'
+                            % (hf.colors()['text1'], px(15)))
+        column.addWidget(label)
+        if subtitle:
+            sub = QLabel(subtitle, host)
+            sub.setMinimumWidth(0)
+            sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            sub.setStyleSheet('color:%s; font-size:%dpx; background:transparent;'
+                              % (hf.colors()['text3'], px(11)))
+            column.addWidget(sub)
+        return host
+
+    def _sync_overview_state(self):
+        from .. import hifidelity as hf
+        configured = str(self.config_manager.config.get('appearance', {}).get('theme', 'auto'))
+        for key, tile in getattr(self, 'theme_tiles', {}).items():
+            hf.select_theme_tile(tile, key == configured or (key == 'auto' and configured in ('auto', 'system')))
+        for key, orb in getattr(self, 'accent_orbs', {}).items():
+            hf.repaint_orb(orb, key == configured)
+        config = self.config_manager.config
+        switches = (
+            ('detect', bool(config.get('prompt_detection', {}).get('enabled', True))),
+            ('retry', bool(config.get('task_strategy', {}).get('auto_retry', True))),
+            ('open_folder', bool(config.get('task_strategy', {}).get('open_folder_after_download', False))),
+        )
+        for key, checked in switches:
+            switch = getattr(self, 'overview_switches', {}).get(key)
+            if switch is not None and switch.isChecked() != checked:
+                switch.setChecked(checked)
+
+    def _set_theme_mode(self, mode):
+        """浅色 / 深色 / 跟随系统：复用外观设置页同一配置路径。"""
+        combo = getattr(self, 'theme', None)
+        if combo is not None:
+            index = combo.findData(mode)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+                return
+        self.config_manager.update(('appearance', 'theme'), mode)
+        self.appearance_changed.emit()
+        self._sync_overview_state()
+
+    def _set_accent_theme(self, theme_id):
+        """强调色球映射到主题预设，保持与外观设置页双向同步。"""
+        self._set_theme_mode(theme_id)
+
+    def _overview_switch_changed(self, key, checked):
+        paths = {
+            'detect': ('prompt_detection', 'enabled'),
+            'retry': ('task_strategy', 'auto_retry'),
+            'open_folder': ('task_strategy', 'open_folder_after_download'),
+        }
+        path = paths.get(key)
+        if path is None:
+            return
+        self.config_manager.update(path, bool(checked))
+        if key == 'detect':
+            self.detection_changed.emit()
+        else:
+            self.task_settings_changed.emit()
+        mirrors = {'detect': 'auto_detect', 'retry': 'auto_retry', 'open_folder': 'open_folder'}
+        mirror = getattr(self, mirrors[key], None)
+        if mirror is not None and mirror.isChecked() != checked:
+            mirror.setChecked(checked)
+
+    def _save_center(self):
+        try:
+            self.config_manager.save_config()
+            InfoBar.success(tr('已保存'), tr('设置更改已写入本地配置'), parent=self, duration=2500)
+        except Exception:
+            InfoBar.error(tr('保存失败'), tr('请检查配置目录写入权限'), parent=self, duration=4000)
+
+    def _refresh_overview_style(self):
+        try:
+            self._sync_overview_state()
+            self._refresh_overview_pref_rows()
+        except RuntimeError:
+            pass
 
     # ------------------------------------------------------------------
     # 左侧分类导航（滚动锚点）
@@ -475,6 +718,15 @@ class SettingsPage(QWidget):
             self._rail_heads.append(head)
             layout.addWidget(head); layout.addSpacing(4)
 
+        # 总览入口：不属于旧版分类键集合，因此不写入 _rail_buttons（兼容既有测试）。
+        overview = QPushButton(tr('设置中心'))
+        overview.setObjectName('settingsOverviewEntry')
+        overview.setCursor(Qt.PointingHandCursor)
+        overview.setMinimumHeight(px(36))
+        overview.clicked.connect(lambda checked=False, b=overview: self._jump_to_group('overview', b))
+        layout.addWidget(overview)
+        layout.addSpacing(px(10))
+        self._page_buttons['overview'] = overview
         # —— 账号与许可 ——
         add_head('账号与许可')
         add_entry('许可与激活', 'license')
@@ -533,6 +785,9 @@ class SettingsPage(QWidget):
         self.page_stack.setCurrentIndex(self._page_order.index(key))
         active_button = button or self._page_buttons.get(key)
         candidates = list(getattr(self, '_rail_buttons', {}).values())
+        overview = getattr(self, '_page_buttons', {}).get('overview')
+        if overview is not None:
+            candidates.append(overview)
         candidates += list(getattr(self, '_station_nav_buttons', {}).values())
         if hasattr(self, '_station_nav_add'):
             candidates.append(self._station_nav_add)
@@ -584,6 +839,9 @@ class SettingsPage(QWidget):
             self.page_stack.setCurrentIndex(self._page_order.index(key))
         active_button = button or self._page_buttons.get(key)
         candidates = list(getattr(self, '_rail_buttons', {}).values())
+        overview = getattr(self, '_page_buttons', {}).get('overview')
+        if overview is not None:
+            candidates.append(overview)
         candidates += list(getattr(self, '_station_nav_buttons', {}).values())
         if hasattr(self, '_station_nav_add'):
             candidates.append(self._station_nav_add)
@@ -1839,7 +2097,7 @@ class SettingsPage(QWidget):
         self.license_trial_caption.setProperty('statusTone', True)
         layout.addWidget(self.license_trial_caption)
         self.root.addWidget(card)
-        self.version_caption = CaptionLabel(f'{APP_NAME} v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
+        self.version_caption = CaptionLabel(f'{translate_text(APP_NAME)} v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
         self.version_caption.setWordWrap(True)
         self.version_caption.setMinimumWidth(0)
         self.version_caption.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -2120,7 +2378,7 @@ class SettingsPage(QWidget):
             combo.set_models(catalog_snapshot(self.config_manager, kind), name, kind=kind)
         state = CaptionLabel(translate_text(raw_status))
         state.setProperty('statusTone', True)
-        color = "#67c23a" if raw_status == "健康" else "#e6a23c"
+        color = materials.SUCCESS if raw_status == "健康" else materials.WARNING
         state.setTextColor(color, color)
         dot = Dot(7, color)
         state.dot = dot
@@ -2252,14 +2510,14 @@ class SettingsPage(QWidget):
             if kind == 'video':
                 if record is None or not usable(record):
                     status = tr('已下架') if record is None else tr('非视频模型') if record.get('kind') != 'video' else tr('协议待确认')
-                    self._set_pool_row_state(check, status_label, status, '#92929b', False)
+                    self._set_pool_row_state(check, status_label, status, materials.text_color(3), False)
                     check.setToolTip(tr('该模型当前不可用：已下架、不是视频模型或协议待确认，请同步模型或选择其他模型'))
                     continue
                 cooling = model.get('status') == '冷却中'
                 remaining = max(0, math.ceil(model.get('cooldown_until', 0) - now))
                 status = tr('冷却中 {seconds}秒').format(seconds=remaining) if cooling else tr('健康')
                 self._set_pool_row_state(check, status_label, status,
-                                         '#e6a23c' if cooling else '#67c23a', True)
+                                         materials.WARNING if cooling else materials.SUCCESS, True)
                 check.setToolTip(tr('启用或停用此模型'))
                 continue
 
@@ -2276,7 +2534,7 @@ class SettingsPage(QWidget):
                 check.setChecked(False)
                 del blocker
             self._set_pool_row_state(check, status_label, status,
-                                     '#67c23a' if valid else '#92929b', valid)
+                                     materials.SUCCESS if valid else materials.text_color(3), valid)
             check.setToolTip(tr('启用或停用此模型') if valid else tr('请同步模型或选择对应类型的模型'))
 
     @staticmethod
@@ -2396,7 +2654,7 @@ class SettingsPage(QWidget):
         try:
             if hasattr(self, 'version_caption'):
                 self.version_caption.setText(
-                    f'{APP_NAME} v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
+                    f'{translate_text(APP_NAME)} v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
         except Exception:
             pass
         try:

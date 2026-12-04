@@ -1,232 +1,229 @@
-"""液态玻璃共享基础组件：GlassSurface / GlassActionBar / GlassPrimaryButton / SlidingIndicator。
+"""液态玻璃共享组件：半透明磨砂容器 / 悬浮操作条 / 高质感主按钮。
 
-说明（如实告知，不夸大）：PyQt5 在 Windows 上无法做到真正的 GPU 高斯模糊
-（无 QGraphicsBlurEffect 实时合成能力，逐帧模糊帧缓冲开销过大）。本模块采用
-“半透明色层 + 微高光描边 + QGraphicsDropShadowEffect 软阴影”的自绘方式模拟
-玻璃质感，不是真实的毛玻璃模糊。
-
-颜色统一从 ui.materials / ui.theme 读取当前主题，不在此处新增与主题系统割裂
-的硬编码色值枚举；双主题切换时通过 materials.register_theme_callback 注册
-重绘回调，保持与现有页面一致的主题响应方式。
+PyQt5 在 Windows 上无法做到真正的 GPU 高斯模糊；这里全部是半透明色叠加 +
+QGraphicsDropShadowEffect 的自绘模拟，不是真实的毛玻璃模糊效果。
+所有颜色从 ``ui.materials.palette()`` 读取当前主题，禁止硬编码脱离主题系统。
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import QEasingCurve, QPropertyAnimation, QRect, Qt
-from PyQt5.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import QFrame, QGraphicsDropShadowEffect, QVBoxLayout
-
-from qfluentwidgets import PrimaryPushButton
+from PyQt5.QtCore import Qt, QEasingCurve, QPropertyAnimation, pyqtProperty
+from PyQt5.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
+from PyQt5.QtWidgets import QFrame, QGraphicsDropShadowEffect, QPushButton, QWidget
 
 from .. import materials
-from ..tokens import px
+from ..tokens import MOTION, px
 
-__all__ = ['GlassSurface', 'GlassActionBar', 'GlassPrimaryButton', 'SlidingIndicator']
+
+def _rgba(rgb_tuple, alpha_override=None):
+    r, g, b = rgb_tuple[0], rgb_tuple[1], rgb_tuple[2]
+    a = rgb_tuple[3] if (alpha_override is None and len(rgb_tuple) > 3) else (alpha_override or 255)
+    return QColor(r, g, b, a)
 
 
 class GlassSurface(QFrame):
-    """半透明磨砂容器：双主题自适应背景 + 微高光边框 + 柔和环境阴影。
+    """半透明磨砂玻璃容器：深色 rgba(17,26,49,0.72)，浅色 rgba(255,255,255,0.85)。
 
-    深色主题背景 rgba(17, 26, 49, 0.72)，浅色主题背景 rgba(255, 255, 255, 0.85)；
-    圆角 16px；0.5px 微高光边框（深色 rgba(255,255,255,0.08)，浅色 rgba(255,255,255,0.6)）。
+    顶部/左侧细高光线 + 柔和环境投影，hover 提亮、press 下沉
+    （150-200ms，复用 ``QPropertyAnimation``，与 ``ui/motion.py`` 的节奏一致）。
     """
 
-    RADIUS = 16
-    DARK_BG = (17, 26, 49, round(0.72 * 255))
-    LIGHT_BG = (255, 255, 255, round(0.85 * 255))
-    DARK_BORDER = (255, 255, 255, round(0.08 * 255))
-    LIGHT_BORDER = (255, 255, 255, round(0.6 * 255))
-
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, radius=16, elevated=True):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, False)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self._shadow = QGraphicsDropShadowEffect(self)
-        self._shadow.setBlurRadius(px(28))
-        self._shadow.setOffset(0, px(6))
-        self._apply_shadow_color()
-        self.setGraphicsEffect(self._shadow)
-        materials.register_theme_callback(self._on_theme_changed)
+        self._radius = px(radius)
+        self._hover_amount = 0.0
+        self._press_amount = 0.0
+        self._hovered = False
+        self.setMouseTracking(True)
+        self._anim = QPropertyAnimation(self, b'hoverAmount', self)
+        self._anim.setDuration(MOTION['base'])
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._press_anim = QPropertyAnimation(self, b'pressAmount', self)
+        self._press_anim.setDuration(150)
+        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
+        if elevated:
+            shadow = QGraphicsDropShadowEffect(self)
+            shadow.setBlurRadius(px(28))
+            shadow.setOffset(0, px(8))
+            shadow.setColor(QColor(0, 0, 0, 90))
+            self.setGraphicsEffect(shadow)
 
-    def _apply_shadow_color(self):
-        if materials.is_light():
-            self._shadow.setColor(QColor(20, 24, 38, 60))
-        else:
-            self._shadow.setColor(QColor(0, 0, 0, 110))
+    @pyqtProperty(float)
+    def hoverAmount(self):
+        return self._hover_amount
 
-    def _on_theme_changed(self):
-        self._apply_shadow_color()
+    @hoverAmount.setter
+    def hoverAmount(self, value):
+        self._hover_amount = value
         self.update()
 
-    def _radius(self):
-        return px(self.RADIUS)
+    @pyqtProperty(float)
+    def pressAmount(self):
+        return self._press_amount
 
-    def paintEvent(self, event):  # noqa: N802 - Qt override
+    @pressAmount.setter
+    def pressAmount(self, value):
+        self._press_amount = value
+        self.update()
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self._anim.stop()
+        self._anim.setStartValue(self._hover_amount)
+        self._anim.setEndValue(1.0)
+        self._anim.start()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self._anim.stop()
+        self._anim.setStartValue(self._hover_amount)
+        self._anim.setEndValue(0.0)
+        self._anim.start()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        self._press_anim.stop()
+        self._press_anim.setStartValue(self._press_amount)
+        self._press_anim.setEndValue(1.0)
+        self._press_anim.start()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press_anim.stop()
+        self._press_anim.setStartValue(self._press_amount)
+        self._press_anim.setEndValue(0.0)
+        self._press_anim.start()
+        super().mouseReleaseEvent(event)
+
+    def _base_fill(self):
+        light = materials.is_light()
+        return QColor(255, 255, 255, 217) if light else QColor(17, 26, 49, 184)
+
+    def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        rect = self.rect().adjusted(0, 0, -1, -1)
-        radius = self._radius()
+        rect = self.rect().adjusted(1, 1, -1, -1)
         path = QPainterPath()
-        path.addRoundedRect(rect, radius, radius)
-
-        light = materials.is_light()
-        bg = self.LIGHT_BG if light else self.DARK_BG
-        border = self.LIGHT_BORDER if light else self.DARK_BORDER
-
-        painter.fillPath(path, QColor(*bg))
-
-        painter.setPen(QPen(QColor(*border), 0.5))
+        path.addRoundedRect(float(rect.x()), float(rect.y()), float(rect.width()), float(rect.height()),
+                             self._radius, self._radius)
+        painter.save()
+        painter.setClipPath(path)
+        fill = self._base_fill()
+        hover_boost = round(18 * self._hover_amount) - round(10 * self._press_amount)
+        fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
+        painter.fillPath(path, fill)
+        th = materials.palette()
+        border_rgb = th.get('border', (255, 255, 255, 40))
+        painter.setPen(Qt.NoPen)
+        # 顶部 / 左侧细高光线，模拟玻璃折光边缘。
+        highlight = QColor(255, 255, 255, int(th.get('highlight', 30)))
+        gradient = QLinearGradient(rect.topLeft(), rect.topRight())
+        gradient.setColorAt(0, highlight)
+        gradient.setColorAt(1, QColor(255, 255, 255, 0))
+        painter.fillRect(rect.x(), rect.y(), rect.width(), 2, gradient)
+        side_gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
+        side_gradient.setColorAt(0, highlight)
+        side_gradient.setColorAt(1, QColor(255, 255, 255, 0))
+        painter.fillRect(rect.x(), rect.y(), 2, rect.height(), side_gradient)
+        painter.restore()
+        painter.setPen(QColor(*border_rgb[:3], border_rgb[3] if len(border_rgb) > 3 else 60))
         painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(
-            rect.adjusted(0, 0, -0 if radius else 0, -0), radius, radius)
-
-        # 顶部细高光：给半透明面一条被照亮的上边缘。
-        highlight = QLinearGradient(rect.topLeft(), rect.topRight())
-        highlight.setColorAt(0, QColor(255, 255, 255, 0))
-        highlight.setColorAt(0.5, QColor(255, 255, 255, 46 if light else 30))
-        highlight.setColorAt(1, QColor(255, 255, 255, 0))
-        painter.setPen(QPen(highlight, 1))
-        painter.drawLine(rect.topLeft().x() + radius, rect.top() + 1,
-                          rect.topRight().x() - radius, rect.top() + 1)
-        painter.end()
-        super().paintEvent(event)
+        painter.drawPath(path)
 
 
 class GlassActionBar(GlassSurface):
-    """悬浮玻璃岛操作条：圆角 18px 胶囊，带内衬高光，用于页面底部操作栏。"""
+    """工作台底部悬浮玻璃岛操作条：圆角 16-20px，承载参数条与操作行。"""
 
-    RADIUS = 18
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._inner = QFrame(self)
-        self._inner.setAttribute(Qt.WA_TranslucentBackground, True)
-        self._inner.setStyleSheet('background: transparent;')
-        self._inner.lower()
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(px(16), px(10), px(16), px(10))
-        self._content_layout = layout
-
-    def contentLayout(self):
-        """供调用方往操作条里塞按钮/控件的容器布局。"""
-        return self._content_layout
-
-    def resizeEvent(self, event):  # noqa: N802
-        super().resizeEvent(event)
-        inset = max(1, round(px(1)))
-        self._inner.setGeometry(self.rect().adjusted(inset, inset, -inset, -inset))
-
-    def paintEvent(self, event):  # noqa: N802
-        super().paintEvent(event)
-        # 内衬高光：在圆角内侧再描一圈更亮的细边，模拟胶囊内壁反光。
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        inset = 1
-        rect = self.rect().adjusted(inset, inset, -inset - 1, -inset - 1)
-        radius = max(0, self._radius() - inset)
-        light = materials.is_light()
-        alpha = 70 if light else 36
-        painter.setPen(QPen(QColor(255, 255, 255, alpha), 0.8))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(rect, radius, radius)
-        painter.end()
+    def __init__(self, parent=None, radius=18):
+        super().__init__(parent, radius=radius, elevated=True)
+        self.setObjectName('glassActionBar')
 
 
-class GlassPrimaryButton(PrimaryPushButton):
-    """带微光感的高质感主按钮：渐变主色背景 + hover/press 光效。
+class GlassPrimaryButton(QPushButton):
+    """高质感主按钮：渐变背景，hover 变亮、press 下沉。"""
 
-    继承 qfluentwidgets.PrimaryPushButton，不脱离既有按钮体系；主题色从
-    materials 读取，双主题切换时随 register_theme_callback 回调刷新。
-    """
-
-    def __init__(self, text='', parent=None, icon=None):
-        # 注意：qfluentwidgets 的 PrimaryPushButton.__init__ 用单分派 overload
-        # 装饰器区分 (parent)/(icon,text,parent)/(text,parent) 等签名；从子类
-        # 调用 super().__init__(text, parent) 会在该分派缓存里递归回自身的
-        # __init__，导致 RecursionError。改为只传 parent 调基类再手动设文字/
-        # 图标，绕开这条递归路径。
-        super().__init__(parent)
-        if icon is not None:
-            self.setIcon(icon)
-        if text:
-            self.setText(text)
-        self._hover = False
-        self._pressed_glow = False
+    def __init__(self, text='', parent=None):
+        super().__init__(text, parent)
         self.setCursor(Qt.PointingHandCursor)
-        materials.register_theme_callback(self._on_theme_changed)
+        self.setMinimumHeight(px(36))
+        self._hover = 0.0
+        self._press = 0.0
+        self._anim = QPropertyAnimation(self, b'hoverLevel', self)
+        self._anim.setDuration(MOTION['fast'])
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._press_anim = QPropertyAnimation(self, b'pressLevel', self)
+        self._press_anim.setDuration(130)
+        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._refresh_style()
 
-    def _on_theme_changed(self):
+    @pyqtProperty(float)
+    def hoverLevel(self):
+        return self._hover
+
+    @hoverLevel.setter
+    def hoverLevel(self, value):
+        self._hover = value
+        self._refresh_style()
+
+    @pyqtProperty(float)
+    def pressLevel(self):
+        return self._press
+
+    @pressLevel.setter
+    def pressLevel(self, value):
+        self._press = value
         self._refresh_style()
 
     def _refresh_style(self):
         th = materials.palette()
-        accent = QColor(th['accent'])
-        accent2 = QColor(th.get('accent2', th['accent']))
-        hover_top = accent.lighter(112).name()
-        hover_bottom = accent2.lighter(112).name()
-        press_top = accent.darker(108).name()
-        press_bottom = accent2.darker(108).name()
-        radius = px(8)
+        accent, accent2 = th['accent'], th['accent2']
+        lift = round(14 * self._hover) - round(10 * self._press)
+        radius = px(10)
         self.setStyleSheet(
-            'GlassPrimaryButton {{'
-            ' border-radius: {radius}px; border: none; color: white;'
-            ' background: qlineargradient(x1:0, y1:0, x2:1, y2:0,'
-            ' stop:0 {top}, stop:1 {bottom}); }}'
-            'GlassPrimaryButton:hover {{'
-            ' background: qlineargradient(x1:0, y1:0, x2:1, y2:0,'
-            ' stop:0 {hover_top}, stop:1 {hover_bottom}); }}'
-            'GlassPrimaryButton:pressed {{'
-            ' background: qlineargradient(x1:0, y1:0, x2:1, y2:0,'
-            ' stop:0 {press_top}, stop:1 {press_bottom}); }}'
-            .format(radius=radius, top=accent.name(), bottom=accent2.name(),
-                    hover_top=hover_top, hover_bottom=hover_bottom,
-                    press_top=press_top, press_bottom=press_bottom))
+            "QPushButton{border:none;border-radius:%dpx;padding:0 %dpx;"
+            "color:#FFFFFF;font-weight:600;"
+            "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %s,stop:1 %s);}"
+            % (radius, px(18), _lighten(accent, lift), _lighten(accent2, lift))
+        )
 
-    def enterEvent(self, event):  # noqa: N802
-        self._hover = True
-        if self.graphicsEffect() is None:
-            glow = QGraphicsDropShadowEffect(self)
-            glow.setBlurRadius(px(18))
-            glow.setOffset(0, px(2))
-            glow.setColor(QColor(*materials.THEME.get('accent_rgb', (91, 141, 239)), 130))
-            self.setGraphicsEffect(glow)
+    def enterEvent(self, event):
+        self._anim.stop(); self._anim.setStartValue(self._hover); self._anim.setEndValue(1.0); self._anim.start()
         super().enterEvent(event)
 
-    def leaveEvent(self, event):  # noqa: N802
-        self._hover = False
-        self.setGraphicsEffect(None)
+    def leaveEvent(self, event):
+        self._anim.stop(); self._anim.setStartValue(self._hover); self._anim.setEndValue(0.0); self._anim.start()
         super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        self._press_anim.stop(); self._press_anim.setStartValue(self._press); self._press_anim.setEndValue(1.0); self._press_anim.start()
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._press_anim.stop(); self._press_anim.setStartValue(self._press); self._press_anim.setEndValue(0.0); self._press_anim.start()
+        super().mouseReleaseEvent(event)
 
 
 class SlidingIndicator(QFrame):
-    """跟随选中菜单项连续滑动的胶囊指示器。
+    """侧栏选中胶囊滑块：跟随当前选中导航项做 220-260ms 平滑位移动画。
 
-    使用 QPropertyAnimation 对几何（geometry）做 220-260ms 的 OutCubic 缓动动画。
-    每次 move_to() 调用都先停止上一个正在跑的动画再启动新的，因此可以安全地
-    被快速连续点击打断/重定向，不会残留旧动画或叠加跳变。
+    不接收鼠标事件，只做纯视觉覆盖层；颜色取当前主题 accent。
     """
 
-    DURATION_MS = 240
-
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, duration=240):
         super().__init__(parent)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._anim = QPropertyAnimation(self, b'geometry', self)
-        self._anim.setDuration(self.DURATION_MS)
+        self._anim.setDuration(max(220, min(260, duration)))
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
-        materials.register_theme_callback(lambda: self.update())
         self.hide()
 
-    def move_to(self, rect: QRect, animate: bool = True) -> None:
-        """把指示器移动/动画到给定几何位置。rect 坐标系须与父控件一致。"""
-        if not rect.isValid() or rect.width() <= 0 or rect.height() <= 0:
-            return
-        was_hidden = self.isHidden()
+    def move_to(self, rect, animate=True):
+        """把指示条移动到 ``rect``（父坐标系）。快速连续点击时先 stop() 旧动画。"""
         self._anim.stop()
-        if not animate or was_hidden or self.geometry().isEmpty():
+        if not animate or not self.isVisible() or self.geometry().isNull() or self.geometry().width() == 0:
             self.setGeometry(rect)
-            if was_hidden:
-                self.show()
+            self.show()
             self.raise_()
             return
         self._anim.setStartValue(self.geometry())
@@ -235,13 +232,25 @@ class SlidingIndicator(QFrame):
         self.show()
         self.raise_()
 
-    def paintEvent(self, event):  # noqa: N802
+    def paintEvent(self, event):
+        if self.width() <= 0 or self.height() <= 0:
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        accent = QColor(materials.palette()['accent'])
-        rect = self.rect()
-        radius = max(1, rect.width() / 2)
-        path = QPainterPath()
-        path.addRoundedRect(rect, radius, radius)
-        painter.fillPath(path, accent)
-        painter.end()
+        th = materials.palette()
+        ar, ag, ab = th['accent_rgb']
+        alpha = 46 if th.get('light') else 60
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(ar, ag, ab, alpha))
+        radius = self.height() / 2.0
+        painter.drawRoundedRect(self.rect(), radius, radius)
+
+
+def _lighten(hex_color, amount):
+    color = QColor(hex_color)
+    if amount == 0:
+        return color.name()
+    h, s, l, a = color.getHsl()
+    l = max(0, min(255, l + amount * 4))
+    color.setHsl(h, s, l, a)
+    return color.name()

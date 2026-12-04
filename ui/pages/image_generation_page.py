@@ -624,6 +624,7 @@ class ImageGenerationPage(QWidget):
     def _label_row(self, title, count_label=None, clear=None):
         row = WrapLayout(spacing=px(8))
         label = StrongBodyLabel(title, self)
+        label.setObjectName('sectionTitle')
         row.addWidget(label); row.addStretch(1)
         if count_label is not None: row.addWidget(count_label)
         if clear is not None: row.addWidget(clear)
@@ -634,7 +635,7 @@ class ImageGenerationPage(QWidget):
         self.prompt_count_label = QLabel('0 / 10000', box)
         self.clear_prompt_button = PushButton(tr('清除'), box); self.clear_prompt_button.setVisible(False)
         self.clear_prompt_button.clicked.connect(lambda: self.prompt_edit.clear())
-        layout.addLayout(self._label_row(tr('✏ 提示词 *'), self.prompt_count_label, self.clear_prompt_button))
+        layout.addLayout(self._label_row(tr('提示词 *'), self.prompt_count_label, self.clear_prompt_button))
         self.prompt_edit = QPlainTextEdit(box); self.prompt_edit.setObjectName('imagePromptEdit')
         self.prompt_input = self.prompt_edit
         self.prompt_edit.setPlaceholderText(tr('请描述你想生成的图片内容...')); self.prompt_edit.setFixedHeight(px(140))
@@ -645,7 +646,7 @@ class ImageGenerationPage(QWidget):
 
     def _build_reference_section(self):
         box = QWidget(self.form_card); layout = QVBoxLayout(box); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(px(10))
-        title = QLabel(tr('🖼 参考图'), box); title.setStyleSheet('font-weight:600;')
+        title = QLabel(tr('参考图'), box); title.setObjectName('sectionTitle')
         note = QLabel(tr('（图片生成需要上传参考图，文生图不需要）'), box)
         note.setWordWrap(True)
         self.reference_note = note
@@ -684,7 +685,7 @@ class ImageGenerationPage(QWidget):
         layout = QVBoxLayout(box)
         layout.setContentsMargins(px(16), px(14), px(16), px(16))
         layout.setSpacing(px(14))
-        self.model_section_title = QLabel(tr('🐱 模型'), box)
+        self.model_section_title = QLabel(tr('🐱 模型'), box); self.model_section_title.setObjectName('sectionTitle')
         self.model_section_title.setObjectName('imageModelSectionTitle')
         layout.addWidget(self.model_section_title)
         self._refresh_model_subcard_style()
@@ -741,7 +742,7 @@ class ImageGenerationPage(QWidget):
         card = _Card(self.right_column)
         layout = QVBoxLayout(card); layout.setContentsMargins(px(20), px(20), px(20), px(20)); layout.setSpacing(px(10))
         heading = WrapLayout(spacing=px(8))
-        self.quick_title = StrongBodyLabel(tr('💡 快速提示词'), card)
+        self.quick_title = StrongBodyLabel(tr('快速提示词'), card); self.quick_title.setObjectName('sectionTitle')
         self.custom_prompt_button = PushButton(tr('+ 自定义提示词'), card); self.custom_prompt_button.clicked.connect(self.open_custom_prompts)
         heading.addWidget(self.quick_title); heading.addStretch(1); heading.addWidget(self.custom_prompt_button); layout.addLayout(heading)
         self.quick_caption = QLabel(tr('点击快速应用提示词'), card); self.quick_caption.setStyleSheet('color:%s;' % materials.ecommerce_color('image_generation_hint')); layout.addWidget(self.quick_caption)
@@ -1114,9 +1115,9 @@ class ImageGenerationPage(QWidget):
         self.title_label.setText(tr('图片生成')); self.caption_label.setText(tr('使用 AI 生成高质量图片内容'))
         self.prompt_edit.setPlaceholderText(tr('请描述你想生成的图片内容...'))
         self.clear_prompt_button.setText(tr('清除')); self.used_images_button.setText(tr('已用图片')); self.gallery_button.setText(tr('画廊选图')); self.clear_images_button.setText(tr('清空'))
-        self.model_section_title.setText(tr('🐱 模型')); self.model_label.setText(tr('模型 *')); self.version_label.setText(tr('模型版本 *')); self.ratio_label.setText(tr('宽高比')); self.tier_label.setText(tr('分辨率')); self.count_label.setText(tr('生成次数'))
+        self.model_section_title.setText(tr('模型')); self.model_label.setText(tr('模型 *')); self.version_label.setText(tr('模型版本 *')); self.ratio_label.setText(tr('宽高比')); self.tier_label.setText(tr('分辨率')); self.count_label.setText(tr('生成次数'))
         self.submit_button.setText(tr('开始生成')); self.cta_button.setText(tr('开始生成')); self.cta_hint.setText(tr('填写提示词并选择模型后即可生成'))
-        self.quick_title.setText(tr('💡 快速提示词')); self.quick_caption.setText(tr('点击快速应用提示词')); self.custom_prompt_button.setText(tr('+ 自定义提示词'))
+        self.quick_title.setText(tr('快速提示词')); self.quick_caption.setText(tr('点击快速应用提示词')); self.custom_prompt_button.setText(tr('+ 自定义提示词'))
         self.reference_drop_strip.retranslate_ui(); self.reference_drop_strip.refresh_colors(); self.count_spin.retranslate_ui()
         if not self._quick_prompts_dirty:
             self._refresh_quick_prompts()

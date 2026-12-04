@@ -1,5 +1,5 @@
 """电商图制作的三步进度条，仅呈现页面传入的阶段。"""
-from PyQt5.QtCore import Qt, QRectF
+from PyQt5.QtCore import Qt, QPointF, QRectF
 from PyQt5.QtGui import QColor, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
@@ -39,8 +39,21 @@ class _StepCircle(QWidget):
         font.setPixelSize(px(12))
         font.setBold(state == 'done')
         painter.setFont(font)
-        text = ('✓' if state == 'done' else '!' if state == 'failed'
-                else '×' if state == 'cancelled' else str(self.number))
+        if state == 'done':
+            painter.setPen(QPen(QColor(materials.ecommerce_color('step_text_on_color')), max(1.5, float(px(2))), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            cx, cy = rect.center().x(), rect.center().y()
+            r = rect.width() * 0.24
+            painter.drawLine(QPointF_a := rect.center() + QPointF(-r * 0.9, r * 0.05), rect.center() + QPointF(-r * 0.2, r * 0.75))
+            painter.drawLine(rect.center() + QPointF(-r * 0.2, r * 0.75), rect.center() + QPointF(r * 0.95, -r * 0.65))
+            return
+        if state == 'cancelled':
+            painter.setPen(QPen(color, max(1.5, float(px(1.8))), Qt.SolidLine, Qt.RoundCap))
+            r = rect.width() * 0.22
+            c = rect.center()
+            painter.drawLine(c + QPointF(-r, -r), c + QPointF(r, r))
+            painter.drawLine(c + QPointF(r, -r), c + QPointF(-r, r))
+            return
+        text = '!' if state == 'failed' else str(self.number)
         painter.drawText(rect, Qt.AlignCenter, text)
 
 

@@ -7,7 +7,7 @@ import re
 from PyQt5.QtCore import Qt, QRect, QRectF, QSize, QSignalBlocker, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
-from qfluentwidgets import CaptionLabel, CardWidget, CheckBox, PushButton, StrongBodyLabel, SwitchButton
+from qfluentwidgets import CaptionLabel, CardWidget, CheckBox, FluentIcon as FIF, PushButton, StrongBodyLabel, SwitchButton
 
 from core.api_errors import classify_connection_error, classify_http_error
 from core.i18n import tr
@@ -148,9 +148,11 @@ class EcommerceResultCard(CardWidget):
         self.size_label.setParent(self)
         self.error_label.setParent(self)
         self.warning_label.setParent(self)
-        self.regenerate_button = PushButton('↻')
+        self.regenerate_button = PushButton(FIF.SYNC, '', self)
+        self.regenerate_button.setFixedSize(px(32), px(28))
         self.regenerate_button.setToolTip(tr('重生成此图'))
-        self.folder_button = PushButton('↗')
+        self.folder_button = PushButton(FIF.FOLDER, '', self)
+        self.folder_button.setFixedSize(px(32), px(28))
         self.folder_button.setToolTip(tr('打开所在文件夹'))
         self.regenerate_button.clicked.connect(
             lambda: self.regenerate_requested.emit(self.record['item_id']))

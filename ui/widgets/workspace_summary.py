@@ -225,4 +225,4 @@ class WorkspaceSummary(QWidget):
         self.compound.rows['active'].setText(str(active))
         self.cards[0].number.setText(str(total))
         matched = sum(bool(t.get('images')) for t in tasks)
-        self.cards[0].detail.setText(f'✓ {matched} {tr("已匹配")} · ⚠ {total-matched} {tr("未匹配")}')
+        self.cards[0].detail.setText(f'{tr("已匹配")} {matched} · {tr("未匹配")} {total-matched}')

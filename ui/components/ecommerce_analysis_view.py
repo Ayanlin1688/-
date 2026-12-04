@@ -8,7 +8,7 @@ from PyQt5.QtWidgets import (
     QVBoxLayout, QWidget,
 )
 from PyQt5.QtCore import pyqtSignal
-from qfluentwidgets import PushButton
+from qfluentwidgets import FluentIcon as FIF, PushButton
 
 from core.i18n import register_retranslate, tr
 from .. import materials
@@ -183,7 +183,8 @@ class EcommerceAnalysisView(QFrame):
         for toggle, expanded in ((self.reasoning_toggle, self._reasoning_expanded),
                                  (self.prompt_toggle, self._prompt_expanded),
                                  (self.raw_toggle, self._raw_expanded)):
-            toggle.setText('⌃' if expanded else '⌄')
+            toggle.setText('')
+            toggle.setIcon((FIF.CARE_UP_SOLID if expanded else FIF.CARE_DOWN_SOLID).icon())
             toggle.setToolTip(tr('收起') if expanded else tr('展开'))
             toggle.setAccessibleName(toggle.toolTip())
         self.updateGeometry()

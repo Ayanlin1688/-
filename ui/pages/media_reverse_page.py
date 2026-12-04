@@ -26,6 +26,7 @@ from core.line_routing import resolve_line
 from core.replica_director import extract_frame, plan_shots, probe_duration
 from core.skill_registry import SkillRegistry, SkillRegistryError
 from .. import materials
+from ..components.glass_surface import GlassSurface
 from ..responsive import WrapLayout, scrollable_body
 from ..theme import style_controls, style_page
 from ..tokens import px
@@ -143,12 +144,12 @@ class _ProbeWorker(QThread):
             self.failed.emit(str(error))
 
 
-class _MediaDropZone(QFrame):
+class _MediaDropZone(GlassSurface):
     files_dropped = pyqtSignal(list)
     clicked = pyqtSignal()
 
     def __init__(self, parent=None):
-        super().__init__(parent)
+        super().__init__(parent, radius=12, elevated=False)
         self.setAcceptDrops(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setMinimumHeight(px(110))
@@ -214,7 +215,7 @@ class _MediaThumbCard(QFrame):
 
         self.remove_btn = QToolButton(preview_wrap)
         self.remove_btn.setObjectName('mediaReverseThumbDelete')
-        self.remove_btn.setText('✕')
+        self.remove_btn.setText('×')
         self.remove_btn.setCursor(Qt.PointingHandCursor)
         self.remove_btn.setGeometry(px(72), px(4), px(20), px(20))
         self.remove_btn.clicked.connect(lambda: self.remove_requested.emit(self.path))
@@ -345,7 +346,7 @@ class MediaReversePage(QWidget):
         columns = QHBoxLayout()
         columns.setSpacing(px(16))
 
-        self.history_rail = QFrame(self)
+        self.history_rail = GlassSurface(self, radius=16)
         self.history_rail.setObjectName('mediaReverseHistoryCard')
         self.history_rail.setMinimumWidth(px(268))
         self.history_rail.setMaximumWidth(px(308))
@@ -372,7 +373,7 @@ class MediaReversePage(QWidget):
         right = QVBoxLayout()
         right.setSpacing(px(14))
 
-        self.toolbar_card = QFrame(self)
+        self.toolbar_card = GlassSurface(self, radius=16)
         self.toolbar_card.setObjectName('mediaReverseToolbarCard')
         toolbar_layout = QVBoxLayout(self.toolbar_card)
         toolbar_layout.setContentsMargins(px(16), px(14), px(16), px(14))
@@ -435,7 +436,7 @@ class MediaReversePage(QWidget):
         self.pick_button = PushButton(tr('选择文件'), self.toolbar_card)
         self.pick_button.clicked.connect(self._pick)
         upload.addWidget(self.pick_button)
-        self.analyze_button = PrimaryPushButton(tr('▶ 分析全部'), self.toolbar_card)
+        self.analyze_button = PrimaryPushButton(tr('分析全部'), self.toolbar_card)
         self.analyze_button.setObjectName('mediaReverseAnalyzeBtn')
         self.analyze_button.clicked.connect(self._analyze)
         upload.addWidget(self.analyze_button)
@@ -482,13 +483,13 @@ class MediaReversePage(QWidget):
         self.queue_pills_layout.setContentsMargins(0, 0, 0, 0)
         self.queue_pills_layout.setSpacing(px(6))
         chips_row.addWidget(self.queue_pills_container)
-        self.stop_button = PushButton(tr('■ 停止'), self.progress_bar_widget)
+        self.stop_button = PushButton(tr('停止'), self.progress_bar_widget)
         self.stop_button.setObjectName('mediaReverseStopButton')
         self.stop_button.clicked.connect(self._stop_analysis)
         chips_row.addWidget(self.stop_button)
         chips_row.addStretch(1)
         progress_layout.addLayout(chips_row)
-        self.loading_indicator = QLabel(tr('● ● ●\n正在分析，请稍候...'), self.progress_bar_widget)
+        self.loading_indicator = QLabel(tr('正在分析，请稍候...'), self.progress_bar_widget)
         self.loading_indicator.setObjectName('mediaReverseLoadingIndicator')
         self.loading_indicator.setAlignment(Qt.AlignCenter)
         progress_layout.addWidget(self.loading_indicator)
@@ -515,7 +516,7 @@ class MediaReversePage(QWidget):
         result_columns = QHBoxLayout()
         result_columns.setSpacing(px(14))
 
-        self.analysis_card = QFrame(self)
+        self.analysis_card = GlassSurface(self, radius=16)
         self.analysis_card.setObjectName('mediaReverseEditorCard')
         analysis_box = QVBoxLayout(self.analysis_card)
         analysis_box.setContentsMargins(0, 0, 0, 0)
@@ -539,7 +540,7 @@ class MediaReversePage(QWidget):
         self.analysis_edit.setMinimumHeight(px(360))
         analysis_box.addWidget(self.analysis_edit, 1)
 
-        self.prompt_card = QFrame(self)
+        self.prompt_card = GlassSurface(self, radius=16)
         self.prompt_card.setObjectName('mediaReverseEditorCard')
         prompt_box = QVBoxLayout(self.prompt_card)
         prompt_box.setContentsMargins(0, 0, 0, 0)
@@ -741,13 +742,13 @@ class MediaReversePage(QWidget):
             lbl = QLabel(self.queue_pills_container)
             lbl.setObjectName('mediaReverseQueuePill')
             if failed_idx and i in failed_idx:
-                lbl.setText(f'{i} ✕')
+                lbl.setText(f'{i} ×')
                 lbl.setProperty('pillState', 'error')
             elif i < current_idx:
-                lbl.setText(f'{i} ✔')
+                lbl.setText(f'{i} √')
                 lbl.setProperty('pillState', 'done')
             else:
-                lbl.setText(f'{i} ⏳')
+                lbl.setText(f'{i} …')
                 lbl.setProperty('pillState', 'active')
             self.queue_pills_layout.addWidget(lbl)
 
@@ -841,7 +842,7 @@ class MediaReversePage(QWidget):
             date = time_value[:10]
             if date != current_date:
                 current_date = date
-                header = QListWidgetItem(f"──  {date or tr('未知日期')}")
+                header = QListWidgetItem(f"—  {date or tr('未知日期')}")
                 header.setFlags(Qt.ItemIsEnabled)
                 header.setData(Qt.UserRole, None)
                 header.setForeground(muted)
@@ -853,7 +854,7 @@ class MediaReversePage(QWidget):
             mode_label = mode_labels.get(entry.get('mode'), entry.get('mode') or '')
             time_label = time_value[11:16] if len(time_value) >= 16 else time_value
             is_failed = entry.get('status') == 'failed'
-            dot = '✕' if is_failed else '●'
+            dot = '×' if is_failed else '·'
             status_label = tr('失败') if is_failed else tr('成功')
             row_item = QListWidgetItem(f"  {dot}  {mode_label} · {time_label} · {status_label}")
             row_item.setData(Qt.UserRole, index)

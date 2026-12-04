@@ -32,7 +32,9 @@ class DirectoryCard(WorkspaceCard):
         self.path = ElidedLabel(tr('未选择'))
         col.addWidget(self.path)
         row.addLayout(col, 1)
-        row.addWidget(label('▾', 12, '#9CA3AF'))
+        chevron = IconWidget(FIF.CHEVRON_DOWN_MED, self)
+        chevron.setFixedSize(12, 12)
+        row.addWidget(chevron, 0, Qt.AlignVCenter)
 
     def mouseReleaseEvent(self, event):
         try:

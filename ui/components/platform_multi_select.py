@@ -6,6 +6,8 @@ from PyQt5.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
+from qfluentwidgets import FluentIcon as FIF, IconWidget
+
 from core.ecommerce.platforms import all_platforms, domestic, overseas
 from core.i18n import register_retranslate, tr
 from .. import materials
@@ -34,7 +36,7 @@ class _Popup(QFrame):
 
     def hideEvent(self, event):
         QApplication.instance().removeEventFilter(self)
-        self.parentWidget().arrow.setText('⌄')
+        self.parentWidget().arrow.setIcon(FIF.CHEVRON_DOWN_MED)
         super().hideEvent(event)
 
 
@@ -70,7 +72,8 @@ class PlatformMultiSelect(QWidget):
             row.addWidget(chip)
             self.selected_chips.append(chip)
         row.addStretch(1)
-        self.arrow = QLabel('⌄', self.button)
+        self.arrow = IconWidget(FIF.CHEVRON_DOWN_MED, self.button)
+        self.arrow.setFixedSize(px(12), px(12))
         self.arrow.setAttribute(Qt.WA_TransparentForMouseEvents)
         row.addWidget(self.arrow)
         root.addWidget(self.button)
@@ -217,7 +220,7 @@ class PlatformMultiSelect(QWidget):
         point.setY(min(max(available.top(), point.y()), available.bottom() - height + 1))
         self.popup.move(point)
         self.popup.show()
-        self.arrow.setText('⌃')
+        self.arrow.setIcon(FIF.CARE_UP_SOLID)
         self.clear_button.setFocus()
 
     def retranslate_ui(self):

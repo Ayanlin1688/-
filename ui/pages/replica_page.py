@@ -27,6 +27,7 @@ from core.replica_submission import ReplicaService
 from core.skill_registry import SkillRegistry, SkillRegistryError
 from core.video_prompt_limits import prompt_limit_for
 from .. import materials
+from ..components.glass_surface import GlassActionBar, GlassPrimaryButton, GlassSurface
 from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import ModelComboBox, catalog_snapshot
 from ..responsive import CoalescedCall, ContentHeight, WrapLayout, scrollable_body
@@ -438,37 +439,45 @@ class _ProjectCard(QFrame):
 
         footer_row = QHBoxLayout()
         footer_row.setContentsMargins(0, px(4), 0, 0)
-        footer_row.setSpacing(px(6))
+        footer_row.setSpacing(px(8))
         timestamp = str(project.get('updated_at') or project.get('created_at') or '')[:16]
         time_label = QLabel(timestamp, self)
         time_label.setObjectName('replicaProjectTime')
+        time_label.setMinimumWidth(0)
+        time_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         time_label.setAttribute(Qt.WA_TransparentForMouseEvents)
         footer_row.addWidget(time_label, 1, Qt.AlignVCenter)
 
         self._actions_host = QWidget(self)
         self._actions_host.setObjectName('replicaCardActionsHost')
+        self._actions_host.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         actions = QHBoxLayout(self._actions_host)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(px(6))
         self.continue_button = PushButton(tr('继续制作'), self._actions_host)
+        self.continue_button.setMinimumWidth(px(84))
+        self.continue_button.setFixedHeight(px(30))
         self.continue_button.clicked.connect(lambda: page.open_project(project['id']))
         actions.addWidget(self.continue_button)
         self.open_button = ToolButton(FIF.DOWNLOAD, self._actions_host)
+        self.open_button.setFixedSize(px(30), px(30))
         self.open_button.setToolTip(tr('打开文件'))
         self.open_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
         self.open_button.clicked.connect(lambda: page.open_result(project))
         actions.addWidget(self.open_button)
         self.copy_button = ToolButton(FIF.COPY, self._actions_host)
+        self.copy_button.setFixedSize(px(30), px(30))
         self.copy_button.setToolTip(tr('拷贝链接'))
         self.copy_button.setEnabled(bool(project.get('result_url') or project.get('result_path')))
         self.copy_button.clicked.connect(lambda: page.copy_project_result(project))
         actions.addWidget(self.copy_button)
         self.delete_button = ToolButton(FIF.DELETE, self._actions_host)
+        self.delete_button.setFixedSize(px(30), px(30))
         self.delete_button.setToolTip(tr('删除'))
         self.delete_button.setEnabled(project['id'] not in page._workers and project.get('status') not in {'uploading', 'submitting'})
         self.delete_button.clicked.connect(lambda: page.delete_project(project['id']))
         actions.addWidget(self.delete_button)
-        footer_row.addWidget(self._actions_host, 0, Qt.AlignRight)
+        footer_row.addWidget(self._actions_host, 0, Qt.AlignRight | Qt.AlignVCenter)
         layout.addLayout(footer_row)
 
         self._card_shadow = QGraphicsDropShadowEffect(self)
@@ -746,7 +755,7 @@ class ReplicaPage(QWidget):
             self.choose_video_button.setText(tr('更换') if has_video else tr('手动上传'))
 
     def _card(self, title, section_number=None):
-        frame = QFrame(self.editor_page)
+        frame = GlassSurface(self.editor_page, radius=16)
         frame.setObjectName('replicaCard')
         frame.setMinimumWidth(0)
         layout = QVBoxLayout(frame)
@@ -961,12 +970,17 @@ class ReplicaPage(QWidget):
         self.ratio_combo = self._parameter_combo('画幅', parameters)
         self.duration_combo = self._parameter_combo('时长', parameters)
         self.resolution_combo = self._parameter_combo('分辨率', parameters)
-        self.generation_action = self._parameter_host('')
-        self.generate_button = PrimaryPushButton(tr('开始复刻'), self.generation_action)
+        self.generation_action = GlassActionBar(self.parameters_card)
+        self.generation_action.setMinimumWidth(0)
+        self.generation_action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        generation_action_layout = QVBoxLayout(self.generation_action)
+        generation_action_layout.setContentsMargins(px(10), px(8), px(10), px(8))
+        self.parameter_layout.addWidget(self.generation_action)
+        self.generate_button = GlassPrimaryButton(tr('开始复刻'), self.generation_action)
         self.generate_button.setObjectName('replicaGenerateBtn')
         self.generate_button.setMinimumHeight(px(38))
         self.generate_button.clicked.connect(self.submit_generation)
-        self.generation_action.layout().addWidget(self.generate_button)
+        generation_action_layout.addWidget(self.generate_button)
         self.model_hint = QLabel(self.prompt_card)
         self.model_hint.setWordWrap(True)
         prompt.addWidget(self.model_hint)
@@ -984,7 +998,7 @@ class ReplicaPage(QWidget):
         right.setSpacing(px(16))
         self.result_card, result, self.result_title = self._card('生成预览', '03')
         self.result_preview = _AspectPreview(
-            '▶\n生成结果会显示在这里\n提交后可在此预览视频', self.result_card)
+            '生成结果会显示在这里\n提交后可在此预览视频', self.result_card)
         self.result_preview.setStyleSheet('QFrame#replicaPreview {border-style:dashed;}')
         self.result_empty = self._empty_state(FIF.PLAY, '生成结果会显示在这里', '提交后可在此预览视频', self.result_card)
         result.addWidget(self.result_empty)
