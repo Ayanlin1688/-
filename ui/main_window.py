@@ -72,6 +72,7 @@ class MainWindow(FluentWindow):
         self._window_margin = 8
         self._window_radius = 12
         self._frame_margin = None
+        self._frame_margins = None
         self._fullscreen_restore_geometry = None
         self._fullscreen_restore_maximized = False
         self._glass_material = 'gradient'
@@ -215,6 +216,9 @@ class MainWindow(FluentWindow):
 
         self._shell_sidebar = ShellSideBar(self)
         self._shell_titlebar = ShellTitleBar(APP_NAME, self)
+        # 原生 Fluent titleBar 已是唯一标题来源；隐藏壳内第二标题，避免 48px 带内重影。
+        # set_title() 仍照常更新文本，menu_button 保持可见作为折叠入口。
+        self._shell_titlebar.title_label.hide()
         self._shell_host = ShellContentHost(self.stackedWidget, self)
 
         shell_right = QVBoxLayout()
@@ -630,6 +634,7 @@ class MainWindow(FluentWindow):
             self._shell_host.refresh_theme()
             self._shell_sidebar._sync_capsule(animate=False)
         self._frame_margin = None
+        self._frame_margins = None
         self._sync_window_frame(native=native_frame)
         responsive = getattr(self, '_responsive_resize', None)
         if responsive is not None:
@@ -1323,10 +1328,16 @@ class MainWindow(FluentWindow):
     def _sync_window_frame(self, native=True) -> None:
         """把标题栏与内容同步到圆角内缩区，并在最大化时放大到整屏。"""
         margin = self._window_margins_px()
-        if self._frame_margin != margin:
-            self._frame_margin = margin
+        # shell 模式把整壳让到原生 titleBar 下方；非 shell 维持原样。
+        top_margin = margin
+        if getattr(self, '_use_shell_nav', False):
+            top_margin += self.titleBar.height()
+        frame_margins = (margin, top_margin, margin, margin)
+        if self._frame_margins != frame_margins:
+            self._frame_margins = frame_margins
+            self._frame_margin = margin  # 保留旧属性语义：窗口外圈 margin
             try:
-                self.hBoxLayout.setContentsMargins(margin, margin, margin, margin)
+                self.hBoxLayout.setContentsMargins(*frame_margins)
             except Exception:
                 pass
         try:
