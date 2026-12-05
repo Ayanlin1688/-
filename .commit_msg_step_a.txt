@@ -1,0 +1,7 @@
+feat: 整壳替换 MainWindow 导航外壳并落地 R10 无障碍兜底
+
+- MainWindow 由 ui/shell 的 ShellSideBar + ShellTitleBar + ShellContentHost 承担界面
+- 旧 navigationInterface 从布局移除并隐藏，仅保留测试契约与回滚能力，避免双栏并存
+- glass=False 走不透明兜底（alpha=255，保留圆角/描边/阴影，移除透明）
+- reduce_motion=True 时胶囊/玻璃位移动画 0ms 直接到位
+- 按新外壳等价行为重写导航布局测试，补充 R10 骨架断言（core 未改）

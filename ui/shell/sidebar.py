@@ -16,6 +16,7 @@ from PyQt5.QtGui import QColor, QPainter, QFont
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QSizePolicy
 
 from .. import materials
+from ..motion import reduced_motion
 from ..tokens import px
 from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH
 
@@ -83,10 +84,10 @@ class ShellCapsule(QWidget):
         if rect.width() <= 0 or rect.height() <= 0:
             self.hide()
             return
-        motion_off = SHELL_MOTION['reduced'] == 0 and not animate
         self._anim.stop()
         first = (not self.isVisible()) or self.geometry().isNull() or self.geometry().width() == 0
-        if not animate or motion_off or first:
+        # R10：reduce_motion 或显式 animate=False 时直接到位（0ms 位移）。
+        if not animate or reduced_motion() or first:
             self.setGeometry(rect)
             self.show()
             self.raise_()

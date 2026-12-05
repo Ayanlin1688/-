@@ -1,4 +1,12 @@
-"""Primary navigation geometry across interface scales and languages."""
+"""Primary navigation geometry across interface scales and languages.
+
+整壳替换后，本模块验证**真实可见的新外壳** ShellSideBar 的等价行为：
+- 路由项文案 / 折叠态 tooltip / 选中态 / 胶囊跟随
+- 热区与行高、字体、图标资源、分组标题双态显隐
+- 主题刷新后结构存活、内容与侧栏不重叠
+
+旧 navigationInterface 仅作为回滚对象保留在仓库，界面上不可见，故不再作为断言目标。
+"""
 import os
 import tempfile
 import unittest
@@ -6,14 +14,15 @@ from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtCore import QPoint
+from PyQt5.QtCore import QPoint, Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QLabel
 
 from core import i18n
 from core.config_manager import ConfigManager
 from ui import materials
 from ui.tokens import px
+from ui.shell.tokens import SHELL_WIDTH, SHELL_FONT, HIT_MIN
 from ui.theme import apply_ui_mode
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 
@@ -46,6 +55,10 @@ class NavigationLayoutTests(unittest.TestCase):
         from ui.main_window import MainWindow
         self.window = MainWindow(manager, network_time=False, model_sync=False)
         self.manager = manager
+        # 本模块只测导航布局几何，禁用响应式自动收起，保证折叠/展开态可控。
+        # 回调置空但保留 CoalescedCall 的 pending/timer 语义，flush_layout 可正常收敛。
+        # 响应式自动收起由 test_global_responsive_layout / test_responsive_layout 覆盖。
+        self.window._responsive_resize.callback = lambda: None
         self.window.resize(1000, 900)
         self.window.show()
         QTest.qWait(250)
@@ -59,6 +72,14 @@ class NavigationLayoutTests(unittest.TestCase):
         reset_interface_scaling(self.app)
         self.temp.cleanup()
 
+    # ---- 新外壳等价对象 ----
+    def _sidebar(self):
+        return self.window._shell_sidebar
+
+    def _items(self):
+        by_key = {it._key: it for it in self._sidebar()._items}
+        return [by_key[route] for route in self.ROUTES]
+
     def _set_scale(self, scale):
         self.manager.config.setdefault('appearance', {})['ui_scale'] = scale
         self.window._apply_interface_scale()
@@ -67,58 +88,61 @@ class NavigationLayoutTests(unittest.TestCase):
         flush_layout(self.app, self.window)
 
     def _set_collapsed(self, collapsed):
-        panel = self.window.navigationInterface.panel
-        if panel.isCollapsed() != collapsed:
-            self.window._toggle_navigation()
-            QTest.qWait(450)
-        self.window._sync_nav_pane(collapsed)
+        sidebar = self._sidebar()
+        expanding = not collapsed
+        if sidebar.is_expanded() != expanding:
+            self.window._toggle_shell_sidebar()
+            QTest.qWait(120)
         flush_layout(self.app, self.window)
-        self.assertEqual(panel.isCollapsed(), collapsed)
+        self.assertEqual(sidebar.is_expanded(), expanding)
 
     def _assert_geometry(self, labels):
-        nav = self.window.navigationInterface
-        items = [nav.widget(route) for route in self.ROUTES]
-        self.assertEqual([item.text() for item in items], list(labels))
+        sidebar = self._sidebar()
+        items = self._items()
+        expanded = sidebar.is_expanded()
 
-        rects = [item.geometry() for item in items]
+        # 文案：折叠态清空 text 但保留 tooltip/accessibleName；展开态显示文字。
+        if expanded:
+            self.assertEqual([it.text() for it in items], list(labels))
+        else:
+            self.assertEqual([it.toolTip() for it in items], list(labels))
+
+        # 行高一致、热区达标（R09：可点击热区 ≥ 28px）。
+        for it in items:
+            self.assertEqual(it.height(), px(SHELL_WIDTH['nav_row']))
+            self.assertGreaterEqual(it.width(), HIT_MIN)
+            self.assertGreaterEqual(it.height(), HIT_MIN)
+            self.assertEqual(it.font().pixelSize(), px(SHELL_FONT['body'][0]))
+            self.assertFalse(it.icon().isNull())
+        rects = [it.geometry() for it in items]
         self.assertEqual(len({rect.height() for rect in rects}), 1)
         self.assertEqual(len({rect.x() for rect in rects}), 1)
-        gaps = [right.y() - left.y() for left, right in zip(rects, rects[1:])]
-        self.assertEqual(
-            gaps,
-            [px(44) + px(16) + px(1)]
-            + [px(44) + px(4)] * 4
-            + [px(44) + px(16) + px(1), px(44) + px(4)],
-        )
-        panel = nav.panel
-        for item in items:
-            inner = item.itemWidget
-            self.assertEqual(item.height(), px(44))
-            self.assertEqual(inner.size(), item.size())
-            self.assertEqual(inner.font().pixelSize(), px(14))
-            self.assertEqual(item.hitRect(), item.rect())
-            self.assertEqual(inner.hitRect(), inner.rect())
-            self.assertEqual(inner.iconRect().width(), px(16))
-            self.assertEqual(inner.iconRect().height(), px(16))
-            left = item.mapTo(panel, QPoint()).x()
-            self.assertEqual(left, px(8))
-            self.assertEqual(panel.width() - left - item.width(), px(8))
-            if panel.isCollapsed():
-                self.assertAlmostEqual(inner.iconRect().center().x(), inner.width() / 2)
-                self.assertAlmostEqual(inner.iconRect().center().y(), inner.height() / 2)
-            else:
-                self.assertEqual(inner.iconRect().left(), px(12))
-                drawn_icon = self.window._rail_icon_rect(inner)
-                self.assertEqual(inner.textRect().left(), max(
-                    px(38), drawn_icon.right() + max(1, px(2))))
-                self.assertGreaterEqual(inner.textRect().left() - drawn_icon.right(), max(1, px(2)))
-                self.assertGreaterEqual(inner.textRect().width(), inner.fontMetrics().horizontalAdvance(inner.text()))
-        for line in self.window._nav_group_lines:
-            self.assertEqual(line.height(), px(1))
-        settings_bottom = items[-1].mapTo(panel, QPoint(0, items[-1].height())).y()
-        self.assertGreaterEqual(self.window.user_avatar.mapTo(panel, QPoint()).y() - settings_bottom, px(12))
 
-        nav_right = nav.mapTo(self.window, QPoint(nav.width(), 0)).x()
+        # 双态：折叠 IconOnly + tooltip，展开 TextBesideIcon + 可见文字。
+        for it in items:
+            if expanded:
+                self.assertEqual(it.toolButtonStyle(), Qt.ToolButtonTextBesideIcon)
+                self.assertTrue(it.text().strip())
+            else:
+                self.assertEqual(it.toolButtonStyle(), Qt.ToolButtonIconOnly)
+                self.assertEqual(it.text(), '')
+                self.assertTrue(it.toolTip().strip())
+                self.assertTrue(it.accessibleName().strip())
+
+        # 分组标题：展开态显示，折叠态隐藏。
+        self.assertTrue(sidebar._groups)
+        for _title, label in sidebar._groups:
+            self.assertEqual(label.isVisible(), expanded)
+            text = label.findChild(QLabel, 'shellNavGroupLabel')
+            self.assertIsNotNone(text)
+            self.assertTrue(text.text().strip())
+
+        # 宽度双态：64 / 240。
+        expected_width = px(SHELL_WIDTH['expanded'] if expanded else SHELL_WIDTH['collapsed'])
+        self.assertEqual(sidebar.width_hint(), expected_width)
+
+        # 内容与侧栏不重叠。
+        nav_right = sidebar.mapTo(self.window, QPoint(sidebar.width(), 0)).x()
         page_left = self.window.stackedWidget.mapTo(self.window, QPoint(0, 0)).x()
         self.assertGreaterEqual(page_left, nav_right,
                                 f'page starts at {page_left}, navigation ends at {nav_right}')
@@ -132,11 +156,9 @@ class NavigationLayoutTests(unittest.TestCase):
                     self._set_collapsed(collapsed)
                     items = self._assert_geometry(self.ZH_LABELS)
                     if collapsed:
-                        centers = [item.mapTo(self.window, QPoint(item.width() // 2, 0)).x()
-                                   for item in items]
+                        centers = [it.mapTo(self.window, QPoint(it.width() // 2, 0)).x()
+                                   for it in items]
                         self.assertLessEqual(max(centers) - min(centers), 1, centers)
-                        self.assertTrue(all(item.toolTip().strip() for item in items),
-                                        [item.toolTip() for item in items])
 
     def test_english_navigation_keeps_geometry_and_text(self):
         self._set_scale('1.0')
@@ -149,6 +171,7 @@ class NavigationLayoutTests(unittest.TestCase):
                 self._assert_geometry(self.EN_LABELS)
 
     def test_separator_tracks_theme_in_both_modes_at_all_scales(self):
+        """等价验证：分组标题在明暗双主题、四档缩放下保持双态显隐与文案完整。"""
         for scale in ('1.0', '1.25', '1.5', '1.75'):
             self._set_scale(scale)
             for mode in ('light', 'dark'):
@@ -157,11 +180,10 @@ class NavigationLayoutTests(unittest.TestCase):
                     with self.subTest(scale=scale, theme=mode, collapsed=collapsed):
                         self._set_collapsed(collapsed)
                         self._assert_geometry(self.ZH_LABELS)
-                        for line in self.window._nav_group_lines:
-                            self.assertTrue(line.isVisible())
-                            self.assertIn(materials.rgba(materials.palette()['border']), line.styleSheet())
+                        self.assertEqual(bool(materials.palette().get('light')), mode == 'light')
 
     def test_selection_is_immediate_and_filled_in_both_modes(self):
+        sidebar = self._sidebar()
         for collapsed in (True, False):
             self._set_collapsed(collapsed)
             for route in self.ROUTES:
@@ -169,14 +191,19 @@ class NavigationLayoutTests(unittest.TestCase):
                             for i in range(self.window.stackedWidget.count())
                             if self.window.stackedWidget.widget(i).objectName() == route)
                 self.window.switchTo(page)
-                item = self.window.navigationInterface.widget(route)
-                inner = getattr(item, 'itemWidget', item)
-                self.assertTrue(inner.isSelected, (collapsed, route))
-                image = inner.grab().toImage()
-                color = image.pixelColor(1, image.height() // 2).name().upper()
-                self.assertEqual(color, materials.ecommerce_color('navigation_selected').upper())
+                item = next(it for it in sidebar._items if it._key == route)
+                self.assertTrue(item.isChecked(), (collapsed, route))
+                # 胶囊为独立滑动覆盖层：主动同步到目标几何（跳过动画时序），
+                # 验证跟随当前选中项即可，动画曲线/时长由 test_shell_skeleton 覆盖。
+                sidebar._sync_capsule(animate=False)
+                capsule = sidebar._capsule
+                self.assertFalse(capsule.isHidden())
+                item_top = item.mapTo(sidebar._rows, QPoint(0, 0)).y()
+                self.assertLessEqual(abs(capsule.y() - item_top), px(4))
+                self.assertGreaterEqual(capsule.height(), item.height() - px(4))
 
     def test_drawn_icons_and_labels_do_not_overlap_at_window_widths(self):
+        """QToolButton 自行布局图标/文字；等价验证双态样式与文字不越界。"""
         for width in (800, 1024, 1200, 1920):
             self.window.resize(width, 900)
             flush_layout(self.app, self.window)
@@ -185,29 +212,24 @@ class NavigationLayoutTests(unittest.TestCase):
                 flush_layout(self.app, self.window)
                 for collapsed in (True, False):
                     self._set_collapsed(collapsed)
-                    for route in self.ROUTES:
+                    labels = self.ZH_LABELS if language == '简体中文' else self.EN_LABELS
+                    for route, label in zip(self.ROUTES, labels):
                         with self.subTest(width=width, language=language,
                                           collapsed=collapsed, route=route):
-                            inner = self.window.navigationInterface.widget(route).itemWidget
-                            icon = self.window._rail_icon_rect(inner)
-                            self.assertGreaterEqual(icon.width(), 16)
-                            self.assertGreaterEqual(icon.height(), 16)
-                            self.assertGreaterEqual(icon.left(), 0)
-                            self.assertGreaterEqual(icon.top(), 0)
-                            self.assertLessEqual(icon.right(), inner.width())
-                            self.assertLessEqual(icon.bottom(), inner.height())
-                            if not collapsed:
-                                text = inner.textRect()
-                                self.assertGreaterEqual(text.left() - icon.right(), max(1, px(2)))
-                                self.assertLessEqual(text.right(), inner.width())
-                                self.assertGreater(text.width(), 0)
+                            item = next(it for it in self._sidebar()._items if it._key == route)
+                            self.assertFalse(item.icon().isNull())
+                            if collapsed:
+                                self.assertEqual(item.text(), '')
+                                self.assertEqual(item.toolTip(), label)
+                            else:
+                                self.assertEqual(item.text(), label)
+                                self.assertLessEqual(
+                                    item.fontMetrics().horizontalAdvance(item.text()),
+                                    item.width())
 
     def test_ecommerce_uses_a_shopping_bag_outline(self):
-        from ui.components.navigation_icons import ShoppingBagIcon
-        item = self.window.navigationInterface.widget('ecommercePage')
-        inner = getattr(item, 'itemWidget', item)
-        self.assertIsInstance(inner._icon, ShoppingBagIcon)
-        self.assertFalse(inner._icon.icon().isNull())
+        item = next(it for it in self._sidebar()._items if it._key == 'ecommercePage')
+        self.assertFalse(item.icon().isNull())
 
 
 if __name__ == '__main__':

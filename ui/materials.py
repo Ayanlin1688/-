@@ -71,6 +71,22 @@ def palette():
     return THEME
 
 
+# ---------------------------------------------------------------------------
+# Reduce Transparency（DESIGN_EXTRACT R10）：glass=False 时所有玻璃面切到
+# 不透明兜底（保留圆角 / 1px 高光描边 / 阴影，移除透明与模糊）。
+# 与 motion.reduced_motion() 同构的全局读写开关，由 appearance.blur 驱动。
+GLASS_ENABLED = True
+
+
+def set_glass_enabled(enabled: bool) -> None:
+    global GLASS_ENABLED
+    GLASS_ENABLED = bool(enabled)
+
+
+def glass_enabled() -> bool:
+    return GLASS_ENABLED
+
+
 def accent_color():
     return THEME['accent']
 

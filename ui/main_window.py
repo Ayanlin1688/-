@@ -20,7 +20,7 @@ from core.version import APP_NAME, APP_VERSION
 from core.network_clock import NetworkClock
 from core.scheduler import ScheduleEngine
 from .components.custom_widgets import ensure_ui_font
-from .components.glass_surface import SlidingIndicator
+from .components.glass_surface import GlassSurface, SlidingIndicator
 from .assets import asset_path
 from .components.studio_dialog import safe_delete_dialog
 from .pages.history_page import HistoryPage
@@ -93,7 +93,11 @@ class MainWindow(FluentWindow):
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(QIcon(str(asset_path('app.ico'))))
         self.resize(1400, 900)
-        self.setMinimumSize(800, 560)
+        self.setMinimumSize(1000, 680)
+        # 整壳替换：ShellSideBar + ShellTitleBar + ShellContentHost 真正接管导航外壳。
+        # 旧 navigationInterface 实例保留以便回滚，但不再显示、不再注册导航项。
+        self._use_shell_nav = True
+        self._setup_shell_chrome()
         self._setup_pages()
         self.stackedWidget.setAnimationEnabled(False)
         self.page_transition = PageTransition(self.stackedWidget)
@@ -101,21 +105,12 @@ class MainWindow(FluentWindow):
         # Native direct switching avoids two synchronous full-page snapshots.
         # Keep the transition owner for cancellation/cleanup of existing callers.
         self.stackedWidget.setCurrentWidget = self.page_transition._set_current
-        # 两态导航：折叠 64px 图标栏 ↔ 展开 240px 文字导航（左上菜单按钮手动切换）。
-        from . import tokens as design
-        _nav_panel = self.navigationInterface.panel
-        # The native sliding indicator delays selection and paints a second,
-        # thin indicator over our filled selection. Commit selection at once.
-        _nav_panel.setIndicatorAnimationEnabled(False)
-        self.navigationInterface.setMinimumExpandWidth(900)
-        _nav_panel.setExpandWidth(design.NAV_EXPAND_WIDTH)
-        _nav_panel.setMenuButtonVisible(True)
-        _nav_panel.collapse()
-        from qfluentwidgets.components.widgets.acrylic_label import isAcrylicAvailable
-        self.navigationInterface.panel.setAcrylicEnabled(isAcrylicAvailable)
+        self.stackedWidget.currentChanged.connect(self._on_shell_interface_changed)
+        # 旧导航项照旧构建：实例已从布局摘除并隐藏，仅保留对象/测试契约/回滚能力。
+        # 界面上只出现新 ShellSideBar，二者不会同时可见。
         self._rail_indicator_setters = []
-        self._apply_nav_style()
         self._setup_navigation_chrome()
+        self.navigationInterface.hide()
         self.config_manager.error_callback = self.workspace_page.append_log
         if getattr(self.config_manager, 'load_error', ''):
             self.workspace_page.append_log(self.config_manager.load_error, 'warning')
@@ -176,6 +171,100 @@ class MainWindow(FluentWindow):
         from . import materials
         materials.register_theme_callback(self._refresh_theme_chrome)
 
+    # ---- 新整壳：ShellSideBar + ShellTitleBar + ShellContentHost ----
+    # 分组结构（分组标题 / 路由键 / 中文文案 / 图标标识）。图标在注册时解析，
+    # 避免在类定义阶段构造 QIcon；文案在语言切换时按 tr() 重新取。
+    _SHELL_NAV_GROUPS = (
+        ('主工作台', (
+            ('workspacePage', '工作台', 'home'),
+        )),
+        ('创作中心', (
+            ('imageGenerationPage', '图片生成', 'photo'),
+            ('videoCreationPage', '视频制作', 'camera'),
+            ('replicaPage', '爆款复刻', 'movie'),
+            ('mediaReversePage', '图片/视频反推', 'sync'),
+            ('ecommercePage', '电商图制作', 'shopping'),
+        )),
+        ('系统', (
+            ('historyPage', '任务历史', 'history'),
+            ('settingsPage', '设置', 'setting'),
+        )),
+    )
+
+    def _shell_icon(self, name):
+        return {
+            'home': FIF.HOME, 'photo': FIF.PHOTO, 'camera': FIF.CAMERA,
+            'movie': FIF.MOVIE, 'sync': FIF.SYNC, 'history': FIF.HISTORY,
+            'setting': FIF.SETTING, 'shopping': ShoppingBagIcon(),
+        }.get(name)
+
+    def _setup_shell_chrome(self):
+        """装配新外壳：停用原生 NavigationInterface，接上 Shell 三件套。
+
+        FluentWindow 原生布局为 hBoxLayout = [navigationInterface, widgetLayout(stackedWidget)]，
+        titleBar 是 48px 覆盖层。这里从布局摘除旧侧栏与内容槽（对象保留供回滚），
+        换成「ShellSideBar | (ShellTitleBar / ShellContentHost)」；原生 titleBar 继续
+        承担窗口按钮与拖动逻辑，整壳内容统一下移 48px 为其让位。
+        """
+        from .shell import ShellSideBar, ShellTitleBar, ShellContentHost
+
+        self.hBoxLayout.removeWidget(self.navigationInterface)
+        self.widgetLayout.removeWidget(self.stackedWidget)
+        self.hBoxLayout.removeItem(self.widgetLayout)
+        self.navigationInterface.hide()
+
+        self._shell_sidebar = ShellSideBar(self)
+        self._shell_titlebar = ShellTitleBar(APP_NAME, self)
+        self._shell_host = ShellContentHost(self.stackedWidget, self)
+
+        shell_right = QVBoxLayout()
+        shell_right.setContentsMargins(0, 0, 0, 0)
+        shell_right.setSpacing(0)
+        shell_right.addWidget(self._shell_titlebar, 0)
+        shell_right.addWidget(self._shell_host, 1)
+
+        self.hBoxLayout.setContentsMargins(0, 48, 0, 0)
+        self.hBoxLayout.addWidget(self._shell_sidebar, 0)
+        self.hBoxLayout.addLayout(shell_right, 1)
+        self.hBoxLayout.setStretchFactor(shell_right, 1)
+
+        self._shell_sidebar.routeRequested.connect(self._on_shell_route)
+        self._shell_titlebar.toggleRequested.connect(self._toggle_shell_sidebar)
+        self._shell_routes = {}
+        self._shell_group_labels = []
+        self._shell_sidebar.set_expanded(False)
+
+    def _on_shell_route(self, route_key):
+        """侧栏点击 → 复用既有 switchTo 路由，业务信号链完全不变。"""
+        page = self._shell_routes.get(route_key)
+        if page is not None:
+            self.switchTo(page)
+
+    def _toggle_shell_sidebar(self):
+        """标题栏折叠按钮：扩展/收起侧栏并记忆偏好。"""
+        if not getattr(self, '_use_shell_nav', False):
+            return
+        expanded = not self._shell_sidebar.is_expanded()
+        self._shell_sidebar.set_expanded(expanded)
+        try:
+            self.config_manager.update(('appearance', 'nav_expanded'), expanded)
+        except Exception:
+            pass
+        QTimer.singleShot(0, lambda: self._shell_sidebar._sync_capsule(animate=False))
+        self.updateGeometry()
+        self._shell_host.updateGeometry()
+
+    def _on_shell_interface_changed(self, index):
+        """页面栈切换 → 同步侧栏选中胶囊与标题语义条（替代旧原生指示条）。"""
+        if not getattr(self, '_use_shell_nav', False):
+            return
+        widget = self.stackedWidget.widget(index)
+        if widget is None:
+            return
+        self._shell_sidebar.set_current(widget.objectName())
+        self._shell_titlebar.set_title(widget.windowTitle() or self.windowTitle())
+        self._updateStackedBackground()
+
     def _refresh_theme_chrome(self):
         from . import materials
         bg = materials.palette()['bg1']
@@ -183,6 +272,10 @@ class MainWindow(FluentWindow):
         self._apply_nav_style()
         for item in self._nav_items:
             item.update()
+        if getattr(self, '_use_shell_nav', False):
+            self._shell_sidebar.refresh_theme()
+            self._shell_titlebar.refresh_theme()
+            self._shell_host.refresh_theme()
 
     def switchTo(self, interface):
         pending = getattr(self, '_first_frame_target', None)
@@ -194,7 +287,11 @@ class MainWindow(FluentWindow):
         interface.installEventFilter(self)
         super().switchTo(interface)
         interface.update()
-        QTimer.singleShot(0, self._update_nav_sliding_indicator)
+        if getattr(self, '_use_shell_nav', False):
+            # 新外壳：立即同步选中胶囊（currentChanged 也会再同步一次，幂等）。
+            self._shell_sidebar.set_current(interface.objectName())
+        else:
+            QTimer.singleShot(0, self._update_nav_sliding_indicator)
 
     def eventFilter(self, watched, event):
         pending = getattr(self, '_first_frame_target', None)
@@ -285,6 +382,11 @@ class MainWindow(FluentWindow):
     def on_interface_scale_committed(self, old_scale, new_scale):
         """在冻结更新期间同步导航，保持用户选定的窗口几何。"""
         self._sync_nav_pane(self.navigationInterface.panel.isCollapsed())
+        if getattr(self, '_use_shell_nav', False):
+            self._shell_sidebar.refresh_theme()
+            self._shell_titlebar.refresh_theme()
+            self._shell_host.refresh_theme()
+            self._shell_sidebar._sync_capsule(animate=False)
 
     def _uncaught_exception(self, exc_type, exc, path):
         """未捕获异常：写入口志；主线程内同时提示 UI（子线程只落盘）。"""
@@ -319,8 +421,40 @@ class MainWindow(FluentWindow):
 
         self.workspace_page.jobs.start(lambda: check_for_update(url), done, lambda message: None)
 
+    def _retranslate_shell_chrome(self):
+        """新外壳重翻：侧栏分组标题 / 导航项文案 / 折叠提示 / 标题语义条。"""
+        sidebar = getattr(self, '_shell_sidebar', None)
+        if sidebar is None:
+            return
+        labels = {
+            'workspacePage': tr('工作台'), 'imageGenerationPage': tr('图片生成'),
+            'videoCreationPage': tr('视频制作'), 'replicaPage': tr('爆款复刻'),
+            'mediaReversePage': tr('图片/视频反推'), 'ecommercePage': tr('电商图制作'),
+            'historyPage': tr('任务历史'), 'settingsPage': tr('设置'),
+        }
+        for item in sidebar._items:
+            text = labels.get(item._key)
+            if text:
+                item._text = text
+                item.set_expanded(sidebar.is_expanded())
+        for label, key in getattr(self, '_shell_group_labels', []):
+            try:
+                label.setText(tr(key))
+            except Exception:
+                pass
+        try:
+            self._shell_titlebar.menu_button.setToolTip(tr('展开 / 收起导航'))
+        except Exception:
+            pass
+        widget = self.stackedWidget.currentWidget()
+        if widget is not None:
+            self._shell_titlebar.set_title(widget.windowTitle() or self.windowTitle())
+
     def _retranslate_chrome(self):
         """语言切换即时生效：导航项 / 关于入口 / 菜单按钮提示。"""
+        if getattr(self, '_use_shell_nav', False):
+            self._retranslate_shell_chrome()
+            return
         for item, text in zip(getattr(self, '_nav_items', []), [tr('工作台'), tr('图片生成'), tr('视频制作'), tr('爆款复刻'), tr('图片/视频反推'), tr('电商图制作'), tr('任务历史'), tr('设置')]):
             try:
                 item.setText(text)
@@ -440,6 +574,7 @@ class MainWindow(FluentWindow):
         set_reduced_motion(bool(config.get('reduce_motion', False)))
         from .tokens import MOTION
         from PyQt5.QtCore import QEasingCurve
+        # 旧导航动画参数照旧维护（对象隐藏但测试契约与回滚能力保留）。
         animation = self.navigationInterface.panel.expandAni
         animation.setDuration(0 if config.get('reduce_motion', False) else 120)
         animation.setEasingCurve(QEasingCurve.OutCubic)
@@ -464,6 +599,10 @@ class MainWindow(FluentWindow):
                     setter(th['accent'], th['accent'])
                 except Exception:
                     pass
+            if getattr(self, '_use_shell_nav', False):
+                self._shell_sidebar.refresh_theme()
+                self._shell_titlebar.refresh_theme()
+                self._shell_host.refresh_theme()
         except Exception:
             pass
         self._apply_interface_scale()
@@ -484,6 +623,12 @@ class MainWindow(FluentWindow):
         self.settings_page.update_interface_scale_status(factors)
         panel = self.navigationInterface.panel
         self._sync_nav_pane(panel.isCollapsed())
+        if getattr(self, '_use_shell_nav', False):
+            # 新外壳：缩放改变 px()，刷新字体/度量并重算胶囊几何。
+            self._shell_sidebar.refresh_theme()
+            self._shell_titlebar.refresh_theme()
+            self._shell_host.refresh_theme()
+            self._shell_sidebar._sync_capsule(animate=False)
         self._frame_margin = None
         self._sync_window_frame(native=native_frame)
         responsive = getattr(self, '_responsive_resize', None)
@@ -523,6 +668,11 @@ class MainWindow(FluentWindow):
         config = config if config is not None else self.settings_page.config_manager.config.get('appearance', {})
         enabled = bool(config.get('blur', False))
         from . import materials
+        # R10：玻璃开关同时驱动卡片/悬浮岛的不透明兜底（无透明、无模糊），
+        # 并在切换后立即重绘所有 GlassSurface，避免残留旧态半透明像素。
+        materials.set_glass_enabled(enabled)
+        for surface in self.findChildren(GlassSurface):
+            surface.update()
         self._backdrop.bind(int(self.winId()))
         previous = self._backdrop.backend
         if self._backdrop.configure(enabled, materials.acrylic_tint(), not materials.is_light()):
@@ -1195,6 +1345,7 @@ class MainWindow(FluentWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
+        # 旧导航指示条对象隐藏但保留几何同步（测试契约/回滚）；新外壳胶囊由 ShellSideBar.resizeEvent 自行跟随。
         QTimer.singleShot(0, lambda: self._update_nav_sliding_indicator(animate=False))
         self._sync_window_frame(native=False)
         app = QApplication.instance()
@@ -1216,10 +1367,15 @@ class MainWindow(FluentWindow):
             return
         try:
             narrow = logical_width(self.width()) < 1160
-            panel = self.navigationInterface.panel
-            if narrow and not panel.isCollapsed():
-                panel.collapse()
-                QTimer.singleShot(320, self._settle_nav_pane)
+            if getattr(self, '_use_shell_nav', False):
+                sidebar = getattr(self, '_shell_sidebar', None)
+                if narrow and sidebar is not None and sidebar.is_expanded():
+                    sidebar.set_expanded(False)
+            else:
+                panel = self.navigationInterface.panel
+                if narrow and not panel.isCollapsed():
+                    panel.collapse()
+                    QTimer.singleShot(320, self._settle_nav_pane)
             self._sync_window_frame(native=False)
         except (AttributeError, RuntimeError):
             pass
@@ -1587,6 +1743,8 @@ class MainWindow(FluentWindow):
         self.history_page.view_replica_project.connect(self._view_replica_history_project)
         self.history_page.ecommerce_delete_requested.connect(self._delete_ecommerce_history_groups)
         self.history_page.clean_cache_requested.connect(self.workspace_page.clean_cache_now)
+        # 页面通过 addSubInterface 注册：旧导航项用于保留测试契约与回滚能力（整体已隐藏），
+        # 新 ShellSideBar 则作为界面上唯一可见的侧栏接管导航。
         self._nav_items = [
             self.addSubInterface(self.workspace_page, FIF.HOME, tr('工作台')),
             self.addSubInterface(self.image_generation_page, FIF.PHOTO, tr('图片生成')),
@@ -1597,6 +1755,8 @@ class MainWindow(FluentWindow):
             self.addSubInterface(self.history_page, FIF.HISTORY, tr('任务历史')),
             self.addSubInterface(self.settings_page, FIF.SETTING, tr('设置')),
         ]
+        if getattr(self, '_use_shell_nav', False):
+            self._build_shell_navigation()
         self.workspace_page.navigation_requested.connect(lambda route: self.switchTo({
             'workspace': self.workspace_page, 'history': self.history_page, 'settings': self.settings_page}[route]))
         self._about_item = self.navigationInterface.addItem(
@@ -1607,6 +1767,35 @@ class MainWindow(FluentWindow):
             selectable=False,
             position=NavigationItemPosition.BOTTOM,
         )
+
+    def _build_shell_navigation(self):
+        """按分组构建 ShellSideBar 导航：路由键 = 页面对象名，文案随语言重翻。"""
+        from PyQt5.QtWidgets import QLabel
+        pages = {
+            'workspacePage': self.workspace_page,
+            'imageGenerationPage': self.image_generation_page,
+            'videoCreationPage': self.video_creation_page,
+            'replicaPage': self.replica_page,
+            'mediaReversePage': self.media_reverse_page,
+            'ecommercePage': self.ecommerce_page,
+            'historyPage': self.history_page,
+            'settingsPage': self.settings_page,
+        }
+        for group_text, routes in self._SHELL_NAV_GROUPS:
+            group_widget = self._shell_sidebar.add_group(tr(group_text))
+            label = group_widget.findChild(QLabel, 'shellNavGroupLabel')
+            if label is not None:
+                self._shell_group_labels.append((label, group_text))
+            for route, text, icon_name in routes:
+                page = pages[route]
+                self._shell_routes[route] = page
+                self._shell_sidebar.add_item(route, tr(text), self._shell_icon(icon_name))
+        # 恢复上次展开状态（记忆化）。
+        try:
+            if self.config_manager.config.get('appearance', {}).get('nav_expanded'):
+                self._shell_sidebar.set_expanded(True)
+        except Exception:
+            pass
 
     def _view_ecommerce_history_group(self, group_id):
         self.switchTo(self.ecommerce_page)

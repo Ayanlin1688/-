@@ -3,6 +3,12 @@
 PyQt5 在 Windows 上无法做到真正的 GPU 高斯模糊；这里全部是半透明色叠加 +
 QGraphicsDropShadowEffect 的自绘模拟，不是真实的毛玻璃模糊效果。
 所有颜色从 ``ui.materials.palette()`` 读取当前主题，禁止硬编码脱离主题系统。
+
+R10（DESIGN_EXTRACT.md）：
+- ``glass=False`` → 所有玻璃面切到不透明兜底：填充 alpha=255，保留圆角 /
+  1px 高光描边 / 柔和阴影，移除全部透明与模糊。开关由 ``appearance.blur``
+  经 ``materials.set_glass_enabled()`` 驱动。
+- ``reduced_motion()`` → 所有位移动画/属性动画 0ms 直接落到目标值。
 """
 from __future__ import annotations
 
@@ -11,6 +17,7 @@ from PyQt5.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
 from PyQt5.QtWidgets import QFrame, QGraphicsDropShadowEffect, QPushButton, QWidget
 
 from .. import materials
+from ..motion import reduced_motion
 from ..tokens import MOTION, px
 
 
@@ -18,6 +25,17 @@ def _rgba(rgb_tuple, alpha_override=None):
     r, g, b = rgb_tuple[0], rgb_tuple[1], rgb_tuple[2]
     a = rgb_tuple[3] if (alpha_override is None and len(rgb_tuple) > 3) else (alpha_override or 255)
     return QColor(r, g, b, a)
+
+
+def _tween(obj, animation, prop, value):
+    """reduced_motion 下直接落到目标值（0ms）；否则走原有 QPropertyAnimation。"""
+    animation.stop()
+    if reduced_motion():
+        setattr(obj, prop, value)
+        return
+    animation.setStartValue(getattr(obj, prop))
+    animation.setEndValue(value)
+    animation.start()
 
 
 class GlassSurface(QFrame):
@@ -68,36 +86,30 @@ class GlassSurface(QFrame):
 
     def enterEvent(self, event):
         self._hovered = True
-        self._anim.stop()
-        self._anim.setStartValue(self._hover_amount)
-        self._anim.setEndValue(1.0)
-        self._anim.start()
+        _tween(self, self._anim, 'hoverAmount', 1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._hovered = False
-        self._anim.stop()
-        self._anim.setStartValue(self._hover_amount)
-        self._anim.setEndValue(0.0)
-        self._anim.start()
+        _tween(self, self._anim, 'hoverAmount', 0.0)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
-        self._press_anim.stop()
-        self._press_anim.setStartValue(self._press_amount)
-        self._press_anim.setEndValue(1.0)
-        self._press_anim.start()
+        _tween(self, self._press_anim, 'pressAmount', 1.0)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        self._press_anim.stop()
-        self._press_anim.setStartValue(self._press_amount)
-        self._press_anim.setEndValue(0.0)
-        self._press_anim.start()
+        _tween(self, self._press_anim, 'pressAmount', 0.0)
         super().mouseReleaseEvent(event)
 
     def _base_fill(self):
+        """玻璃态取主题 surface 半透明；glass=False 走不透明兜底（alpha=255）。"""
+        th = materials.palette()
         light = materials.is_light()
+        rgb = tuple(th.get('surface', (17, 26, 49, 224))[:3])
+        if not materials.glass_enabled():
+            # R10 不透明兜底：颜色仍取当前主题 surface 的 RGB，仅把 alpha 提到 255。
+            return QColor(rgb[0], rgb[1], rgb[2], 255)
         return QColor(255, 255, 255, 217) if light else QColor(17, 26, 49, 184)
 
     def paintEvent(self, event):
@@ -110,13 +122,15 @@ class GlassSurface(QFrame):
         painter.save()
         painter.setClipPath(path)
         fill = self._base_fill()
-        hover_boost = round(18 * self._hover_amount) - round(10 * self._press_amount)
-        fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
+        if materials.glass_enabled():
+            # 仅玻璃态允许 hover/press 改变 alpha；不透明兜底恒定 alpha=255。
+            hover_boost = round(18 * self._hover_amount) - round(10 * self._press_amount)
+            fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
         painter.fillPath(path, fill)
         th = materials.palette()
         border_rgb = th.get('border', (255, 255, 255, 40))
         painter.setPen(Qt.NoPen)
-        # 顶部 / 左侧细高光线，模拟玻璃折光边缘。
+        # 顶部 / 左侧细高光线，模拟玻璃折光边缘（不透明兜底仍保留描边）。
         highlight = QColor(255, 255, 255, int(th.get('highlight', 30)))
         gradient = QLinearGradient(rect.topLeft(), rect.topRight())
         gradient.setColorAt(0, highlight)
@@ -188,19 +202,19 @@ class GlassPrimaryButton(QPushButton):
         )
 
     def enterEvent(self, event):
-        self._anim.stop(); self._anim.setStartValue(self._hover); self._anim.setEndValue(1.0); self._anim.start()
+        _tween(self, self._anim, 'hoverLevel', 1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self._anim.stop(); self._anim.setStartValue(self._hover); self._anim.setEndValue(0.0); self._anim.start()
+        _tween(self, self._anim, 'hoverLevel', 0.0)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
-        self._press_anim.stop(); self._press_anim.setStartValue(self._press); self._press_anim.setEndValue(1.0); self._press_anim.start()
+        _tween(self, self._press_anim, 'pressLevel', 1.0)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        self._press_anim.stop(); self._press_anim.setStartValue(self._press); self._press_anim.setEndValue(0.0); self._press_anim.start()
+        _tween(self, self._press_anim, 'pressLevel', 0.0)
         super().mouseReleaseEvent(event)
 
 
@@ -208,20 +222,24 @@ class SlidingIndicator(QFrame):
     """侧栏选中胶囊滑块：跟随当前选中导航项做 220-260ms 平滑位移动画。
 
     不接收鼠标事件，只做纯视觉覆盖层；颜色取当前主题 accent。
+    reduced_motion 下位移动画 0ms 直接到位。
     """
 
     def __init__(self, parent=None, duration=240):
         super().__init__(parent)
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._base_duration = max(220, min(260, duration))
         self._anim = QPropertyAnimation(self, b'geometry', self)
-        self._anim.setDuration(max(220, min(260, duration)))
+        self._anim.setDuration(self._base_duration)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self.hide()
 
     def move_to(self, rect, animate=True):
         """把指示条移动到 ``rect``（父坐标系）。快速连续点击时先 stop() 旧动画。"""
         self._anim.stop()
-        if not animate or not self.isVisible() or self.geometry().isNull() or self.geometry().width() == 0:
+        instant = not animate or reduced_motion() or not self.isVisible() or self.geometry().isNull() or self.geometry().width() == 0
+        self._anim.setDuration(0 if reduced_motion() else self._base_duration)
+        if instant:
             self.setGeometry(rect)
             self.show()
             self.raise_()
