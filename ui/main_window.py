@@ -1812,6 +1812,11 @@ class MainWindow(FluentWindow):
                 self._shell_sidebar.set_expanded(True)
         except Exception:
             pass
+        # C1：启动即须有选中项，否则胶囊与字重线索在首次点击前完全不存在（G01）。
+        current = self.stackedWidget.currentWidget()
+        first_route = current.objectName() if current is not None else next(iter(self._shell_routes), None)
+        if first_route in self._shell_routes:
+            self._shell_sidebar.set_current(first_route, animate=False)
 
     def _view_ecommerce_history_group(self, group_id):
         self.switchTo(self.ecommerce_page)
