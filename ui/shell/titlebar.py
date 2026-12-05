@@ -1,0 +1,60 @@
+"""整壳标题栏：品牌 + 当前页标题 + 折叠切换 + 窗口控制占位。
+
+只负责视觉与信号，不接管 nativeEvent / 最大化校验等窗口逻辑——
+这些仍由 MainWindow 的业务宿主负责，避免破坏窗口相关测试。
+颜色取自当前主题调色板，零硬编码色值。
+"""
+from __future__ import annotations
+
+from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtGui import QFont
+from PyQt5.QtWidgets import QWidget, QHBoxLayout, QLabel, QToolButton, QSizePolicy
+
+from ..tokens import px
+from .tokens import SHELL_SPACE, SHELL_FONT, SHELL_WIDTH, HIT_MIN
+
+
+class ShellTitleBar(QWidget):
+    """轻量标题栏：语义化标题 + 折叠按钮，窗口按钮由宿主覆盖。"""
+
+    toggleRequested = pyqtSignal()
+
+    def __init__(self, title: str = '', parent=None):
+        super().__init__(parent)
+        self.setObjectName('shellTitleBar')
+        self.setFixedHeight(px(SHELL_WIDTH['titlebar']))
+        self.setAttribute(Qt.WA_StyledBackground, False)
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(px(SHELL_SPACE['md']), 0, px(SHELL_SPACE['md']), 0)
+        lay.setSpacing(px(SHELL_SPACE['sm']))
+
+        self.menu_button = QToolButton(self)
+        self.menu_button.setObjectName('shellMenuButton')
+        self.menu_button.setText('☰')
+        self.menu_button.setToolTip('展开 / 收起导航')
+        self.menu_button.setAccessibleName('展开或收起导航')
+        self.menu_button.setCursor(Qt.PointingHandCursor)
+        self.menu_button.setMinimumSize(px(HIT_MIN), px(HIT_MIN))
+        self.menu_button.clicked.connect(self.toggleRequested)
+        lay.addWidget(self.menu_button)
+
+        self.title_label = QLabel(title, self)
+        self.title_label.setObjectName('shellTitleLabel')
+        font = QFont(self.title_label.font())
+        font.setPixelSize(px(SHELL_FONT['subtitle'][0]))
+        font.setBold(True)
+        self.title_label.setFont(font)
+        self.title_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        lay.addWidget(self.title_label, 1)
+
+    def set_title(self, title: str):
+        self.title_label.setText(title)
+
+    def refresh_theme(self):
+        for widget in (self.menu_button, self.title_label):
+            font = QFont(widget.font())
+            font.setPixelSize(px(SHELL_FONT['subtitle'][0] if widget is self.title_label else SHELL_FONT['body'][0]))
+            widget.setFont(font)
+        self.style().polish(self)
+        self.update()
