@@ -8,8 +8,9 @@ from pathlib import Path
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 import unittest
-from PyQt5.QtWidgets import QApplication, QToolButton
-from PyQt5.QtCore import Qt, QEventLoop, QTimer, QRect
+from PyQt5.QtWidgets import QApplication, QToolButton, QWidget, QHBoxLayout, QSizePolicy
+from PyQt5.QtCore import Qt, QEventLoop, QTimer, QRect, QEvent, QPointF, QEasingCurve, QPropertyAnimation
+from PyQt5.QtGui import QMouseEvent
 
 from ui import materials
 from ui.theme import apply_ui_mode
@@ -181,6 +182,168 @@ class ShellSkeletonTests(unittest.TestCase):
         apply_ui_mode('dark')
         bar.refresh_theme()
         self.assertFalse(bar._capsule.isHidden())
+
+    def test_step_b_sidebar_width_tokens(self):
+        """标准1：侧栏展开 240px / 收起 64px，set_expanded 双态切换生效。"""
+        self.assertEqual(SHELL_WIDTH['expanded'], 240)
+        self.assertEqual(SHELL_WIDTH['collapsed'], 64)
+        bar = self._bar()
+        bar.set_expanded(False)
+        self.assertFalse(bar.is_expanded())
+        self.assertEqual(bar.width_hint(), px(64))
+        bar.set_expanded(True)
+        self.assertTrue(bar.is_expanded())
+        self.assertEqual(bar.width_hint(), px(240))
+
+    def test_step_b_sidebar_fixed_width_after_show_and_scale(self):
+        """标准1真bug：show 后实际宽度=240/64，缩放后重建仍成立。"""
+        set_interface_scale(1.0)
+        host = QWidget()
+        layout = QHBoxLayout(host)
+        layout.setContentsMargins(0, 0, 0, 0)
+        bar = self._bar()
+        layout.addWidget(bar, 0)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        layout.addWidget(spacer, 1)
+        host.resize(px(1000), px(700))
+        host.show()
+        try:
+            bar.set_expanded(True)
+            host.layout().activate()
+            _wait(10)
+            self.assertEqual(bar.width(), px(240))
+            self.assertEqual(bar.minimumWidth(), px(240))
+            self.assertEqual(bar.maximumWidth(), px(240))
+            bar.set_expanded(False)
+            host.layout().activate()
+            _wait(10)
+            self.assertEqual(bar.width(), px(64))
+            self.assertEqual(bar.minimumWidth(), px(64))
+            self.assertEqual(bar.maximumWidth(), px(64))
+            # 缩放联动：重建后的 sidebar 在 125%/150% 仍严格等于 px(240)/px(64)。
+            for scale in (1.25, 1.5):
+                set_interface_scale(scale)
+                scaled = self._bar()
+                scaled.set_expanded(True)
+                self.assertEqual(scaled.width_hint(), px(240))
+                self.assertEqual(scaled.width(), px(240))
+                scaled.set_expanded(False)
+                self.assertEqual(scaled.width_hint(), px(64))
+                self.assertEqual(scaled.width(), px(64))
+        finally:
+            set_interface_scale(1.0)
+
+    def test_step_b_sidebar_layout_allocates_hint_width(self):
+        """标准1实测：QHBoxLayout 按 sizeHint 分配 240/64，不回落到默认缩水宽度。"""
+        host = QWidget()
+        layout = QHBoxLayout(host)
+        layout.setContentsMargins(0, 0, 0, 0)
+        bar = self._bar()
+        layout.addWidget(bar, 0)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        layout.addWidget(spacer, 1)
+        host.resize(px(1000), px(700))
+        bar.set_expanded(True)
+        host.layout().activate()
+        self.assertEqual(bar.sizeHint().width(), px(240))
+        self.assertEqual(bar.width(), px(240))
+        bar.set_expanded(False)
+        host.layout().activate()
+        self.assertEqual(bar.sizeHint().width(), px(64))
+        self.assertEqual(bar.width(), px(64))
+
+    def test_step_b_capsule_timing_interrupt_and_resize(self):
+        """标准2：胶囊 220-260ms / OutCubic，连点从当前几何续接，resize 立即跟随。"""
+        bar = self._bar()
+        bar.set_expanded(True)
+        bar.resize(px(240), 700)
+        bar.show()  # show 后胶囊 isVisible() 为真，才会真正启动位移动画
+        self.assertTrue(220 <= SHELL_MOTION['indicator'] <= 260)
+        self.assertTrue(220 <= bar._capsule._anim.duration() <= 260)
+        self.assertEqual(bar._capsule._anim.easingCurve().type(), QEasingCurve.OutCubic)
+        bar.set_current('workspace', animate=False)
+        _wait(30)
+        initial = QRect(bar._capsule.geometry())
+        bar._capsule.move_to(QRect(0, 100, 200, 40), animate=True)
+        _wait(60)
+        current = QRect(bar._capsule.geometry())
+        self.assertNotEqual(current, initial)  # 确认旧动画确已推进到中途
+        target = QRect(0, 300, 200, 40)
+        bar._capsule.move_to(target, animate=True)
+        self.assertEqual(bar._capsule._anim.startValue(), current)
+        self.assertEqual(bar._capsule._anim.endValue(), target)
+        # 尺寸变化走 _sync_capsule(animate=False)，同步落到新几何且不残留运行中的动画。
+        bar.resize(px(240), 900)
+        _wait(30)
+        item = next(i for i in bar._items if i._key == 'workspace')
+        expected_y = item.mapTo(bar._rows, item.rect().topLeft()).y()
+        self.assertEqual(bar._capsule.y(), expected_y)
+        self.assertNotEqual(bar._capsule._anim.state(), QPropertyAnimation.Running)
+
+    def test_step_b_reduced_motion_direct_values(self):
+        """标准3：reduced_motion 下胶囊/指示条 0ms 到位，hover/press 直接落值。"""
+        from ui.motion import set_reduced_motion
+        from ui.components.glass_surface import GlassSurface, GlassPrimaryButton, SlidingIndicator
+        bar = self._bar()
+        bar.set_expanded(True)
+        bar.set_current('workspace', animate=False)
+        _wait(30)
+        host = QToolButton()  # 父坐标系，避免顶层窗口 frame 偏移
+        indicator = SlidingIndicator(host)
+        surface = GlassSurface()
+        button = GlassPrimaryButton('ok')
+        try:
+            set_reduced_motion(True)
+            rect = QRect(0, 80, 200, 40)
+            bar._capsule.move_to(rect, animate=True)
+            self.assertEqual(bar._capsule._anim.duration(), 0)
+            self.assertEqual(bar._capsule.geometry(), rect)
+            indicator.move_to(rect, animate=True)
+            self.assertEqual(indicator._anim.duration(), 0)
+            self.assertEqual(indicator.geometry(), rect)
+            surface.enterEvent(QEvent(QEvent.Enter))
+            button.enterEvent(QEvent(QEvent.Enter))
+            button.mousePressEvent(QMouseEvent(QEvent.MouseButtonPress, QPointF(1, 1),
+                                               Qt.LeftButton, Qt.LeftButton, Qt.NoModifier))
+            self.assertEqual(surface.hoverAmount, 1.0)
+            self.assertEqual(button.hoverLevel, 1.0)
+            self.assertEqual(button.pressLevel, 1.0)
+            self.assertNotEqual(surface._anim.state(), QPropertyAnimation.Running)
+            self.assertNotEqual(button._anim.state(), QPropertyAnimation.Running)
+            self.assertNotEqual(button._press_anim.state(), QPropertyAnimation.Running)
+        finally:
+            set_reduced_motion(False)
+
+    def test_step_b_glass_off_opaque_fallback(self):
+        """标准4：glass=False 时 _base_fill alpha=255，圆角/描边/阴影保留，hover/press 不改 alpha。"""
+        from ui.components.glass_surface import GlassSurface, GlassActionBar
+        surface = GlassSurface()
+        island = GlassActionBar()
+        try:
+            materials.set_glass_enabled(False)
+            for glass in (surface, island):
+                self.assertEqual(glass._base_fill().alpha(), 255)
+                self.assertGreater(glass._radius, 0)
+                self.assertIsNotNone(glass.graphicsEffect())
+            surface.hoverAmount = 1.0
+            surface.pressAmount = 1.0
+            self.assertEqual(surface._base_fill().alpha(), 255)
+            self.assertEqual(island._base_fill().alpha(), 255)
+        finally:
+            materials.set_glass_enabled(True)
+
+    def test_step_b_hit_minimum(self):
+        """标准5：热区下限 HIT_MIN≥28px，导航项与标题栏按钮均满足。"""
+        self.assertGreaterEqual(HIT_MIN, 28)
+        self.assertGreaterEqual(SHELL_WIDTH['nav_row'], HIT_MIN)
+        bar = self._bar()
+        for item in bar._items:
+            self.assertGreaterEqual(item.minimumHeight(), px(HIT_MIN))
+        title = ShellTitleBar('设置')
+        self.assertGreaterEqual(title.menu_button.minimumWidth(), px(HIT_MIN))
+        self.assertGreaterEqual(title.menu_button.minimumHeight(), px(HIT_MIN))
 
 
 class ShellNoHardcodedColorTests(unittest.TestCase):

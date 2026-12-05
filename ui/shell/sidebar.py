@@ -11,11 +11,11 @@
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, QRect, QEasingCurve, QPropertyAnimation, pyqtSignal, QTimer
+from PyQt5.QtCore import Qt, QRect, QSize, QEasingCurve, QPropertyAnimation, pyqtSignal, QTimer
 from PyQt5.QtGui import QColor, QPainter, QFont
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QSizePolicy
 
-from .. import materials
+from .. import materials, tokens as ui_tokens
 from ..motion import reduced_motion
 from ..tokens import px
 from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH
@@ -74,7 +74,8 @@ class ShellCapsule(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self.setObjectName('shellNavCapsule')
         self._anim = QPropertyAnimation(self, b'geometry', self)
-        self._anim.setDuration(max(220, min(260, int(duration))))
+        self._base_duration = max(220, min(260, int(duration)))
+        self._anim.setDuration(self._base_duration)
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._anim.valueChanged.connect(self.update)
         self.hide()
@@ -85,6 +86,9 @@ class ShellCapsule(QWidget):
             self.hide()
             return
         self._anim.stop()
+        # 与 SlidingIndicator 同构：减弱动效时动画对象本身也是 0ms，
+        # 关闭减弱动效后 _base_duration 自动恢复，不会残留 0ms。
+        self._anim.setDuration(0 if reduced_motion() else self._base_duration)
         first = (not self.isVisible()) or self.geometry().isNull() or self.geometry().width() == 0
         # R10：reduce_motion 或显式 animate=False 时直接到位（0ms 位移）。
         if not animate or reduced_motion() or first:
@@ -186,12 +190,15 @@ class ShellSideBar(QWidget):
         QTimer.singleShot(0, lambda: self._sync_capsule(animate=animate))
 
     def set_expanded(self, expanded: bool):
-        """双态切换；宽度变化后胶囊按新几何重算目标，不闪断。"""
+        """双态切换；显式把 width_hint() 固定到 widget 实际宽度，布局才会尊重该宽度。"""
         self._expanded = bool(expanded)
         for item in self._items:
             item.set_expanded(self._expanded)
         for _title, label in self._groups:
             label.setVisible(self._expanded)
+        # setMinimumWidth 不足以让 hBoxLayout 按 hint 分配：展开态会被 item 文字撑到
+        # ~136px。setFixedWidth 同时压住 minimum/maximum，真实宽度严格等于双态 token。
+        self.setFixedWidth(self.width_hint())
         self._sync_capsule(animate=False)
         self.updateGeometry()
 
@@ -199,7 +206,22 @@ class ShellSideBar(QWidget):
         return self._expanded
 
     def width_hint(self) -> int:
-        return px(SHELL_WIDTH['expanded'] if self._expanded else SHELL_WIDTH['collapsed'])
+        # ui.tokens.set_interface_scale 会把 NAV_EXPAND_WIDTH/NAV_COLLAPSED_WIDTH
+        # 更新为已缩放值；这里直接读模块属性，避免 SHELL_WIDTH 在 import 时固化
+        # 基准值后，125%/150% 缩放联动失效。
+        return int(ui_tokens.NAV_EXPAND_WIDTH if self._expanded else ui_tokens.NAV_COLLAPSED_WIDTH)
+
+    def sizeHint(self):
+        """布局分配宽度必须取双态宽度，而非 QWidget 默认 sizeHint（实测只有 136px）。"""
+        rows = getattr(self, '_rows', None)
+        height = rows.sizeHint().height() if rows is not None else 0
+        return QSize(self.width_hint(), height)
+
+    def minimumSizeHint(self):
+        """折叠态也必须压住子布局的隐式最小宽度（实测回落 122px），否则收起不到 64px。"""
+        rows = getattr(self, '_rows', None)
+        height = rows.minimumSizeHint().height() if rows is not None else 0
+        return QSize(self.width_hint(), height)
 
     def _sync_capsule(self, animate: bool = True):
         target = next((it for it in self._items if it._key == self._current_key), None)
