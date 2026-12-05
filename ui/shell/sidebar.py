@@ -1,22 +1,18 @@
 """全新侧边栏骨架：展开 240px / 收起 64px，分组标题 + 图标 + 文字，
 选中态为独立滑动胶囊（240ms OutCubic，可被快速点击打断，宽度/缩放变化时跟随）。
 
-实现遵守 DESIGN_EXTRACT.md 的 R01 / R07 / R09 / R11 / R14 / R16 / R17：
+实现遵守 DESIGN_EXTRACT.md 的 R01 / R07 / R09 / R11 / R16 / R17：
 - 热区 40px 高（≥ 28px 下限），随 px() 缩放；
 - 折叠态每项提供 tooltip 与 accessibleName；
-- 胶囊是**背景层**：置于导航项之下、rows 底色之上（D6），项背景全透明，
-  因此正文始终是单色、不被主题色膜压住；
-- 选中态 = 胶囊 + 文字字重 600（R09：不能只靠颜色）；
-- 悬停 120ms / 按压 100ms 自绘反馈（R14），不依赖 QFluentWidgets 默认按钮外观；
+- 胶囊为透明鼠标事件覆盖层，只做视觉；
 - 快速连续点击先 stop() 旧动画并从当前几何续接，绝不闪断。
 
 颜色全部取 ``ui.materials.palette()``，零硬编码色值。
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import (Qt, QRect, QSize, QEasingCurve, QPropertyAnimation,
-                          pyqtSignal, pyqtProperty, QTimer)
-from PyQt5.QtGui import QColor, QPainter, QFont, QFontMetrics, QIcon, QPen
+from PyQt5.QtCore import Qt, QRect, QSize, QEasingCurve, QPropertyAnimation, pyqtSignal, QTimer
+from PyQt5.QtGui import QColor, QPainter, QFont
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QSizePolicy
 
 from .. import materials, tokens as ui_tokens
@@ -24,32 +20,18 @@ from ..motion import reduced_motion
 from ..tokens import px
 from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH
 
-ICON_BOX = 18   # 导航图标视觉尺寸（R01 线框：icon 18）
-
 
 class ShellNavItem(QToolButton):
-    """单个导航行：图标 + 文字，折叠态只留图标并居中。
-
-    自绘三态（R14/R09）：hover 提亮 / pressed 下沉 / 选中字重 600。
-    不调用 ``super().paintEvent``——QFluentWidgets 的全局 QSS 会把
-    ``QToolButton`` 画成带边框的方块，这里需要的是无边框行为。
-    """
+    """单个导航行：图标 + 文字，折叠态只留图标并居中。"""
 
     def __init__(self, key: str, text: str, icon=None, expanded: bool = True, parent=None):
         super().__init__(parent)
         self._key = key
         self._text = text
         self._expanded = expanded
-        self._selected = False
-        self._hover_level = 0.0
-        self._press_level = 0.0
         self.setObjectName('shellNavItem_' + key)
         self.setCursor(Qt.PointingHandCursor)
         self.setCheckable(True)
-        self.setFocusPolicy(Qt.StrongFocus)
-        self.setAttribute(Qt.WA_TranslucentBackground, True)
-        self.setAttribute(Qt.WA_StyledBackground, False)
-        self.setAutoRaise(True)
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMinimumHeight(px(SHELL_WIDTH['nav_row']))
@@ -59,78 +41,12 @@ class ShellNavItem(QToolButton):
         self.setText(text)
         self.setToolTip(text)
         self.setAccessibleName(text)
-        self._hover_anim = QPropertyAnimation(self, b'hoverLevel', self)
-        self._hover_anim.setDuration(SHELL_MOTION['hover'])
-        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
-        self._press_anim = QPropertyAnimation(self, b'pressLevel', self)
-        self._press_anim.setDuration(SHELL_MOTION['press'])
-        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._apply_font()
 
-    # ---- 动效属性（R14） ----
-    @pyqtProperty(float)
-    def hoverLevel(self):
-        return self._hover_level
-
-    @hoverLevel.setter
-    def hoverLevel(self, value):
-        self._hover_level = float(value)
-        self.update()
-
-    @pyqtProperty(float)
-    def pressLevel(self):
-        return self._press_level
-
-    @pressLevel.setter
-    def pressLevel(self, value):
-        self._press_level = float(value)
-        self.update()
-
-    def _tween(self, animation, prop, value):
-        animation.stop()
-        if reduced_motion():
-            setattr(self, prop, value)
-            self.update()
-            return
-        animation.setStartValue(getattr(self, prop))
-        animation.setEndValue(value)
-        animation.start()
-
-    def enterEvent(self, event):
-        self._tween(self._hover_anim, 'hoverLevel', 1.0)
-        super().enterEvent(event)
-
-    def leaveEvent(self, event):
-        self._tween(self._hover_anim, 'hoverLevel', 0.0)
-        self._tween(self._press_anim, 'pressLevel', 0.0)
-        super().leaveEvent(event)
-
-    def mousePressEvent(self, event):
-        self._tween(self._press_anim, 'pressLevel', 1.0)
-        super().mousePressEvent(event)
-
-    def mouseReleaseEvent(self, event):
-        self._tween(self._press_anim, 'pressLevel', 0.0)
-        super().mouseReleaseEvent(event)
-
-    # ---- 字体 / 选中态 ----
     def _apply_font(self):
         font = QFont(self.font())
         font.setPixelSize(px(SHELL_FONT['body'][0]))
-        # R09：选中态必须有字重变化，不能只靠颜色。
-        font.setWeight(QFont.DemiBold if self._selected else QFont.Normal)
         self.setFont(font)
-
-    def set_selected(self, selected: bool):
-        selected = bool(selected)
-        if selected == self._selected:
-            return
-        self._selected = selected
-        self._apply_font()
-        self.update()
-
-    def is_selected(self) -> bool:
-        return self._selected
 
     def set_expanded(self, expanded: bool):
         self._expanded = bool(expanded)
@@ -143,78 +59,15 @@ class ShellNavItem(QToolButton):
             self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self._apply_font()
         self.updateGeometry()
-        self.update()
 
     def refresh_theme(self):
         self._apply_font()
+        self.style().polish(self)
         self.update()
-
-    # ---- 绘制（自绘，绕开 Fluent 默认方块外观） ----
-    def _content_rect(self) -> QRect:
-        rect = self.rect()
-        row = px(SHELL_WIDTH['nav_row'])
-        if rect.height() > row:
-            rect.setTop(rect.top() + (rect.height() - row) // 2)
-            rect.setHeight(row)
-        return rect
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        th = materials.palette()
-        base = self._content_rect()
-        radius = px(SHELL_RADIUS['control'])
-        level = max(0.0, min(1.0, self._hover_level))
-        press = max(0.0, min(1.0, self._press_level))
-        if level > 0.01 or press > 0.01:
-            ink = th['ink']
-            alpha = int(round(12 * level + 10 * press))
-            painter.setPen(Qt.NoPen)
-            painter.setBrush(QColor(ink[0], ink[1], ink[2], min(255, alpha)))
-            painter.drawRoundedRect(base.adjusted(0, 0, -1, -1), radius, radius)
-
-        icon_size = px(ICON_BOX)
-        gap = px(SHELL_SPACE['sm'])
-        pad = px(SHELL_SPACE['xs'])
-        if self._expanded:
-            x_icon = base.left() + pad + px(2)
-        else:
-            x_icon = base.center().x() - icon_size // 2 + 1
-        y_icon = base.center().y() - icon_size // 2 + 1
-        icon = self.icon()
-        if not icon.isNull():
-            mode = QIcon.Normal if self.isEnabled() else QIcon.Disabled
-            pixmap = icon.pixmap(icon_size, icon_size, mode)
-            painter.drawPixmap(x_icon, y_icon, pixmap)
-
-        if self._expanded and self.text():
-            color = QColor(th['text1'] if self._selected else th['text2'])
-            painter.setPen(QPen(color))
-            painter.setFont(self.font())
-            metrics = QFontMetrics(self.font())
-            text_x = x_icon + icon_size + gap
-            avail = max(0, base.right() - pad - text_x)
-            painter.drawText(QRect(text_x, base.top(), avail, base.height()),
-                             Qt.AlignVCenter | Qt.AlignLeft,
-                             metrics.elidedText(self.text(), Qt.ElideRight, avail))
-
-        # R14 / G14：焦点环可见，且不依赖颜色（虚线 + 主色）。
-        if self.hasFocus():
-            accent = th['accent_rgb']
-            pen = QPen(QColor(accent[0], accent[1], accent[2], 200), 1, Qt.DashLine)
-            pen.setDashPattern([2, 2])
-            painter.setPen(pen)
-            painter.setBrush(Qt.NoBrush)
-            focus = base.adjusted(1, 1, -2, -2)
-            painter.drawRoundedRect(focus, radius, radius)
 
 
 class ShellCapsule(QWidget):
-    """选中滑动胶囊：纯视觉覆盖层，不接收鼠标事件。
-
-    D6：胶囊是**背景层**——由 ``ShellSideBar`` 用 ``stackUnder()`` 压到导航项之下，
-    因此正文保持单色、不被主题色膜压住。
-    """
+    """选中滑动胶囊：纯视觉覆盖层，不接收鼠标事件。"""
 
     def __init__(self, parent=None, duration: int = SHELL_MOTION['indicator']):
         super().__init__(parent)
@@ -241,18 +94,20 @@ class ShellCapsule(QWidget):
         if not animate or reduced_motion() or first:
             self.setGeometry(rect)
             self.show()
+            self.raise_()
             return
         self._anim.setStartValue(self.geometry())
         self._anim.setEndValue(rect)
         self._anim.start()
         self.show()
+        self.raise_()
 
     def paintEvent(self, event):
         if self.width() <= 0 or self.height() <= 0:
             return
         th = materials.palette()
         ar, ag, ab = th['accent_rgb']
-        alpha = 96 if th.get('light') else 84
+        alpha = 58 if th.get('light') else 74
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
@@ -295,19 +150,19 @@ class ShellSideBar(QWidget):
 
     # ---- 构建 ----
     def add_group(self, title: str):
-        """分组标题：展开态显示，折叠态隐藏。8px 上留白区分层级（I3）。"""
+        """分组标题：展开态显示，折叠态隐藏。"""
         label = QWidget(self._rows)
         label.setObjectName('shellNavGroup_' + title)
         label.setProperty('shellGroup', True)
         lay = QHBoxLayout(label)
-        lay.setContentsMargins(px(SHELL_SPACE['sm']), px(SHELL_SPACE['xs']), px(SHELL_SPACE['xs']), 0)
+        lay.setContentsMargins(px(SHELL_SPACE['sm']), 0, px(SHELL_SPACE['xs']), 0)
         lay.setSpacing(0)
         from PyQt5.QtWidgets import QLabel
         text = QLabel(title, label)
         text.setObjectName('shellNavGroupLabel')
         font = QFont(text.font())
         font.setPixelSize(px(SHELL_FONT['overline'][0]))
-        font.setWeight(QFont.DemiBold)
+        font.setBold(True)
         text.setFont(font)
         lay.addWidget(text, 1)
         label.setFixedHeight(px(SHELL_WIDTH['group_header']))
@@ -321,10 +176,6 @@ class ShellSideBar(QWidget):
         item.clicked.connect(lambda _checked=False, k=key: self._on_item_clicked(k))
         self._items.append(item)
         self._rows_layout.addWidget(item)
-        # D6：胶囊始终压在导航项之下（项背景全透明），文字保持单色。
-        self._capsule.lower()
-        if key == self._current_key:
-            item.set_selected(True)
         return item
 
     def _on_item_clicked(self, key: str):
@@ -336,7 +187,6 @@ class ShellSideBar(QWidget):
         self._current_key = key
         for item in self._items:
             item.setChecked(item._key == key)
-            item.set_selected(item._key == key)
         QTimer.singleShot(0, lambda: self._sync_capsule(animate=animate))
 
     def set_expanded(self, expanded: bool):
@@ -382,12 +232,11 @@ class ShellSideBar(QWidget):
             top_left = target.mapTo(self._rows, target.rect().topLeft())
         except (RuntimeError, AttributeError):
             return
-        # R16：与侧栏内边距 8px 对齐（I4：旧实现把胶囊左右各外扩 2×4px）。
         inset = px(SHELL_SPACE['xs'])
         rect = QRect(
-            inset,
+            max(0, top_left.x() - inset // 2),
             top_left.y(),
-            max(0, self._rows.width() - inset * 2),
+            max(px(SHELL_WIDTH['collapsed']) - inset, self._rows.width() - inset * 2),
             target.height(),
         )
         self._capsule.move_to(rect, animate=animate)
@@ -397,11 +246,6 @@ class ShellSideBar(QWidget):
         super().resizeEvent(event)
         # 宽度变化（窗口缩放 / 双态切换）时指示器立即跟随新几何，避免错位。
         self._sync_capsule(animate=False)
-
-    def showEvent(self, event):
-        super().showEvent(event)
-        # 首次显示时 rows 才有真实几何：补一次同步，保证启动即见选中态（C1）。
-        QTimer.singleShot(0, lambda: self._sync_capsule(animate=False))
 
     def refresh_theme(self):
         self._capsule.update()
