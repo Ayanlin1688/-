@@ -102,7 +102,9 @@ class MainWindow(FluentWindow):
         self._setup_pages()
         self.stackedWidget.setAnimationEnabled(False)
         self.page_transition = PageTransition(self.stackedWidget)
-        self.page_transition.animation.setDuration(120)
+        # R18：页面淡变 180ms（reduced_motion 时 PageTransition 直接瞬切）。
+        from .shell.tokens import SHELL_MOTION
+        self.page_transition.animation.setDuration(SHELL_MOTION['page'])
         # Native direct switching avoids two synchronous full-page snapshots.
         # Keep the transition owner for cancellation/cleanup of existing callers.
         self.stackedWidget.setCurrentWidget = self.page_transition._set_current
@@ -1377,11 +1379,18 @@ class MainWindow(FluentWindow):
         if getattr(self, '_closing', False) or self._backdrop.dragging:
             return
         try:
-            narrow = logical_width(self.width()) < 1160
+            from .shell.tokens import BREAK_COLLAPSE, BREAK_EXPAND
+            # R04 / D5：<1200 强制收起 64；1200–1399 保持用户偏好；≥1400 展开 240。
+            # 断点按"可用宽度"判定（HIG layout size classes），与 settings 页同一判据。
+            width = logical_width(self.width())
+            narrow = width < BREAK_COLLAPSE
             if getattr(self, '_use_shell_nav', False):
                 sidebar = getattr(self, '_shell_sidebar', None)
-                if narrow and sidebar is not None and sidebar.is_expanded():
-                    sidebar.set_expanded(False)
+                if sidebar is not None:
+                    if narrow:
+                        sidebar.set_expanded(False)
+                    elif width >= BREAK_EXPAND and not sidebar.is_expanded():
+                        sidebar.set_expanded(True)
             else:
                 panel = self.navigationInterface.panel
                 if narrow and not panel.isCollapsed():

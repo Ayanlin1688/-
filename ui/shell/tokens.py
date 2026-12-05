@@ -64,7 +64,12 @@ SHELL_WIDTH = {
     'nav_row': 40,                      # 导航项高 40px（热区 ≥ 28）
     'group_header': 28,
     'floating_gap': 24,                 # 悬浮岛距内容底边
+    'action_bar': 56,                   # 悬浮岛高度（有动作时才占位）
 }
+
+# 响应式断点（R04 / D5）：按可用宽度分三段，中间段保持用户偏好。
+BREAK_COLLAPSE = 1200   # < 1200：强制收起 64
+BREAK_EXPAND = 1400     # ≥ 1400：展开 240
 
 HIT_MIN = 28  # 所有可点击控件热区下限（R07，100% 基准，随 px() 缩放）
 
