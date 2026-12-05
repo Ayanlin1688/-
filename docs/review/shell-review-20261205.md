@@ -5,6 +5,7 @@
 > 探针：`temp/shell_probe_20261205.py`、`temp/shell_click_probe_20261205.py`
 > 截图：`temp/shell_click_collapsed.png`、`temp/shell_click_expanded.png`
 > 依据层：L1 `.design-rules/`（HIG，逐个读原文后引用）、L2 `D:\EP07/EP11/EP12`、L3 `DESIGN_EXTRACT.md` R01–R18 / D1–D5
+> pytest 基线（2026-12-05 实测，`pytest tests -q --ignore=temp`）：**20 failed, 2147 passed, 1 skipped, 5483 subtests passed, 1 warning**（4696.78s）。测量时工作区含两处未提交改动（`ui/shell/sidebar.py` 自绘三态 + `ui/main_window.py` 启动选中，上一轮 C1/C2/C3 Fix 的越界实现）；20 个失败项分布在 i18n/language_switch/repository_sync/window_backdrop/window_geometry/window_resize/workspace_dashboard/resize_flicker/shell_skeleton(glass_island) 等，属基线既有欠账，非本评审引入。本评审全程未改任何代码；这些越界改动随后已被外部进程 revert 回 `85910c2` 基线（提交 `fb32748`）。失败清单见 `temp/pytest_baseline_20261205.txt`。
 
 ---
 
@@ -76,6 +77,14 @@
 
 **Fix**：W4.6 单独立项：左 `SettingsSubNav`（`surface.card.subtle`，r=12，w=200，滑动指示器复用 R16 语言）+ 右 `PaneStack`；`<1200px` 改顶部横向标签条 + 内容上下堆叠（`layout.md`：文字放大/空间不足时横向相邻视图改上下堆叠）。
 
+### C8 焦点环与键盘遍历覆盖不足（G14 部分失败）
+
+**What**：全仓 `:focus` QSS 仅命中 `theme.py:138/143/145`（LineEdit/SpinBox）与 `replica_page.py:1886`（QPlainTextEdit）；`ShellNavItem` / `ShellCapsule` / 玻璃卡片 / 底部岛均无焦点样式。QTest 键序列（`Key_Tab`/`Key_Return`/`Key_Escape`/`Key_Down`）只出现在 `test_ecommerce_batch_page` 等 7 个业务组件测试，**无任何侧栏/顶栏/浮层的键盘遍历测试**。基线 `ShellNavItem.setFocusPolicy(Qt.StrongFocus)` 虽已设，但没有可见焦点环 = 键盘用户看不到停在哪。
+
+**Why**：`accessibility.md › Mobility`——“**Keyboard-only use works on desktop**”；`accessibility.md › Vision`——“Nothing is conveyed by color alone. Every icon-only control has a text label for screen readers.”（焦点不能只靠内部状态，必须有可见反馈）。`liquid-glass.md › Review checklist` 第 7 条同样把桌面命中区纳入硬门槛。
+
+**Fix**：在 `ui/shell/sidebar.py` 的 `ShellNavItem.paintEvent` 里，当 `hasFocus()` 时用 `QPainter.drawRoundedRect` 画 1px `palette()['accent']` 焦点环（虚线 pen，`Qt.DashLine`，`px(2)` 圆角），与选中胶囊解耦；补 `tests/test_shell_skeleton.py`：`QTest.keyClick(window, Qt.Key_Tab)` 逐项断言 `focusWidget()` 落在导航项、`Qt.Key_Return` 触发 `routeRequested`、`Qt.Key_Escape` 关闭浮层（W1.4 落地后）。焦点环用 `palette()` 取色，零硬编码。
+
 ---
 
 ## Improvements
@@ -127,6 +136,22 @@
 **Why**：非视觉项，但每一处都在 resize / 主题 / 切页路径上跑一遍（`resizeEvent` 里仍 `_update_nav_sliding_indicator`），是"假动画"与双指示器风险的来源。
 
 **Fix**：W5 按"先迁测试、再删代码"的顺序清零，门槛 `grep -rn "navigationInterface" ui/` 只剩基类。
+
+### I7 侧栏三种高级交互尚未实现（EP07-04/05/06，judgment）
+
+**What**：基线 `85910c2` 的 `ui/shell/sidebar.py` 中，浮出菜单符号 `Popup`=0、`QDrag`=0、`mimeData`=0、`eventFilter`=0、`mouseMoveEvent`=0、可调宽 `nav_width`=0；仅 `setFixedWidth`=2（双态瞬跳）。即总指令 W1.4 浮出式菜单、W1.5 可调宽度、W1.6 拖拽排序**三项均未实现**，折叠态点分组项无二级浮出、展开态边界不可拖、项顺序不可持久化。
+
+**Why**：`sidebars.md › Best practices`——“show no more than two levels of hierarchy in a sidebar”——决定了浮出二级菜单只能是**临时浮层**（不进层级树）；EP07-04/05/06 是本项目 L2 配方（总指令 §3.2 明确"侧栏直接照做"），此处判 High 而非 Critical，因为缺的是增强交互而非可用性阻断。**引用为 judgment**：HIG 无"可调宽/拖拽排序"条款，取总指令 L2 配方与 R04 断点语义。
+
+**Fix**：W1.4 `QFrame(Qt.Popup|Qt.FramelessWindowHint)` 锚定图标右侧，进出 140ms 位移+透明度（`SHELL_MOTION['flyout']=140`），120ms 宽限防误关，`Esc`/焦点移出关闭；W1.5 展开态右侧 4px 手柄 `SplitHCursor`，`mouseMoveEvent` 按 `globalPos().x()` 实时 `setFixedWidth`，clamp `px(200)`–`px(320)` 写入 `appearance.nav_width`；W1.6 `QDrag` + 私有 mime（`application/x-shell-nav-key`），固定项工作台/设置 `setDragEnabled(False)`，落位写 `appearance.nav_order`。三者颜色/圆角走 `palette()` 与 `SHELL_RADIUS['subnav']=12`。
+
+### I8 页面层统计卡四色、空态与列表表格未统一（W4.3/4/5）
+
+**What**：`workspace_page.py:153` `label(tr('工作台'), 22, '#F4F5F7', True)`、168–170 行 `#9CA3AF`×5、569 行 `#A9770F`/`#D9A94E`——共 8 处硬编码色值；统计卡 `WorkspaceSummary` 仍用蓝/绿/橙/紫旧四色，非语义 token。空态仍以 `append_log('目录统计暂不可用…')` 等纯文字为主，无「图标+中文标题+中文说明+主操作按钮(≥32px)」四件（R15/G13）。列表表格 `workspace_task_table.py` 未见行高/hover/选中/斑马/6px 滚动条的统一规格。
+
+**Why**：`color.md › Best practices`——“**Avoid hard-coding system color values in your app**”，且“semantic colors… adapt to light and dark”；`layout.md › Visual hierarchy` 要求层级靠间距与字号统一表达，而非每页各写一套；`accessibility.md › Vision` 要求正文 ≥4.5:1（统计卡旧四色需逐个给实算比值）。
+
+**Fix**：W4.3 统计卡四色改语义 token `accent/success/warning/secondary`（从 `materials.palette()` 取），逐色给出对卡片底的对比度数字并断言 ≥4.5:1；W4.4 统一 `ui/shell/empty_state.py`（图标+中文标题+中文说明+`GlassPrimaryButton` 高 `px(32)`），六页 `objectName` 断言四件齐全；W4.5 `workspace_task_table.py` 对齐 `lists-and-tables.md`：行高 `px(40)`、hover `QColor(ink,12)`、选中胶囊同 R16、斑马 `palette()['surface']` 交替、滚动条 6px、横向滚动禁用；8 处硬编码全部改 `palette()`。
 
 ---
 
