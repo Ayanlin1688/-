@@ -117,31 +117,20 @@ class UiSmokeTests(unittest.TestCase):
         window._closing = False
 
     def test_navigation_brand_and_titlebar_show_english_title_only_once(self):
-        """W2 契约迁移（2026-12-05）：品牌名只在侧栏品牌区出现一次。
-
-        旧契约：原生 titleBar 在侧栏收起时显示 APP_NAME，展开时由 brand_logo 承担。
-        新契约：原生 titleBar 文本恒为空（只留窗口按钮与拖动热区），
-        品牌识别由 ShellBrandRow 承担，页面标题由 ShellTitleBar 承担。
-        """
         self.window.show()
         flush_layout(self.app, self.window)
-
-        native = getattr(self.window.titleBar, 'titleLabel', None)
-        if native is not None:
-            self.assertEqual(native.text(), '', '原生标题栏不得再写标题')
-            self.assertFalse(native.isVisible(), '原生标题栏文本必须隐藏')
-
-        sidebar = self.window._shell_sidebar
-        brand = sidebar.brand_row
-        self.assertEqual(brand.name_label.text(), 'LIN AIGC')
-
-        for expanded in (True, False, True):
-            sidebar.set_expanded(expanded)
-            QTest.qWait(30)
-            self.assertEqual(brand.name_label.isVisible(), expanded,
-                             '品牌名只在展开态显示一次')
-        # 旧导航里的 brand_logo 已整体隐藏、不再参与外壳状态（W5 退役范围）。
-        self.assertFalse(self.window.navigationInterface.isVisible())
+        labels = [label for label in self.window.titleBar.findChildren(QLabel)
+                  if label.text() == self.window.windowTitle()]
+        self.assertTrue(labels)
+        from ui.tokens import px
+        for label in labels:
+            self.assertEqual(label.font().pixelSize(), px(14))
+            self.assertFalse(label.font().bold())
+        for collapsed in (False, True, False):
+            self.window._sync_nav_pane(collapsed)
+            self.assertEqual(self.window.brand_logo._expanded, not collapsed)
+            self.assertEqual(sum(label.isVisible() for label in labels), int(collapsed))
+            self.assertEqual(self.window.brand_logo.title_text, 'LIN AIGC 自动化客户端')
 
     def test_advanced_parameters_toggle_with_collapsible_state(self):
         window = self.window

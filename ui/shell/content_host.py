@@ -78,14 +78,6 @@ class ShellContentHost(QWidget):
         self.action_bar.setFixedHeight(px(SHELL_WIDTH['action_bar']))
         self.updateGeometry()
 
-    # ---- 头部行（W2：页面标题嵌在内容区，不另占 48px 横带） ----
-    def set_header(self, widget):
-        """把头部行插到内容外边距之内、卡片之上。"""
-        self._header = widget
-        widget.setParent(self)
-        self._root.insertWidget(0, widget, 0)
-        self.updateGeometry()
-
     def action_count(self) -> int:
         return self._action_layout.count()
 

@@ -17,10 +17,6 @@ from core.config_manager import ConfigManager
 from core.crash_reporter import set_notify
 from core.i18n import current_language, register_retranslate, set_language, translate_text, tr
 from core.version import APP_NAME, APP_VERSION
-
-# 侧栏品牌区短名（DESIGN_EXTRACT 3.1）：完整 APP_NAME 在 240px 下会被裁切，
-# 短名放得下且保留识别度，完整名放在 tooltip 与窗口标题里。
-_SHELL_BRAND_NAME = 'LIN AIGC'
 from core.network_clock import NetworkClock
 from core.scheduler import ScheduleEngine
 from .components.custom_widgets import ensure_ui_font
@@ -222,24 +218,15 @@ class MainWindow(FluentWindow):
 
         self._shell_sidebar = ShellSideBar(self)
         self._shell_titlebar = ShellTitleBar(APP_NAME, self)
-        # W2：原生 Fluent titleBar 只保留窗口按钮与拖动热区，文本清空；
-        # 页面标题由 ShellTitleBar 在内容区头部承担（只出现一次，G08）。
-        native_title = getattr(getattr(self, 'titleBar', None), 'titleLabel', None)
-        if native_title is not None:
-            native_title.setText('')
-            native_title.hide()
-        # 标题带的 app 图标与侧栏品牌区 56px 内重复（两个 LIN 相距 60px），
-        # 品牌识别统一交给侧栏；原生图标隐藏，标题栏只留窗口按钮与拖动热区。
-        native_icon = getattr(getattr(self, 'titleBar', None), 'iconLabel', None)
-        if native_icon is not None:
-            native_icon.hide()
+        # 原生 Fluent titleBar 已是唯一标题来源；隐藏壳内第二标题，避免 48px 带内重影。
+        # set_title() 仍照常更新文本，menu_button 保持可见作为折叠入口。
+        self._shell_titlebar.title_label.hide()
         self._shell_host = ShellContentHost(self.stackedWidget, self)
-        # 头部行嵌在内容外边距之内，不另占一条 48px 横带（旧实现 96px 双条）。
-        self._shell_host.set_header(self._shell_titlebar)
 
         shell_right = QVBoxLayout()
         shell_right.setContentsMargins(0, 0, 0, 0)
         shell_right.setSpacing(0)
+        shell_right.addWidget(self._shell_titlebar, 0)
         shell_right.addWidget(self._shell_host, 1)
 
         self.hBoxLayout.setContentsMargins(0, 48, 0, 0)
@@ -249,25 +236,9 @@ class MainWindow(FluentWindow):
 
         self._shell_sidebar.routeRequested.connect(self._on_shell_route)
         self._shell_titlebar.toggleRequested.connect(self._toggle_shell_sidebar)
-        # W1.7：品牌区折叠按钮与标题栏折叠入口共用同一条状态链。
-        brand_row = getattr(self._shell_sidebar, 'brand_row', None)
-        if brand_row is not None:
-            # 侧栏品牌名用短名（64/240px 宽度下放得下），完整名保留在 tooltip。
-            brand_row.set_brand(_SHELL_BRAND_NAME)
-            brand_row.collapseRequested.connect(self._toggle_shell_sidebar)
         self._shell_routes = {}
         self._shell_group_labels = []
         self._shell_sidebar.set_expanded(False)
-
-    def _shell_nav_labels(self):
-        """路由键 → 当前语言的导航文案（标题行与侧栏共用一份，避免两处各写一套）。"""
-        return {route: tr(text) for _group, routes in self._SHELL_NAV_GROUPS
-                for route, text, _icon in routes}
-
-    def _shell_route_title(self, page):
-        if page is None:
-            return self.windowTitle()
-        return self._shell_nav_labels().get(page.objectName(), page.windowTitle() or self.windowTitle())
 
     def _on_shell_route(self, route_key):
         """侧栏点击 → 复用既有 switchTo 路由，业务信号链完全不变。"""
@@ -297,7 +268,7 @@ class MainWindow(FluentWindow):
         if widget is None:
             return
         self._shell_sidebar.set_current(widget.objectName())
-        self._shell_titlebar.set_title(self._shell_route_title(widget))
+        self._shell_titlebar.set_title(widget.windowTitle() or self.windowTitle())
         self._updateStackedBackground()
 
     def _refresh_theme_chrome(self):
@@ -483,7 +454,7 @@ class MainWindow(FluentWindow):
             pass
         widget = self.stackedWidget.currentWidget()
         if widget is not None:
-            self._shell_titlebar.set_title(self._shell_route_title(widget))
+            self._shell_titlebar.set_title(widget.windowTitle() or self.windowTitle())
 
     def _retranslate_chrome(self):
         """语言切换即时生效：导航项 / 关于入口 / 菜单按钮提示。"""

@@ -60,11 +60,9 @@ from ..tokens import NAV_COLLAPSED_WIDTH, NAV_EXPAND_WIDTH  # noqa: E402
 SHELL_WIDTH = {
     'collapsed': NAV_COLLAPSED_WIDTH,   # 64
     'expanded': NAV_EXPAND_WIDTH,       # 240
-    'titlebar': 48,                     # 原生 Fluent 标题栏高度（由框架固定，不缩放）
-    'header': 40,                       # 内容区头部行（页面标题 + 全局状态）
+    'titlebar': 48,
     'nav_row': 40,                      # 导航项高 40px（热区 ≥ 28）
     'group_header': 28,
-    'brand_row': 56,                    # 侧栏顶部品牌行（DESIGN_EXTRACT 3.1）
     'floating_gap': 24,                 # 悬浮岛距内容底边
     'action_bar': 56,                   # 悬浮岛高度（有动作时才占位）
 }
