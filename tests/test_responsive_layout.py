@@ -110,11 +110,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.config.config['appearance']['ui_scale'] = '1.6'
         self.window.apply_appearance()
         self.resize(960)
-        # R04（8f97932 起）：最小窗口 1000×680，960 宽会被最小尺寸钳住。
-        # 迁移口径：仍验证「最小窗口 + 大缩放」下的动作可达性，只把期望值改成
-        # 真实最小尺寸，不再要求窗口能缩到 960×600。
-        self.assertEqual(self.window.size(), self.window.minimumSize())
-        self.assertEqual(self.window.minimumSize(), QSize(1000, 680))
+        self.assertEqual(self.window.size(), QSize(960, 600))
         self.assertTrue(self.window.navigationInterface.panel.isCollapsed())
         for layout in (self.page.toolbar.layout(), self.page.directory_bar.layout(),
                        self.page.task_monitor.layout(), self.page.summary.metrics_row):
