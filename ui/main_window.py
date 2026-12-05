@@ -1376,6 +1376,11 @@ class MainWindow(FluentWindow):
                 if narrow and not panel.isCollapsed():
                     panel.collapse()
                     QTimer.singleShot(320, self._settle_nav_pane)
+            settings = getattr(self, 'settings_page', None)
+            apply_layout = getattr(settings, 'apply_responsive_layout', None)
+            if apply_layout is not None:
+                # 设置页窄档改上下堆叠：断点与整壳侧栏同一判据，避免两处各算一套。
+                apply_layout(narrow)
             self._sync_window_frame(native=False)
         except (AttributeError, RuntimeError):
             pass

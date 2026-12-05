@@ -3,7 +3,7 @@
 from PyQt5.QtCore import Qt, QPoint, QSize, QEvent, pyqtSignal, QTime, QSignalBlocker, QTimer
 from PyQt5.QtWidgets import QFileDialog, QFrame, QGridLayout, QHBoxLayout, QBoxLayout, QLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget, QPushButton, QSizePolicy, QStackedWidget
 from ..responsive import CoalescedCall, ContentHeight, WrapLayout
-from ..tokens import px
+from ..tokens import logical_width, px
 from qfluentwidgets import (
     CheckBox, ComboBox, ComboBoxSettingCard, FluentIcon as FIF, LineEdit,
     OptionsConfigItem, OptionsValidator, PushButton, SettingCard, SettingCardGroup,
@@ -382,12 +382,95 @@ class SettingsPage(QWidget):
         self.rail_scroll.setWidget(self.rail)
         shell.addWidget(self.rail_scroll)
         shell.addWidget(self.page_stack, 1)
+        # 响应式：窄档（logical<1160）把左侧分类栏折成内容上方的横向胶囊条。
+        self._settings_shell_layout = shell
+        self.shell_layout = shell  # 兼容既有测试/调用方读取的旧属性名
+        self._settings_narrow = None  # None 保证首次进入时也完整应用一次布局
+        self._narrow_layout = False   # 兼容既有测试读取的旧缓存名
+        self._rail_wide_policy = self.rail_scroll.sizePolicy()
+        # 保留旧 coalescer 供外部 introspect/stop_timers，但真正切档同步执行，
+        # 不依赖定时器：验收脚本会 stop_timers 后立即读几何。
+        self._responsive_layout = CoalescedCall(self, self._apply_settings_responsive, 60)
         self._switch_page('api', highlight=True)
         self.pool_timer = QTimer(self)
         self.pool_timer.setInterval(1000)
         self.pool_timer.timeout.connect(self.refresh_pool_state)
         self.pool_timer.start()
         self.refresh_pool_state()
+        # 构造时按当前窗口判档一次；宽/窄档的 rail 尺寸与布局方向立即生效。
+        self._apply_settings_responsive()
+
+    # ------------------------------------------------------------------
+    # 响应式：窄档上下堆叠（分类栏折到内容上方）
+    # ------------------------------------------------------------------
+    SETTINGS_NARROW_LOGICAL_WIDTH = 1160  # 与 MainWindow._apply_responsive_window 同一断点
+    RAIL_NARROW_HEIGHT = 56
+
+    def _settings_narrow_target(self):
+        """判档取主窗口逻辑宽度，与整壳断点和验收脚本完全一致。"""
+        top = self.window()
+        if top is not self and top is not None and top.width() > 0:
+            width = top.width()
+        else:
+            width = self.width()
+        return logical_width(width) < self.SETTINGS_NARROW_LOGICAL_WIDTH
+
+    def _apply_settings_responsive(self, narrow=None):
+        """窄档上下堆叠（rail 横条置顶），宽档左右并排。同步执行，不走定时器。"""
+        target = self._settings_narrow_target() if narrow is None else bool(narrow)
+        if getattr(self, '_settings_narrow', None) == target:
+            return
+        self._settings_narrow = target
+        self._narrow_layout = target  # 兼容旧属性名
+        shell = self._settings_shell_layout
+        rail_layout = self.rail.layout()
+        if target:
+            shell.setDirection(QBoxLayout.TopToBottom)
+            rail_layout.setDirection(QBoxLayout.LeftToRight)
+            rail_layout.setContentsMargins(px(12), px(6), px(12), px(6))
+            rail_layout.setSpacing(px(6))
+            for head in getattr(self, '_rail_heads', ()):
+                head.setVisible(False)
+            # 横向溢出交给滚动条，最小宽度归零，避免撑大内容页。
+            self.rail_scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+            self.rail_scroll.setMinimumWidth(0)
+            self.rail_scroll.setMaximumWidth(16777215)
+            self.rail_scroll.setFixedHeight(px(self.RAIL_NARROW_HEIGHT))
+            self.rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            self.rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        else:
+            shell.setDirection(QBoxLayout.LeftToRight)
+            rail_layout.setDirection(QBoxLayout.TopToBottom)
+            rail_layout.setContentsMargins(18, 24, 16, 28)
+            rail_layout.setSpacing(5)
+            for head in getattr(self, '_rail_heads', ()):
+                head.setVisible(True)
+            self.rail_scroll.setSizePolicy(self._rail_wide_policy)
+            self.rail_scroll.setFixedWidth(px(196))
+            self.rail_scroll.setMinimumHeight(0)
+            self.rail_scroll.setMaximumHeight(16777215)
+            self.rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            self.rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self._apply_rail_style()
+        self.rail_scroll.updateGeometry()
+        self.page_stack.updateGeometry()
+        self.updateGeometry()
+        shell.invalidate()
+        shell.activate()
+        rail_layout.invalidate()
+        rail_layout.activate()
+        self.update()
+
+    def apply_responsive_layout(self, narrow=None):
+        """兼容 MainWindow 显式传入 narrow 判档的旧调用点。"""
+        self._apply_settings_responsive(narrow)
+
+    def _apply_geometry_layout(self):
+        self.apply_responsive_layout()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_settings_responsive()
 
     # ------------------------------------------------------------------
     # 分页基建
@@ -698,6 +781,7 @@ class SettingsPage(QWidget):
         from ..materials import register_theme_callback
         register_theme_callback(self._refresh_rail_style)
         layout = QVBoxLayout(rail); layout.setContentsMargins(18, 24, 16, 28); layout.setSpacing(5)
+        self._rail_layout = layout
         self._rail_buttons = {}
         self._page_buttons = {}
 
@@ -759,9 +843,18 @@ class SettingsPage(QWidget):
         ar, ag, ab = th['accent_rgb']
         hover_bg = 'rgba(15,26,52,0.06)' if is_light() else 'rgba(255,255,255,0.06)'
         active_text = th['accent'] if is_light() else '#FFFFFF'
+        if getattr(self, '_narrow_layout', False):
+            # 窄档：分类条在内容上方，分隔线走底边。
+            edge = f'border-bottom:1px solid {rgba(th["border"])};'
+            padding = 'padding:7px 12px;'
+            align = 'text-align:center;'
+        else:
+            edge = f'border-right:1px solid {rgba(th["border"])};'
+            padding = 'padding:10px 14px;'
+            align = 'text-align:left;'
         self._rail.setStyleSheet(
-            f'#settingsRail {{background:transparent; border-right:1px solid {rgba(th["border"])};}}'
-            f'#settingsRail QPushButton {{border:0; border-radius:{RADIUS["control"]}px; text-align:left; padding:10px 14px;'
+            f'#settingsRail {{background:transparent; {edge}}}'
+            f'#settingsRail QPushButton {{border:0; border-radius:{RADIUS["control"]}px; {align} {padding}'
             f' color:{th["text2"]}; font-size:13px; background:transparent;}}'
             f'#settingsRail QPushButton:hover {{background:{hover_bg}; color:{th["text1"]};}}'
             f'#settingsRail QPushButton[railActive="true"] {{background:rgba({ar},{ag},{ab},0.14); color:{active_text}; font-weight:600;}}'

@@ -211,13 +211,26 @@ class ReleaseLayoutMatrixTests(unittest.TestCase):
                     page._switch_page('appearance', highlight=True)
                     for size in SIZES:
                         with self.subTest(page='settings', scale=scale, theme=theme, size=size):
+                            narrow = size[0] / float(scale) < page.SETTINGS_NARROW_LOGICAL_WIDTH
                             fixture.root.resize(*size)
                             flush_layout(self.app, fixture.root)
                             self.assertEqual(page.page_stack.currentWidget(),
                                              page._pages['appearance'][0])
-                            self.assertEqual(page.rail_scroll.width(), px(196))
-                            self.assertLess(page.rail_scroll.geometry().right(),
-                                            page.page_stack.x())
+                            self.assertIs(page._narrow_layout, narrow)
+                            if narrow:
+                                # 窄档：分类栏折到内容上方，横向铺满，二者上下分离。
+                                self.assertEqual(page.shell_layout.direction(),
+                                                 QBoxLayout.TopToBottom)
+                                self.assertGreater(page.rail_scroll.width(),
+                                                   page.rail_scroll.height())
+                                self.assertLessEqual(page.rail_scroll.geometry().bottom(),
+                                                     page.page_stack.y())
+                            else:
+                                self.assertEqual(page.shell_layout.direction(),
+                                                 QBoxLayout.LeftToRight)
+                                self.assertEqual(page.rail_scroll.width(), px(196))
+                                self.assertLess(page.rail_scroll.geometry().right(),
+                                                page.page_stack.x())
                             self.assertGreaterEqual(page.page_stack.width(), 1)
                             area, content = page._pages['appearance']
                             self.assertTrue(area.isVisible())
