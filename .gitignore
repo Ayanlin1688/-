@@ -71,3 +71,6 @@ _gitignore_msg.txt
 
 # Read-only upstream design reference (never packaged or committed)
 .design-rules/
+
+# Temporary commit message files
+.commit_msg_*.txt
