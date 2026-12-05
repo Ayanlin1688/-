@@ -68,3 +68,6 @@ _gitignore_msg.txt
 /_*_msg.txt
 
 .workbuddy/
+
+# Read-only upstream design reference (never packaged or committed)
+.design-rules/
