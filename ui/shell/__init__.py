@@ -11,7 +11,7 @@
 from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH, HIT_MIN  # noqa: F401
 
 __all__ = [
-    'ShellSideBar', 'ShellTitleBar', 'ShellContentHost',
+    'ShellSideBar', 'ShellTitleBar', 'ShellContentHost', 'ShellBrandRow',
     'SHELL_SPACE', 'SHELL_RADIUS', 'SHELL_FONT', 'SHELL_MOTION', 'SHELL_WIDTH', 'HIT_MIN',
 ]
 
@@ -27,4 +27,7 @@ def __getattr__(name):
     if name == 'ShellContentHost':
         from .content_host import ShellContentHost
         return ShellContentHost
+    if name == 'ShellBrandRow':
+        from .brand import ShellBrandRow
+        return ShellBrandRow
     raise AttributeError(name)

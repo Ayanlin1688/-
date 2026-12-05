@@ -281,6 +281,11 @@ class ShellSideBar(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+
+        from .brand import ShellBrandRow
+        self.brand_row = ShellBrandRow('', self)
+        root.addWidget(self.brand_row, 0)
+
         self._rows = QWidget(self)
         self._rows.setObjectName('shellNavRows')
         self._rows_layout = QVBoxLayout(self._rows)
@@ -346,6 +351,9 @@ class ShellSideBar(QWidget):
             item.set_expanded(self._expanded)
         for _title, label in self._groups:
             label.setVisible(self._expanded)
+        brand_row = getattr(self, 'brand_row', None)
+        if brand_row is not None:
+            brand_row.set_expanded(self._expanded)
         # setMinimumWidth 不足以让 hBoxLayout 按 hint 分配：展开态会被 item 文字撑到
         # ~136px。setFixedWidth 同时压住 minimum/maximum，真实宽度严格等于双态 token。
         self.setFixedWidth(self.width_hint())
@@ -407,5 +415,8 @@ class ShellSideBar(QWidget):
         self._capsule.update()
         for item in self._items:
             item.refresh_theme()
+        brand_row = getattr(self, 'brand_row', None)
+        if brand_row is not None:
+            brand_row.refresh_theme()
         self.style().polish(self)
         self.update()
