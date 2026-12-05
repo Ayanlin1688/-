@@ -79,6 +79,8 @@ def switch_page(window, widget):
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--pages", default=",".join(DEFAULT_PAGES))
+    parser.add_argument("--settings-pane", default="",
+                        help="可选：将设置页切到指定分组（如 overview / appearance / api）后再截图")
     args = parser.parse_args()
     pages = [p.strip() for p in args.pages.split(",") if p.strip()]
     OUT.mkdir(parents=True, exist_ok=True)
@@ -124,6 +126,11 @@ def main() -> int:
                         skipped.append(f"{theme}/{width}x{height}/{page_key}: 未找到页面 {object_name}")
                         continue
                     switch_page(window, widget)
+                    if page_key == "settings" and args.settings_pane:
+                        try:
+                            window.settings_page._switch_page(args.settings_pane)
+                        except Exception as exc:
+                            skipped.append(f"{args.settings_pane}: 设置分组切换失败 {exc}")
                     wait(90)
                     name = f"shell_{page_key}_{width}x{height}_{theme}.png"
                     path = OUT / name

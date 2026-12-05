@@ -35,25 +35,33 @@ from PyQt5.QtGui import QColor  # noqa: E402
 
 def card(widget: QWidget, *, radius: int = 16, padding: int = 16, elevated: bool = False) -> None:
     c = colors()
-    widget.setAttribute(Qt.WA_StyledBackground, True)
-    shadow = '' if not elevated else 'border-color:%s;' % materials.rgba(
-        QColor(c['accent']).getRgb()[:3], 0.35)
-    selector = '#%s' % widget.objectName() if widget.objectName() else 'QFrame'
-    widget.setStyleSheet(
-        '%s {background:%s; border:1px solid %s; %s border-radius:%dpx;}'
-        % (selector, c['surface'], c['border'], shadow, px(radius)))
+    # 玻璃容器由 GlassSurface.paintEvent 自绘填充/高光/阴影；这里只设内边距，
+    # 不再叠加 QSS 背景，避免双填充破坏半透明层级（DESIGN_EXTRACT R02/R13）。
+    is_glass = getattr(widget, '_shell_glass', False)
+    if not is_glass:
+        widget.setAttribute(Qt.WA_StyledBackground, True)
+        shadow = '' if not elevated else 'border-color:%s;' % materials.rgba(
+            QColor(c['accent']).getRgb()[:3], 0.35)
+        selector = '#%s' % widget.objectName() if widget.objectName() else 'QFrame'
+        widget.setStyleSheet(
+            '%s {background:%s; border:1px solid %s; %s border-radius:%dpx;}'
+            % (selector, c['surface'], c['border'], shadow, px(radius)))
     layout = getattr(widget, '_hi_layout', None)
     if layout is not None:
         layout.setContentsMargins(px(padding), px(padding), px(padding), px(padding))
 
 
 def card_frame(parent=None, *, radius: int = 16, padding: int = 16, elevated: bool = False) -> QFrame:
-    frame = QFrame(parent)
+    # 整壳重建（DESIGN_EXTRACT R02）：外观首页大卡片升级为液态玻璃容器，
+    # 16px 圆角 + 1px 高光描边 + 柔和环境阴影 + 半透明填充。
+    # 保留 QFrame 返回类型语义（GlassSurface 继承 QFrame）与 _hi_layout 契约。
+    from .components.glass_surface import GlassSurface
+    frame = GlassSurface(parent, radius=radius, elevated=True)
+    frame._shell_glass = True
     frame.setObjectName('hiCard%d' % id(frame))
     layout = QVBoxLayout(frame)
     frame._hi_layout = layout
     card(frame, radius=radius, padding=padding, elevated=elevated)
-    # 现代卡片质感：轻量投影 + hover 微抬升，让大卡片有真实层次感。
     frame.setAttribute(Qt.WA_TranslucentBackground)
     frame._hi_motion = WidgetMotion(frame, card=True)
     return frame
