@@ -394,7 +394,7 @@ class MainWindow(FluentWindow):
 
     def _uncaught_exception(self, exc_type, exc, path):
         """未捕获异常：写入口志；主线程内同时提示 UI（子线程只落盘）。"""
-        message = f'未捕获异常已拦截：{exc_type.__name__}: {exc}；现场文件：{path or "logs 目录"}'
+        message = tr('未捕获异常已拦截：') + f'{exc_type.__name__}: {exc}' + tr('；现场文件：') + (path or tr('logs 目录'))
         try:
             from PyQt5.QtCore import QThread
             page = getattr(self, 'workspace_page', None)
@@ -436,6 +436,21 @@ class MainWindow(FluentWindow):
             'mediaReversePage': tr('图片/视频反推'), 'ecommercePage': tr('电商图制作'),
             'historyPage': tr('任务历史'), 'settingsPage': tr('设置'),
         }
+        # 旧轨道 _nav_items 仍保留为测试契约与回滚能力，切语言必须同步重翻，
+        # 否则 test_language_switch 断言的 8 项导航文案会残留中文（W1.1 回归）。
+        for item, text in zip(getattr(self, '_nav_items', []),
+                              [tr('工作台'), tr('图片生成'), tr('视频制作'), tr('爆款复刻'),
+                               tr('图片/视频反推'), tr('电商图制作'), tr('任务历史'), tr('设置')]):
+            try:
+                item.setText(text)
+            except Exception:
+                pass
+        about_item = getattr(self, '_about_item', None)
+        if about_item is not None:
+            try:
+                about_item.setText(tr('关于'))
+            except Exception:
+                pass
         for item in sidebar._items:
             text = labels.get(item._key)
             if text:
@@ -546,7 +561,7 @@ class MainWindow(FluentWindow):
         except Exception:
             pass
         detail = translate_text(status['detail'])
-        self.workspace_page.append_log('许可状态：' + detail, 'info')
+        self.workspace_page.append_log(tr('许可状态：') + detail, 'info')
         if status['state'] in {'expired', 'invalid'}:
             InfoBar.warning(tr('许可提示'), detail, parent=self, duration=8000)
 
@@ -685,7 +700,7 @@ class MainWindow(FluentWindow):
             if not self._backdrop.dragging:
                 self._present_backdrop()
             if previous != self._backdrop.backend:
-                self.workspace_page.append_log(f'窗口玻璃后端：{self._backdrop.backend}（Windows build {self._backdrop.api.build}）', 'info')
+                self.workspace_page.append_log(tr('窗口玻璃后端：') + f'{self._backdrop.backend}（Windows build {self._backdrop.api.build}）', 'info')
 
     def _interactive_move_resize(self, entering):
         backdrop = getattr(self, '_backdrop', None)
@@ -772,7 +787,7 @@ class MainWindow(FluentWindow):
         self.user_avatar = UserAvatar(self)
         self.navigationInterface.addWidget('userAvatar', self.user_avatar, onClick=self.show_about,
                                            position=NavigationItemPosition.BOTTOM,
-                                           tooltip='当前用户 · 版本信息')
+                                           tooltip=tr('当前用户 · 版本信息'))
         # Keep every primary page in the same rail geometry.  The image and
         # video pages are registered by _setup_navigation(), so omitting them
         # here leaves the native item sizing/margins in effect for only those
@@ -1812,6 +1827,11 @@ class MainWindow(FluentWindow):
                 self._shell_sidebar.set_expanded(True)
         except Exception:
             pass
+        # G01：启动即须有一个选中项，否则胶囊与字重线索在首次点击前完全不存在。
+        current = self.stackedWidget.currentWidget()
+        first_route = current.objectName() if current is not None else next(iter(self._shell_routes), None)
+        if first_route in self._shell_routes:
+            self._shell_sidebar.set_current(first_route, animate=False)
 
     def _view_ecommerce_history_group(self, group_id):
         self.switchTo(self.ecommerce_page)
@@ -1898,7 +1918,7 @@ class MainWindow(FluentWindow):
         scheduled, self._scheduled_batch = self._scheduled_batch, False
         tasks = self.workspace_page.task_manager.tasks
         if scheduled and tasks and self.config_manager.config['schedule']['after_finish'] == 'close' and not any(t.get('status') == 'cancelled' for t in tasks):
-            self.workspace_page.append_log('定时队列全部结束，自动关闭软件', 'info')
+            self.workspace_page.append_log(tr('定时队列全部结束，自动关闭软件'), 'info')
             QTimer.singleShot(100, self.close)
 
     def _background_busy(self):
@@ -1981,7 +2001,7 @@ class MainWindow(FluentWindow):
                 self.workspace_page.shutdown()
                 self.settings_page.setEnabled(False)
                 self.settings_page.setToolTip(tr('正在安全退出，等待后台任务完成后关闭'))
-                self.workspace_page.append_log('正在安全退出，等待后台请求返回或超时...', 'warning')
+                self.workspace_page.append_log(tr('正在安全退出，等待后台请求返回或超时...'), 'warning')
                 self._close_deadline = time.monotonic() + 3.0
                 self._close_timer.start()
             return
@@ -1996,7 +2016,7 @@ class MainWindow(FluentWindow):
               and time.monotonic() >= getattr(self, '_close_deadline', float('inf'))):
             self._save_window_geometry()
             self._close_timer.stop()
-            self.workspace_page.append_log('后台任务超过安全退出时限，强制退出应用', 'error')
+            self.workspace_page.append_log(tr('后台任务超过安全退出时限，强制退出应用'), 'error')
             self.workspace_page.task_manager.force_stop()
             for jobs in (self.workspace_page.jobs, self.workspace_page.history_jobs,
                          self.history_page.jobs,

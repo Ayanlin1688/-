@@ -11,8 +11,8 @@
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, QRect, QSize, QEasingCurve, QPropertyAnimation, pyqtSignal, QTimer
-from PyQt5.QtGui import QColor, QPainter, QFont
+from PyQt5.QtCore import Qt, QRect, QSize, QEasingCurve, QPropertyAnimation, pyqtProperty, pyqtSignal, QTimer
+from PyQt5.QtGui import QColor, QPainter, QFont, QPen, QFontMetrics
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QSizePolicy
 
 from .. import materials, tokens as ui_tokens
@@ -22,7 +22,12 @@ from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_W
 
 
 class ShellNavItem(QToolButton):
-    """单个导航行：图标 + 文字，折叠态只留图标并居中。"""
+    """单个导航行：图标 + 文字，折叠态只留图标并居中。
+
+    自绘三态（R09/R14）：hover 提亮 / press 下沉 / 选中字重 600 + 焦点环（G14）。
+    不调用 ``super().paintEvent``——QFluentWidgets 全局 QSS 会把 QToolButton
+    画成带边框的方块；这里需要的是无边框、透明底、胶囊之上的行为。
+    """
 
     def __init__(self, key: str, text: str, icon=None, expanded: bool = True, parent=None):
         super().__init__(parent)
@@ -32,6 +37,10 @@ class ShellNavItem(QToolButton):
         self.setObjectName('shellNavItem_' + key)
         self.setCursor(Qt.PointingHandCursor)
         self.setCheckable(True)
+        # 透明底：胶囊位于项之下且必须可见；自绘 hover/press，不依赖 Fusion 按下块。
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAutoRaise(True)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMinimumHeight(px(SHELL_WIDTH['nav_row']))
@@ -41,12 +50,126 @@ class ShellNavItem(QToolButton):
         self.setText(text)
         self.setToolTip(text)
         self.setAccessibleName(text)
+        self._selected = False
+        self._hover_level = 0.0
+        self._press_level = 0.0
+        self._hover_anim = QPropertyAnimation(self, b'hoverLevel', self)
+        self._hover_anim.setDuration(SHELL_MOTION['hover'])
+        self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._press_anim = QPropertyAnimation(self, b'pressLevel', self)
+        self._press_anim.setDuration(SHELL_MOTION['press'])
+        self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._apply_font()
 
+    # ---- 动画属性（R14） ----
+    @pyqtProperty(float)
+    def hoverLevel(self):
+        return self._hover_level
+
+    @hoverLevel.setter
+    def hoverLevel(self, value):
+        self._hover_level = float(value)
+        self.update()
+
+    @pyqtProperty(float)
+    def pressLevel(self):
+        return self._press_level
+
+    @pressLevel.setter
+    def pressLevel(self, value):
+        self._press_level = float(value)
+        self.update()
+
+    def _animate_level(self, anim, prop: str, target: float):
+        anim.stop()
+        if reduced_motion():
+            setattr(self, prop, target)
+            return
+        anim.setStartValue(getattr(self, prop))
+        anim.setEndValue(target)
+        anim.start()
+
+    def enterEvent(self, event):
+        self._animate_level(self._hover_anim, 'hoverLevel', 1.0)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._animate_level(self._hover_anim, 'hoverLevel', 0.0)
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        self._animate_level(self._press_anim, 'pressLevel', 1.0)
+        super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._animate_level(self._press_anim, 'pressLevel', 0.0)
+        super().mouseReleaseEvent(event)
+
+    # ---- 状态与绘制 ----
     def _apply_font(self):
+        """选中态字重 600 + text1，未选中 Normal(400) + text2（R09，不只靠颜色）。"""
         font = QFont(self.font())
         font.setPixelSize(px(SHELL_FONT['body'][0]))
+        font.setWeight(QFont.DemiBold if self._selected else QFont.Normal)
         self.setFont(font)
+
+    def setChecked(self, checked):
+        self._selected = bool(checked)
+        self._apply_font()
+        super().setChecked(checked)
+        self.update()
+
+    def paintEvent(self, event):
+        """完全自绘：透明底 + hover/press 覆盖 + 图标 + 文字 + 焦点环。"""
+        if self.width() <= 0 or self.height() <= 0:
+            return
+        th = materials.palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = self.rect()
+        radius = min(rect.height() / 2.0, px(SHELL_RADIUS['control']))
+
+        # hover/press 反馈色：ink 叠加低 alpha（hover 12 / press 额外 10）。
+        ink = th.get('ink', (255, 255, 255))
+        level = max(self._hover_level, 0.0) * 12 + max(self._press_level, 0.0) * 10
+        alpha = int(round(level))
+        if alpha > 0:
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(ink[0], ink[1], ink[2], alpha))
+            painter.drawRoundedRect(rect, radius, radius)
+
+        # 焦点环：1px DashLine accent，内缩 1px，圆角 px(10)（G14）。
+        if self.hasFocus():
+            focus = QColor(th['accent'])
+            pen = QPen(focus, 1, Qt.DashLine)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(rect.adjusted(1, 1, -1, -1), radius, radius)
+
+        # 文字色：选中 text1，未选中 text2。
+        fg = QColor(th['text1'] if self._selected else th['text2'])
+        painter.setPen(fg)
+        painter.setFont(self.font())
+        icon = self.icon()
+        if self._expanded:
+            margin = px(SHELL_SPACE['xs'])
+            if not icon.isNull():
+                side = px(SHELL_WIDTH['nav_row']) - margin * 2
+                pm = icon.pixmap(side, side)
+                painter.drawPixmap(margin, (self.height() - pm.height()) // 2, pm)
+                text_x = margin + side + px(SHELL_SPACE['xxs'])
+            else:
+                text_x = margin
+            fm = QFontMetrics(self.font())
+            text_rect = QRect(text_x, 0, max(0, self.width() - text_x - margin), self.height())
+            painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft,
+                             fm.elidedText(self._text, Qt.ElideRight, text_rect.width()))
+        else:
+            if not icon.isNull():
+                side = px(SHELL_WIDTH['nav_row']) - px(SHELL_SPACE['sm']) * 2
+                pm = icon.pixmap(side, side)
+                painter.drawPixmap((self.width() - pm.width()) // 2,
+                                   (self.height() - pm.height()) // 2, pm)
 
     def set_expanded(self, expanded: bool):
         self._expanded = bool(expanded)
@@ -59,10 +182,12 @@ class ShellNavItem(QToolButton):
             self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self._apply_font()
         self.updateGeometry()
+        self.update()
 
     def refresh_theme(self):
         self._apply_font()
-        self.style().polish(self)
+        self._animate_level(self._hover_anim, 'hoverLevel', 0.0)
+        self._animate_level(self._press_anim, 'pressLevel', 0.0)
         self.update()
 
 
@@ -94,20 +219,19 @@ class ShellCapsule(QWidget):
         if not animate or reduced_motion() or first:
             self.setGeometry(rect)
             self.show()
-            self.raise_()
             return
         self._anim.setStartValue(self.geometry())
         self._anim.setEndValue(rect)
         self._anim.start()
         self.show()
-        self.raise_()
 
     def paintEvent(self, event):
         if self.width() <= 0 or self.height() <= 0:
             return
         th = materials.palette()
         ar, ag, ab = th['accent_rgb']
-        alpha = 58 if th.get('light') else 74
+        # 项背景已全透明，胶囊提到 dark 84 / light 96 仍不糊字（正文 text1 对比度实测达标）。
+        alpha = 96 if th.get('light') else 84
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         painter.setPen(Qt.NoPen)
@@ -233,15 +357,23 @@ class ShellSideBar(QWidget):
         except (RuntimeError, AttributeError):
             return
         inset = px(SHELL_SPACE['xs'])
+        # 左右内缩统一 inset(8px)：x=8，w=rows.width()-16，高=目标项高(40)。
+        # 旧实现左右各外扩 inset//2(4px) 并兜底 collapsed 宽度，导致胶囊压到分组标题列。
         rect = QRect(
-            max(0, top_left.x() - inset // 2),
+            inset,
             top_left.y(),
-            max(px(SHELL_WIDTH['collapsed']) - inset, self._rows.width() - inset * 2),
+            max(inset, self._rows.width() - inset * 2),
             target.height(),
         )
         self._capsule.move_to(rect, animate=animate)
 
     # ---- 事件 ----
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 首帧显示后 rows 才拿到真实几何：补同步胶囊，避免 set_current 的
+        # QTimer.singleShot(0) 在窗口未 show 时丢首帧导致启动无选中（G01）。
+        self._sync_capsule(animate=False)
+
     def resizeEvent(self, event):
         super().resizeEvent(event)
         # 宽度变化（窗口缩放 / 双态切换）时指示器立即跟随新几何，避免错位。

@@ -14,7 +14,7 @@
 | 代码是否被重写 | `git diff --stat 85910c2 -- ui/ core/ tests/ scripts/` → **空** | 一行没改 |
 | 工作区改动 | `git status --short` → 仅 `M docs/review/shell-review-20261205.md` | 只动了评审文档 |
 | 评审文档 | 21,905 B / 218 行；Critical C1–C8、Improvements I1–I8，六节齐全 | **合格，可入库** |
-| 基线测试 | `temp/pytest_baseline_20261205.txt`：20 failed / 2147 passed / 1 skipped / 5483 subtests，4696.78s | 见第三节定性 |
+| 基线测试 | `temp/pytest_baseline_20261205.txt`：20 failed / 2147 passed / 1 skipped / 5483 subtests（含越界改动，作废）<br>`temp/baseline_clean_85910c2.log`：**21 failed / 2133 passed / 1 skipped / 5483 subtests passed**（3327.86s，纯净 85910c2 代码） | 见第三节 |
 
 **一句话**：WorkBuddy 交的是"评审文档"，不是"重设计的界面"。评审这步按总指令 §4 是做对了，
 但它把"先评审后改码"当成了终点——`ui/` 里 33,098 行只有 400 行（1.2%）是新壳，其余全是旧轨。
@@ -44,31 +44,35 @@
 
 ---
 
-## 三、基线 20 failed 的定性（G16「不低于基线」必须先把这 20 条归类，否则基线无意义）
+## 三、基线 20 failed 的定性（G16「不低于基线」必须先把失败集定死）
 
-### A 组 · 新壳引入，**必须修**（5 条）
+> **复测更正（2026-12-05 16:58）**：`temp/pytest_baseline_20261205.txt` 的 20 failed 是在含越界
+> 改动的工作区测得的，**作废**。已在纯净 85910c2 代码上重测（`temp/baseline_clean_85910c2.log`）：
 
-| 断言 | 归属 | 要求 |
-|---|---|---|
-| `529 not less than or equal to 516 : ui 层未接线中文字面量增加` | `ui/shell/*` 新增中文未走 `tr()` | 新壳文案全部 `tr()`，必要时补 `core/i18n_catalog.py`，基线数回落 ≤516 |
-| `Lists differ: ['工作台', …] != ['Workspace', …]` | `ShellNavItem` 未接语言总线 | 切语言后 8 项全量重翻（`_retranslate_shell_chrome` 要真的生效） |
-| `2 not less than or equal to 1` / `0 not greater than 0`（`test_content_host_has_isolated_glass_island`） | 空玻璃岛 + 玻璃面计数 | G09/G11：无动作时可见玻璃面 = 1，有动作 ≤3 |
-| `9 != 0 : batchBodyScroll (747 vs 756)` ×2（1.75×1024） | ecommerce 批量页横向溢出 9px | W4.5：列表/表格按 `lists-and-tables.md` 收敛，`horizontalScrollBar().maximum()==0` |
+| | 结果 |
+|---|---|
+| 纯净基线 | **21 failed / 2133 passed / 1 skipped / 5483 subtests passed**（3327.86s ≈ 55 min） |
+| 失败用例条目 | 9 个（含子用例共 21 个失败计数） |
+| G16 判据 | 每包全量的**失败集合 ⊆ 本表 9 条**，且不得新增任何新失败条目 |
 
-### B 组 · 旧断言过期，**迁移测试**（3 条）
+9 条清单与归属（A 新壳引入必须修 / B 旧断言过期迁移 / C 需复现定性）：
 
-| 断言 | 原因 | 处理 |
-|---|---|---|
-| `QSize(1000, 680) != QSize(800, 560)` ×2（`test_window_resize`、`test_window_geometry`） | 8f97932 起最小窗口 = 1000×680（R04），旧断言还写 800×560 | 迁移到 `minimumSize()`，保留"最小窗口下动作可达"的原意 |
-| `'1 已匹配' not found in '已匹配 1 · 未匹配 0'` | 文案格式已改 | 断言改按结构/字段，不锁字符串 |
+| # | 用例 | 断言签名 | 组 |
+|---|---|---|---|
+| 1 | `test_i18n_ratchet::test_raw_cjk_literals_under_baseline` | `524 not less than or equal to 516` | **A** |
+| 2 | `test_language_switch::test_switch_to_english_applies_everywhere` | `['工作台', …] != ['Workspace', …]`（8 个导航项不翻） | **A** |
+| 3 | `test_history_cleanup_ui::test_select_all_coordinates_count_only_eligible_rows…` | `GlassSurface is not SelectionCheckBox`（点击坐标被新内容宿主的 GlassSurface 命中） | **A**（待复现确认） |
+| 4 | `test_responsive_layout::test_minimum_window_and_large_zoom_preserve_wrapped_actions` | `QSize(1000,680) != QSize(960,600)` | **B** |
+| 5 | `test_window_geometry::test_tiny_work_area_preserves_minimum_size_and_centers_overflow` | `QSize(1000,680) != QSize(800,560)` | **B** |
+| 6 | `test_window_resize::test_minimum_size_remains_800_by_560_at_large_interface_scale` | `1000 != 800` | **B** |
+| 7 | `test_settings_repository_sync::test_default_is_empty_and_source_uses_project_root…` | `'1 已匹配' not found in '已匹配 1 · 未匹配 0'` | **B** |
+| 8 | `test_window_backdrop::test_drag_preserves_opacity_frame_and_eight_direction_hit_testing` | `0 != 11` 等 | **C** |
+| 9 | `test_workspace_dashboard::test_summary_counts_follow_task_and_output_changes` | `15 != 627` | **C** |
 
-### C 组 · 需复现定性（其余 subfail）
+历史口径「1256 通过 / 1 跳过」已不适用：半年新增用例多、壳改动从未跑过全量。
+A 组 3 条必须在 W1 内清掉；B 组 4 条随 W5 测试迁移一起改；C 组 2 条要求执行方
+给「复现命令 + 根因 + 归属」，**不许 skip**。
 
-`'compact' != 'stacked'`（设置页窄档）、`True is not false`、`0 != 11`、`15 != 627`（工作台统计）、
-`window_backdrop` 拖动项。要求 WorkBuddy 逐条给"复现命令 + 根因 + 归属"，**不许直接 skip**。
-
-> 历史口径是「1256 通过 / 1 跳过」，现在 2147 passed / 20 failed，说明这半年新增用例很多且壳改动
-> 没跑全量。这 20 条必须在 W1 之前定性完毕，之后每包回归不得高于本包开工时的失败集合。
 
 ---
 

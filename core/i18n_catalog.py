@@ -1106,4 +1106,9 @@ EN.update({
     '当前模型': 'Current model',
     '版本': 'Version',
     '当前软件版本': 'Current application version',
+    # W1.1：外壳日志/tooltip 文案接线，避免英文模式残留中文。
+    '未捕获异常已拦截：': 'Uncaught exception intercepted: ',
+    '；现场文件：': '; scene file: ',
+    'logs 目录': 'logs directory',
+    '窗口玻璃后端：': 'Window glass backend: ',
 })
