@@ -285,6 +285,19 @@ class ShellSkeletonTests(unittest.TestCase):
         self.assertEqual(toggle.accessibleName(), tr('收起侧栏'))
         toggle.click()
         self.assertEqual(signals, [1])
+        # 审核 12-07 补齐 ①：logo 用真实品牌位图（非空），非纯色圆占位。
+        self.assertFalse(brand._logo.isNull())
+        self.assertGreater(brand._logo.width(), 0)
+        # ②：品牌行本体读屏名 + 短名 QLabel 可达。
+        self.assertEqual(brand.accessibleName(), 'LIN AIGC')
+        self.assertEqual(brand._name.text(), 'LIN AIGC')
+        # ③：折叠态 logo(y=4..24) 与按钮(y=28..56) 不重叠。
+        brand.set_expanded(False)
+        lx, ly = brand._logo_geometry
+        self.assertLessEqual(ly + brand._logo_h_collapsed, toggle.y())
+        # ④：标题栏折叠入口默认隐藏（折叠只留品牌区一个）。
+        title = ShellTitleBar('设置')
+        self.assertTrue(title.menu_button.isHidden())
 
     def test_w12_fold_animation_midpoint_and_rapid_click(self):
         """W1.2：260ms 双宽度动画 T+130ms 处宽度严格在 (64,240)；连点 20 次终态正确。"""

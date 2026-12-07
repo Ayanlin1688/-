@@ -37,6 +37,9 @@ class ShellTitleBar(QWidget):
         self.menu_button.setCursor(Qt.PointingHandCursor)
         self.menu_button.setMinimumSize(px(HIT_MIN), px(HIT_MIN))
         self.menu_button.clicked.connect(self.toggleRequested)
+        # W1.7 补齐 12-07：折叠入口只留侧栏品牌区一个；标题栏按钮保留对象
+        # （测试契约与 tooltip），默认隐藏，避免展开态出现两个折叠入口。
+        self.menu_button.hide()
         lay.addWidget(self.menu_button)
 
         self.title_label = QLabel(title, self)
