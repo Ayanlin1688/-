@@ -6,10 +6,14 @@ from ..responsive import CoalescedCall, ContentHeight, WrapLayout
 from ..tokens import logical_width, px
 from qfluentwidgets import (
     CheckBox, ComboBox, ComboBoxSettingCard, FluentIcon as FIF, LineEdit,
-    OptionsConfigItem, OptionsValidator, PushButton, SettingCard, SettingCardGroup,
+    OptionsConfigItem, OptionsValidator, PushButton, SettingCard,
     SegmentedWidget, SpinBox, SwitchSettingCard, CaptionLabel, TitleLabel,
     TransparentToolButton, ScrollArea, SwitchButton, TimePicker, InfoBar, InfoBarIcon, InfoBarPosition,
 )
+from ..shell.settings_group import SettingsCardGroup
+from ..shell.settings_subnav import SettingsSubNav
+from ..shell.pane_stack import PaneStack
+from ..motion import reduced_motion
 from ..components.custom_widgets import make_card
 from ..widgets.workspace_surface import label
 from ..widgets.status_dot import Dot, dot_icon
@@ -332,7 +336,7 @@ class SettingsPage(QWidget):
         self._page_buttons = {}
         self._station_nav_buttons = {}
         self._station_page_key_fields = {}
-        self.page_stack = QStackedWidget()
+        self.page_stack = PaneStack()  # W4.6：切换 180ms 淡变（继承 QStackedWidget，接口兼容）
         # —— 设置各分类页 ——
         self.root = self._make_page('api')
         self._page_title(self.root, '当前线路', '地址已内置，无需填写')
@@ -391,7 +395,8 @@ class SettingsPage(QWidget):
         # 保留旧 coalescer 供外部 introspect/stop_timers，但真正切档同步执行，
         # 不依赖定时器：验收脚本会 stop_timers 后立即读几何。
         self._responsive_layout = CoalescedCall(self, self._apply_settings_responsive, 60)
-        self._switch_page('api', highlight=True)
+        # W4.6：恢复上次窗格（HIG settings.md › Restore the most recently viewed pane）。
+        self._restore_last_pane()
         self.pool_timer = QTimer(self)
         self.pool_timer.setInterval(1000)
         self.pool_timer.timeout.connect(self.refresh_pool_state)
@@ -403,7 +408,7 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------
     # 响应式：窄档上下堆叠（分类栏折到内容上方）
     # ------------------------------------------------------------------
-    SETTINGS_NARROW_LOGICAL_WIDTH = 1160  # 与 MainWindow._apply_responsive_window 同一断点
+    SETTINGS_NARROW_LOGICAL_WIDTH = 1200  # W4.6：<1200 子导航折为顶部横向标签条（HIG layout / R04）
     RAIL_NARROW_HEIGHT = 56
 
     def _settings_narrow_target(self):
@@ -423,14 +428,10 @@ class SettingsPage(QWidget):
         self._settings_narrow = target
         self._narrow_layout = target  # 兼容旧属性名
         shell = self._settings_shell_layout
-        rail_layout = self.rail.layout()
+        # W4.6：子导航方向由 SettingsSubNav 自管理（vertical/horizontal 可断言）。
+        self.rail.set_orientation('horizontal' if target else 'vertical')
+        shell.setDirection(QBoxLayout.TopToBottom if target else QBoxLayout.LeftToRight)
         if target:
-            shell.setDirection(QBoxLayout.TopToBottom)
-            rail_layout.setDirection(QBoxLayout.LeftToRight)
-            rail_layout.setContentsMargins(px(12), px(6), px(12), px(6))
-            rail_layout.setSpacing(px(6))
-            for head in getattr(self, '_rail_heads', ()):
-                head.setVisible(False)
             # 横向溢出交给滚动条，最小宽度归零，避免撑大内容页。
             self.rail_scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
             self.rail_scroll.setMinimumWidth(0)
@@ -439,26 +440,17 @@ class SettingsPage(QWidget):
             self.rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
             self.rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         else:
-            shell.setDirection(QBoxLayout.LeftToRight)
-            rail_layout.setDirection(QBoxLayout.TopToBottom)
-            rail_layout.setContentsMargins(18, 24, 16, 28)
-            rail_layout.setSpacing(5)
-            for head in getattr(self, '_rail_heads', ()):
-                head.setVisible(True)
             self.rail_scroll.setSizePolicy(self._rail_wide_policy)
             self.rail_scroll.setFixedWidth(px(196))
             self.rail_scroll.setMinimumHeight(0)
             self.rail_scroll.setMaximumHeight(16777215)
             self.rail_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
             self.rail_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self._apply_rail_style()
         self.rail_scroll.updateGeometry()
         self.page_stack.updateGeometry()
         self.updateGeometry()
         shell.invalidate()
         shell.activate()
-        rail_layout.invalidate()
-        rail_layout.activate()
         self.update()
 
     def apply_responsive_layout(self, narrow=None):
@@ -477,7 +469,7 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------
     def _make_page(self, key):
         content = QWidget(); content.setObjectName('settingsContent')
-        layout = QVBoxLayout(content); layout.setContentsMargins(34, 26, 34, 42); layout.setSpacing(20)
+        layout = QVBoxLayout(content); layout.setContentsMargins(34, 26, 34, 42); layout.setSpacing(px(24))
         area = ScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QScrollArea.NoFrame)
         area.setWidget(content)
         try:
@@ -503,12 +495,26 @@ class SettingsPage(QWidget):
             return self._page_order[index]
         return 'api'
 
-    def _switch_page(self, key, highlight=True):
+    def _switch_page(self, key, highlight=True, persist=True):
         if key not in self._page_order:
             return
         self.page_stack.setCurrentIndex(self._page_order.index(key))
         if highlight:
             self._highlight_rail(key)
+        if persist:
+            # HIG settings.md › Restore the most recently viewed pane：记住上次窗格。
+            try:
+                self.config_manager.update(('appearance', 'settings_pane'), key)
+            except Exception:
+                pass
+
+    def _restore_last_pane(self):
+        """回到上次查看的设置窗格；无记录时保持默认 api 页（兼容既有断言）。"""
+        key = self.config_manager.config.get('appearance', {}).get('settings_pane', 'api')
+        if key not in self._page_order:
+            key = 'api'
+        self._switch_page(key, highlight=True, persist=False)
+        return key
 
     def show_center(self):
         """用户点击主导航「设置」时优先进入高保真设置中心。"""
@@ -516,6 +522,15 @@ class SettingsPage(QWidget):
 
     def _highlight_rail(self, key):
         button = self._page_buttons.get(key)
+        # W4.6：程序化切换同步子导航的 checked 语义与滑动胶囊（阻塞信号避免回环跳转）。
+        rail = getattr(self, 'rail', None)
+        label = self._key_to_label.get(key) if hasattr(self, '_key_to_label') else None
+        if isinstance(rail, SettingsSubNav) and label:
+            try:
+                rail.blockSignals(True)
+                rail.set_checked(label, animate=not reduced_motion())
+            finally:
+                rail.blockSignals(False)
         candidates = list(getattr(self, '_rail_buttons', {}).values())
         overview = getattr(self, '_page_buttons', {}).get('overview')
         if overview is not None:
@@ -541,8 +556,7 @@ class SettingsPage(QWidget):
         return None
 
     def _group(self, title):
-        group = SettingCardGroup(tr(title))
-        group.cardLayout.setSpacing(24)
+        group = SettingsCardGroup(tr(title))
         self.root.addWidget(group)
         self.groups.append(group)
         return group
@@ -775,91 +789,69 @@ class SettingsPage(QWidget):
     # 左侧分类导航（滚动锚点）
     # ------------------------------------------------------------------
     def _build_rail(self):
-        rail = QWidget(); rail.setObjectName('settingsRail')
+        """W4.6：SettingsSubNav（surface.card.subtle / r=12 / 复用 R16 滑动指示器）。
+
+        旧契约全兼容：``self.rail``、``_rail_buttons``（中文文本→按钮）、
+        ``_page_buttons``（英文 key→按钮）、``_rail_heads``（分组标题）、
+        按钮 ``railActive`` 属性与点击跳转。
+        """
+        rail = SettingsSubNav()
+        rail.setObjectName('settingsRail')
         self._rail = rail
         self._rail_heads = []
-        self._apply_rail_style()
-        from ..materials import register_theme_callback
-        register_theme_callback(self._refresh_rail_style)
-        layout = QVBoxLayout(rail); layout.setContentsMargins(18, 24, 16, 28); layout.setSpacing(5)
-        self._rail_layout = layout
         self._rail_buttons = {}
         self._page_buttons = {}
+        self._key_to_label = {}
+        self._label_to_key = {}
 
         def add_entry(text, key):
-            button = QPushButton(tr(text))
-            button.setCursor(Qt.PointingHandCursor)
-            button.setMinimumHeight(32)
-            button.clicked.connect(lambda checked=False, k=key, b=button: self._jump_to_group(k, b))
-            layout.addWidget(button)
+            button = rail.add_entry(text, text)  # subnav key = 中文显示文本
             self._rail_buttons[text] = button
             self._page_buttons[key] = button
+            self._key_to_label[key] = text
+            self._label_to_key[text] = key
             return button
 
         def add_head(text):
-            head = CaptionLabel(tr(text))
-            from ..materials import palette
-            head.setStyleSheet(f'color:{palette()["text3"]}; font-size:11px; letter-spacing:0.08em; padding-left:6px;')
-            self._rail_heads.append(head)
-            layout.addWidget(head); layout.addSpacing(4)
+            self._rail_heads.append(rail.add_header(text))
 
-        # 总览入口：不属于旧版分类键集合，因此不写入 _rail_buttons（兼容既有测试）。
-        overview = QPushButton(tr('设置中心'))
-        overview.setObjectName('settingsOverviewEntry')
-        overview.setCursor(Qt.PointingHandCursor)
-        overview.setMinimumHeight(px(36))
-        overview.clicked.connect(lambda checked=False, b=overview: self._jump_to_group('overview', b))
-        layout.addWidget(overview)
-        layout.addSpacing(px(10))
+        # 总览入口（兼容：不写入 _rail_buttons，只写 _page_buttons）。
+        overview = rail.add_entry(tr('设置中心'), tr('设置中心'))
         self._page_buttons['overview'] = overview
+        self._key_to_label['overview'] = tr('设置中心')
+        self._label_to_key[tr('设置中心')] = 'overview'
         # —— 账号与许可 ——
         add_head('账号与许可')
         add_entry('许可与激活', 'license')
-        layout.addSpacing(16)
         # —— 外观 ——
         add_head('外观')
         add_entry('外观与语言', 'appearance')
-        layout.addSpacing(16)
         # —— 模型与生成 ——
         add_head('模型与生成')
         add_entry('模型池', 'pool')
         add_entry('默认参数', 'defaults')
-        layout.addSpacing(16)
-        # —— 网络与数据：中转站管理 + 每站一条 + 当前线路 + GitHub 同步 ——
+        # —— 网络与数据 ——
         add_head('网络与数据')
         add_entry('当前线路', 'api')
         add_entry('GitHub 同步', 'sync')
-        layout.addSpacing(16)
         # —— 高级 ——
         add_head('高级')
         add_entry('任务策略', 'task')
         add_entry('定时执行', 'schedule')
-        layout.addStretch(1)
+        rail.itemChecked.connect(self._on_subnav_checked)
         return rail
 
+    def _on_subnav_checked(self, label):
+        """子导航点击 → 跳到对应 pane（label 为中文文本）。"""
+        key = self._label_to_key.get(label)
+        if key:
+            self._jump_to_group(key, self._page_buttons.get(key))
+
     def _apply_rail_style(self):
-        from ..materials import is_light, palette, rgba
-        from ..tokens import RADIUS
+        """W4.6：容器与按钮由 SettingsSubNav 自绘并自行响应主题回调；
+        这里只保留分组标题的旧 QSS 兼容（test 读 CaptionLabel 文本，不读样式）。"""
+        from ..materials import palette
         th = palette()
-        ar, ag, ab = th['accent_rgb']
-        hover_bg = 'rgba(15,26,52,0.06)' if is_light() else 'rgba(255,255,255,0.06)'
-        active_text = th['accent'] if is_light() else '#FFFFFF'
-        if getattr(self, '_narrow_layout', False):
-            # 窄档：分类条在内容上方，分隔线走底边。
-            edge = f'border-bottom:1px solid {rgba(th["border"])};'
-            padding = 'padding:7px 12px;'
-            align = 'text-align:center;'
-        else:
-            edge = f'border-right:1px solid {rgba(th["border"])};'
-            padding = 'padding:10px 14px;'
-            align = 'text-align:left;'
-        self._rail.setStyleSheet(
-            f'#settingsRail {{background:transparent; {edge}}}'
-            f'#settingsRail QPushButton {{border:0; border-radius:{RADIUS["control"]}px; {align} {padding}'
-            f' color:{th["text2"]}; font-size:13px; background:transparent;}}'
-            f'#settingsRail QPushButton:hover {{background:{hover_bg}; color:{th["text1"]};}}'
-            f'#settingsRail QPushButton[railActive="true"] {{background:rgba({ar},{ag},{ab},0.14); color:{active_text}; font-weight:600;}}'
-        )
         for head in getattr(self, '_rail_heads', ()):
             try:
                 head.setStyleSheet(f'color:{th["text3"]}; font-size:11px; letter-spacing:0.08em; padding-left:6px;')
@@ -1086,7 +1078,7 @@ class SettingsPage(QWidget):
         buttons.addWidget(self.add_station_button); buttons.addWidget(self.add_deepseek_button)
         buttons.addWidget(self.capture_station_button); buttons.addStretch(1)
         layout.addLayout(buttons)
-        group.addSettingCard(card)
+        group.addWidget(card)
         card._content_height = ContentHeight(card)
         self.station_rows = []
         self._editing_station_id = ''
@@ -1401,7 +1393,7 @@ class SettingsPage(QWidget):
             self._api_upload_url_hint = hint
             self._api_upload_url_hint_layout = column
         card = CustomSettingCard(tr(title), host, FIF.LINK)
-        group.addSettingCard(card)
+        group.addWidget(card)
         if column is not None:
             self._upload_url_hint_cards = getattr(self, '_upload_url_hint_cards', {})
             self._upload_url_hint_cards[edit] = card
@@ -1419,7 +1411,7 @@ class SettingsPage(QWidget):
         # selected item even when the setting card's cached ConfigItem is unchanged.
         card.comboBox.currentIndexChanged.connect(
             lambda index: self.config_manager.update(path, card.comboBox.itemData(index)) if index >= 0 else None)
-        group.addSettingCard(card)
+        group.addWidget(card)
         return card.comboBox
 
     def _spin(self, group, title, path, low, high):
@@ -1429,7 +1421,7 @@ class SettingsPage(QWidget):
         control.setMinimumWidth(120)
         control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         control.valueChanged.connect(lambda v: self.config_manager.update(path, v))
-        group.addSettingCard(CustomSettingCard(tr(title), control))
+        group.addWidget(CustomSettingCard(tr(title), control))
         return control
 
     def _model_combo(self, group, title, path, automatic=False):
@@ -1438,14 +1430,14 @@ class SettingsPage(QWidget):
         combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         combo.set_models(catalog_snapshot(self.config_manager), self._value(path), automatic=automatic)
         combo.currentTextChanged.connect(lambda model: self.config_manager.update(path, model))
-        group.addSettingCard(CustomSettingCard(tr(title), combo))
+        group.addWidget(CustomSettingCard(tr(title), combo))
         return combo
 
     def _switch(self, group, title, path, icon=FIF.SETTING):
         card = StudioSwitchSettingCard(icon, tr(title))
         card.setChecked(self._value(path))
         card.checkedChanged.connect(lambda v: self.config_manager.update(path, bool(v)))
-        group.addSettingCard(card)
+        group.addWidget(card)
         return card
 
     def _build_api(self):
@@ -1453,7 +1445,7 @@ class SettingsPage(QWidget):
         self.api_group = group
         status = CaptionLabel(tr('内置中转站 · aigcjiance  ·  已内置  ·  视频 / 文本 / 生图'))
         status.setWordWrap(True)
-        group.addSettingCard(CustomSettingCard(tr('线路状态'), status, FIF.LINK))
+        group.addWidget(CustomSettingCard(tr('线路状态'), status, FIF.LINK))
         self.api_key = self._line(group, "API Key", ("api", "api_key"), True)
         self.api_key.textChanged.connect(lambda *_: self.api_credentials_changed.emit())
         self._refresh_api_group_title()
@@ -1468,7 +1460,7 @@ class SettingsPage(QWidget):
         self.sync_models_button = PushButton(FIF.SYNC, tr('同步上游模型'))
         row.addWidget(self.last_model_sync, 1)
         row.addWidget(self.sync_models_button)
-        group.addSettingCard(CustomSettingCard(tr('上游模型目录'), host, FIF.SYNC))
+        group.addWidget(CustomSettingCard(tr('上游模型目录'), host, FIF.SYNC))
         diag_host = QWidget()
         diag_row = WrapLayout(diag_host)
         diag_row.setContentsMargins(0, 0, 0, 0)
@@ -1478,7 +1470,7 @@ class SettingsPage(QWidget):
         self.diagnostics_button.clicked.connect(self._export_diagnostics)
         diag_row.addWidget(self.diagnostics_hint, 1)
         diag_row.addWidget(self.diagnostics_button)
-        group.addSettingCard(CustomSettingCard(tr('诊断包'), diag_host, FIF.SAVE))
+        group.addWidget(CustomSettingCard(tr('诊断包'), diag_host, FIF.SAVE))
 
     def _build_routing_cards(self, group):
         self.routing_combos = {}
@@ -1504,7 +1496,7 @@ class SettingsPage(QWidget):
             row.addWidget(combo, 1)
             row.addWidget(test)
             self.routing_test_buttons[capability] = test
-            group.addSettingCard(CustomSettingCard(title, host, FIF.LINK))
+            group.addWidget(CustomSettingCard(title, host, FIF.LINK))
         self._refresh_routing_options()
 
     def _test_routing_line(self, capability, button):
@@ -1954,7 +1946,7 @@ class SettingsPage(QWidget):
             page = QWidget()
             page_layout = QVBoxLayout(page)
             page_layout.setContentsMargins(0, 0, 0, 0)
-            section = SettingCardGroup(tr(title), page)
+            section = SettingsCardGroup(tr(title), page)
             self.pool_sections[kind] = section
             enabled = self._switch(section, '启用模型池' if kind == 'video' else tr('启用模型池'),
                                    (config_key, 'enabled'), FIF.SYNC)
@@ -1996,7 +1988,7 @@ class SettingsPage(QWidget):
             layout.addWidget(add_model, 0, Qt.AlignLeft)
             card.setFixedHeight(layout.sizeHint().height())
             card._content_height = ContentHeight(card)
-            section.addSettingCard(card)
+            section.addWidget(card)
             page_layout.addWidget(section)
             page_layout.addStretch(1)
             self.pool_stack.addWidget(page)
@@ -2011,7 +2003,7 @@ class SettingsPage(QWidget):
         self.pool_category_card = CustomSettingCard('', host, FIF.LIBRARY)
         self.pool_category_card.iconLabel.hide()
         self.pool_category_card.iconLabel.setFixedSize(0, 0)
-        self.pool_group.addSettingCard(self.pool_category_card)
+        self.pool_group.addWidget(self.pool_category_card)
         self.pool_tabs.setCurrentItem('video')
         self._pool_tab_changed('video')
 
@@ -2138,7 +2130,7 @@ class SettingsPage(QWidget):
         row.addWidget(self.ui_scale)
         row.addWidget(self.ui_scale_status, 1)
         self.ui_scale_card = CustomSettingCard(tr('界面缩放'), host)
-        group.addSettingCard(self.ui_scale_card)
+        group.addWidget(self.ui_scale_card)
         self.ui_scale.currentIndexChanged.connect(self._ui_scale_changed)
         self.blur = self._switch(group, "高斯模糊玻璃", ("appearance", "blur"), FIF.CLOUD)
         self.blur.setToolTip(tr("开启后窗口叠加系统亚克力模糊（由系统合成器提供，部分环境可能不可用）"))
@@ -2285,12 +2277,12 @@ class SettingsPage(QWidget):
             column.setMaximumWidth(16777215)
             column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.schedule_time.setTime(QTime.fromString(self._value(('schedule', 'time')), 'HH:mm'))
-        group.addSettingCard(CustomSettingCard(tr('定时开始时间'), self.schedule_time, FIF.HISTORY))
+        group.addWidget(CustomSettingCard(tr('定时开始时间'), self.schedule_time, FIF.HISTORY))
         self.schedule_mode = self._combo(group, '执行模式', ('schedule', 'mode'), ['once', 'daily'], ['仅一次', '每天重复'])
         self.schedule_after = self._combo(group, '定时队列全部结束后', ('schedule', 'after_finish'), ['keep', 'close'], ['保持运行', '自动关闭软件'])
         self.current_time = CaptionLabel(tr('当前时间：正在读取'))
         self.current_time.setWordWrap(True)
-        group.addSettingCard(CustomSettingCard(tr('当前时间 / 网络校时'), self.current_time, FIF.HISTORY))
+        group.addWidget(CustomSettingCard(tr('当前时间 / 网络校时'), self.current_time, FIF.HISTORY))
         self.schedule_enabled.checkedChanged.connect(lambda *_: self.schedule_changed.emit())
         self.schedule_time.timeChanged.connect(self._schedule_time_changed)
         self.schedule_mode.currentIndexChanged.connect(lambda *_: self.schedule_changed.emit())
@@ -2339,7 +2331,7 @@ class SettingsPage(QWidget):
         self.sync_button.clicked.connect(self.sync_github)
         layout.addWidget(self.sync_button, 0, Qt.AlignRight)
         self.repo_sync_card = RepositorySyncSettingCard(controls)
-        group.addSettingCard(self.repo_sync_card)
+        group.addWidget(self.repo_sync_card)
         self._repository_status(
             tr('目录尚未校验；选择文件夹后或同步前自动校验main分支与origin。')
             if self._sync_repo_root() else tr('请先在设置→GitHub同步选择本地项目Git根目录'))
@@ -2770,6 +2762,14 @@ class SettingsPage(QWidget):
                 self.page_header.set_caption(tr('把常用外观与任务偏好调成你喜欢的样子'))
             if hasattr(self, 'save_center_button'):
                 self.save_center_button.setText(tr('保存更改'))
+            # W4.6：子导航条目/分组头随语言切换重翻（SettingsSubNav 自绘不进 retranslate_tree）。
+            rail = getattr(self, 'rail', None)
+            if isinstance(rail, SettingsSubNav):
+                for label in list(getattr(self, '_label_to_key', {})):
+                    rail.set_entry_text(label, tr(label))
+                for head, src in zip(getattr(self, '_rail_heads', ()),
+                                     ('账号与许可', '外观', '模型与生成', '网络与数据', '高级')):
+                    head.setText(tr(src))
         except Exception:
             pass
 

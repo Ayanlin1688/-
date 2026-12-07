@@ -126,6 +126,15 @@ def theme_tile(parent, theme_id: str, title: str, subtitle: str, preview: str,
     layout.addWidget(title_label)
     layout.addWidget(subtitle_label)
     layout.addStretch(1)
+    # W4.6：选中态右上 ✓ 角标（选中时显示）。
+    check = QLabel('✓', tile)
+    check.setObjectName('themeTileCheck')
+    check.setFixedSize(px(24), px(24))
+    check.setAlignment(Qt.AlignCenter)
+    check.setStyleSheet('color:%s; font-size:%dpx; font-weight:700; background:transparent;'
+                        % (c['accent'], 16))
+    check.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+    tile._theme_check = check
     select_theme_tile(tile, selected)
     tile.mousePressEvent = lambda event, t=tile: t.clicked.emit()
     # QFrame has no clicked signal; install a small dynamic signal holder instead.
@@ -138,6 +147,19 @@ def theme_tile(parent, theme_id: str, title: str, subtitle: str, preview: str,
         tile._clicked_holder = _Holder(tile)
         tile.clicked = tile._clicked_holder.clicked
     tile.mousePressEvent = lambda event, t=tile: t.clicked.emit()
+    # W4.6：卡片尺寸变化时把 ✓ 角标重新定位到右上角。
+    _orig_resize = tile.resizeEvent
+
+    def _theme_tile_resize(event, t=tile):
+        check = getattr(t, '_theme_check', None)
+        if check is not None:
+            check.move(t.width() - check.width() - px(8), px(6))
+        try:
+            _orig_resize(event)
+        except TypeError:
+            pass
+
+    tile.resizeEvent = _theme_tile_resize
     # 现代卡片质感：hover 轻微抬升 + 投影加深，强化可点击反馈。
     tile._hi_motion = WidgetMotion(tile, card=True)
     return tile
@@ -156,6 +178,11 @@ def select_theme_tile(tile: QFrame, selected: bool) -> None:
         '#%s:hover {border:2px solid %s; background:%s;}'
         % (name, c['surface'], border, px(16),
            name, hover_border, hover_bg))
+    # W4.6：✓ 角标随选中态显示、定位在卡片右上角。
+    check = getattr(tile, '_theme_check', None)
+    if check is not None:
+        check.setVisible(bool(selected))
+        check.move(tile.width() - check.width() - px(8), px(6))
 
 
 def accent_orb(parent, color: str, tooltip: str, selected: bool = False) -> QPushButton:
