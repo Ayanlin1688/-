@@ -403,6 +403,9 @@ EN = {
     '已有 task_id 时仅查询并下载，不重新创建任务': 'Queries and downloads the existing task_id; never recreates the task',
     '最近完成': 'Recently completed',
     '暂无完成的视频': 'No completed videos yet',
+    '完成的任务会显示在这里，可选择目录开始新的生成': 'Completed tasks appear here; pick a folder to start a new generation',
+    '选择目录开始生成': 'Pick a folder to start',
+    '集中管理生成任务、素材目录与运行状态': 'Manage generation tasks, asset folders and run status',
     '打开': 'Open',
     # 图片查看器（批次4）
     '点击放大；空闲时拖动调整顺序': 'Click to zoom; drag to reorder when idle',

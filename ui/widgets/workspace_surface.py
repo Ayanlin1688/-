@@ -143,7 +143,8 @@ class WorkspaceCard(CardWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setProperty('studioStyled', True)
-        self.setBorderRadius(12)
+        # W4/R02：surface.card = 16px 圆角 + 1px 高光 + 无 blur + 0 8px 24px 环境阴影。
+        self.setBorderRadius(16)
         self._hover = False
         self._tint = None
 
@@ -159,24 +160,21 @@ class WorkspaceCard(CardWidget):
         self._hover = False; self.update(); super().leaveEvent(event)
 
     def paintEvent(self, event):
+        """surface.card：16 圆角、1px 上缘高光、无 blur/sheen，环境阴影交给卡片外框。"""
         from ..materials import ink, surface_fill, is_light
         painter = QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        radius = 16
         painter.setPen(QPen(ink(58 if self._hover else 30), 1))
         painter.setBrush(surface_fill(.6 if self._hover else 0))
-        painter.drawRoundedRect(rect, 12, 12)
-        # 玻璃顶部内发光：只在上缘画 1px 低透明度亮线。
-        glow = QLinearGradient(rect.topLeft(), rect.topRight())
-        glow.setColorAt(0, QColor(255, 255, 255, 0))
-        glow.setColorAt(.5, QColor(255, 255, 255, 175 if is_light() else 48))
-        glow.setColorAt(1, QColor(255, 255, 255, 0))
-        painter.setPen(QPen(glow, 1)); painter.drawLine(QPointF(rect.left()+14, rect.top()+1), QPointF(rect.right()-14, rect.top()+1))
-        sheen = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        sheen.setColorAt(0, QColor(150, 174, 218, 8)); sheen.setColorAt(1, QColor(150, 174, 218, 0))
-        painter.setBrush(sheen); painter.setPen(Qt.NoPen); painter.drawRoundedRect(rect, 12, 12)
+        painter.drawRoundedRect(rect, radius, radius)
+        # 1px 上缘高光（无整圈霓虹、无 blur 渐变）。
+        glow = QColor(255, 255, 255, 175 if is_light() else 48)
+        painter.setPen(QPen(glow, 1))
+        painter.drawLine(QPointF(rect.left() + 14, rect.top() + 1), QPointF(rect.right() - 14, rect.top() + 1))
         if self._tint is not None:
             painter.setBrush(self._tint); painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(rect, 12, 12)
+            painter.drawRoundedRect(rect, radius, radius)
 
 
 class BreathingDot(StatusDot):

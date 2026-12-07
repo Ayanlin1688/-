@@ -4,10 +4,11 @@ from ..file_actions import open_local
 from core.i18n import tr
 
 from PyQt5.QtWidgets import QListWidget, QListWidgetItem, QVBoxLayout, QWidget, QHBoxLayout, QSizePolicy
-from PyQt5.QtCore import Qt
+from PyQt5.QtCore import Qt, pyqtSignal
 
-from qfluentwidgets import FluentIcon as FIF, TransparentToolButton, IconWidget
+from qfluentwidgets import FluentIcon as FIF, TransparentToolButton, IconWidget, PushButton
 from ..components.custom_widgets import CaptionLabel, StrongBodyLabel
+from ..tokens import px
 
 
 class RecentCompletedRow(QWidget):
@@ -38,6 +39,8 @@ class RecentCompletedRow(QWidget):
 
 
 class RecentCompletedPanel(QWidget):
+    action_requested = pyqtSignal()
+
     def __init__(self, log_callback, parent=None) -> None:
         super().__init__(parent)
         self.log_callback = log_callback
@@ -53,11 +56,21 @@ class RecentCompletedPanel(QWidget):
         self.empty_state.setObjectName('recentEmptyState')
         empty = QVBoxLayout(self.empty_state)
         empty.setContentsMargins(0, 0, 0, 0)
+        empty.setSpacing(10)
         empty.addStretch(1)
         icon = IconWidget(FIF.VIDEO); icon.setFixedSize(38, 38)
         empty.addWidget(icon, 0, Qt.AlignHCenter)
-        self.empty_label = CaptionLabel(tr('暂无完成的视频')); self.empty_label.setAlignment(Qt.AlignCenter); self.empty_label.setWordWrap(True)
+        # W4 空态四件套：图标 + 中文标题 + 中文说明 + ≥32px 主操作按钮。
+        self.empty_label = StrongBodyLabel(tr('暂无完成的视频'))
+        self.empty_label.setAlignment(Qt.AlignCenter); self.empty_label.setWordWrap(True)
         empty.addWidget(self.empty_label)
+        self.empty_hint = CaptionLabel(tr('完成的任务会显示在这里，可选择目录开始新的生成'))
+        self.empty_hint.setAlignment(Qt.AlignCenter); self.empty_hint.setWordWrap(True)
+        empty.addWidget(self.empty_hint)
+        self.empty_action = PushButton(FIF.FOLDER, tr('选择目录开始生成'))
+        self.empty_action.setMinimumHeight(px(32))
+        self.empty_action.clicked.connect(lambda: self.action_requested.emit())
+        empty.addWidget(self.empty_action, 0, Qt.AlignHCenter)
         empty.addStretch(1)
         root.addWidget(self.empty_state, 1)
         self.update_history([])
@@ -111,6 +124,8 @@ class RecentCompletedPanel(QWidget):
         try:
             self.heading.setText(tr("最近完成"))
             self.empty_label.setText(tr('暂无完成的视频'))
+            self.empty_hint.setText(tr('完成的任务会显示在这里，可选择目录开始新的生成'))
+            self.empty_action.setText(tr('选择目录开始生成'))
             for index in range(self.list.count()):
                 row = self.list.itemWidget(self.list.item(index))
                 if row is not None and hasattr(row, 'retranslate_ui'):

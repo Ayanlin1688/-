@@ -91,5 +91,35 @@ class DesignTokenTests(unittest.TestCase):
         self.assertEqual(offenders, [], f'单文件颜色字面量过多：{offenders}')
 
 
+class SemanticContrastAuditTests(unittest.TestCase):
+    """W4/R06：统计卡四语义色对当前主题卡片底色正文对比度 ≥ 4.5:1。
+
+    逐主题逐色实测、逐张打印数字，防止浅色/暖色主题回潮到不足 4.5 的硬编码色。
+    """
+
+    def test_all_themes_four_semantic_colors_meet_45(self):
+        from ui import materials
+
+        saved = materials.THEME_ID
+        rows = []
+        try:
+            for theme_id in materials.THEMES:
+                materials.apply_theme_tokens(theme_id)
+                bg = materials._card_bg_rgb()
+                for name, rgb in materials.semantic_colors():
+                    ratio = materials.contrast_ratio(rgb, bg)
+                    rows.append((theme_id, name, ratio))
+                    self.assertGreaterEqual(
+                        ratio, 4.5,
+                        f'{theme_id}/{name} 对比度 {ratio:.3f} < 4.5（fg={rgb}, bg={bg})')
+        finally:
+            materials.apply_theme_tokens(saved)
+
+        # 逐张给数字（审核要求「逐张给对比度数字」）。
+        for theme_id, name, ratio in rows:
+            print(f'CONTRAST {theme_id:9s} {name:10s} {ratio:.3f}:1')
+        self.assertEqual(len(rows), 10 * 4, '应覆盖 10 套主题 × 4 语义色')
+
+
 if __name__ == '__main__':
     unittest.main()

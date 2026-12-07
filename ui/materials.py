@@ -106,6 +106,89 @@ def aura_points():
     )
 
 
+def _card_bg_rgb():
+    """当前主题统计卡的实际底色：窗口底色 bg2 叠加半透明 surface 叠层。
+
+    ``THEME['surface']`` 只是玻璃叠层 tint（部分 dark 主题 RGB 近白但 alpha 仅 12），
+    直接拿它的 RGB 当底色会严重误判对比度。真实底色须与 bg2 按 alpha 混合。
+    """
+    def _hx(s):
+        return tuple(int(s[i:i + 2], 16) for i in (1, 3, 5))
+    base = _hx(THEME['bg2'])
+    surf = THEME['surface']
+    a = surf[3] / 255.0
+    return tuple(round(surf[i] * a + base[i] * (1 - a)) for i in range(3))
+
+
+def _ensure_contrast(rgb, bg, target=4.7):
+    """沿明度轴微调 ``rgb``，使其对 ``bg`` 的对比度 ≥ ``target``（保留色相）。
+
+    暗底提亮、亮底压暗；已达标则原样返回，因此默认 dark 主题视觉零变化。
+    这样四语义色在全部 10 套主题下都满足「正文 ≥4.5:1」（留 0.2 余量）。
+    """
+    def _lum(c):
+        ch = []
+        for v in c[:3]:
+            x = v / 255.0
+            ch.append(x / 12.92 if x <= 0.03928 else ((x + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
+    bg_l = _lum(bg)
+    brighten = bg_l < 0.5
+    cand = rgb
+    for step in range(101):
+        t = step / 100.0 * 0.9
+        if brighten:
+            cand = tuple(round(c + (255 - c) * t) for c in rgb)
+        else:
+            cand = tuple(round(c * (1 - t)) for c in rgb)
+        l = _lum(cand)
+        hi, lo = max(l, bg_l), min(l, bg_l)
+        if (hi + 0.05) / (lo + 0.05) >= target:
+            return cand
+    return cand
+
+
+def semantic_colors():
+    """统计卡四色语义 token（W4/R06）：accent / success / warning / secondary。
+
+    返回 ``(名称, RGB三元组)`` 四元组，按当前主题挑选：
+    - accent    主色（任务进度），取主题强调色；
+    - success   成功绿（今日完成）；
+    - warning   警示橙（待处理）；
+    - secondary 次要灰蓝（成功率）。
+
+    深色主题用较亮的一档，浅色主题用较暗的一档；再经 ``_ensure_contrast`` 相对
+    当前主题卡片底色（``_card_bg_rgb``）校正，保证作为「文字/进度条前景」时
+    正文对比度 ≥ 4.5:1（逐主题实测数字见 tests 的 contrast 审计）。
+    """
+    light = LIGHT_MODE
+    bg = _card_bg_rgb()
+    accent = tuple(int(v) for v in THEME['accent_rgb'])
+    if light:
+        success, warning, secondary = (22, 163, 74), (194, 120, 3), (71, 85, 105)
+    else:
+        success, warning, secondary = (126, 220, 159), (245, 195, 107), (169, 177, 193)
+    return (
+        ('accent', _ensure_contrast(accent, bg)),
+        ('success', _ensure_contrast(success, bg)),
+        ('warning', _ensure_contrast(warning, bg)),
+        ('secondary', _ensure_contrast(secondary, bg)),
+    )
+
+
+def contrast_ratio(fg, bg):
+    """WCAG 相对亮度对比度（fg/bg 为 RGB 三元组），供统计卡语义色审计。"""
+    def luminance(rgb):
+        channels = []
+        for value in rgb[:3]:
+            c = value / 255.0
+            channels.append(c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    a, b = luminance(fg), luminance(bg)
+    hi, lo = max(a, b), min(a, b)
+    return (hi + 0.05) / (lo + 0.05)
+
+
 def accent_color():
     return THEME['accent']
 

@@ -552,18 +552,19 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------
     def _build_overview(self, layout):
         from .. import hifidelity as hf
-        header = QWidget()
-        header_row = QHBoxLayout(header)
-        header_row.setContentsMargins(0, 0, 0, 0)
-        header_row.setSpacing(px(16))
-        header_row.addWidget(hf.section_title(header, tr('设置中心'),
-                                              tr('把常用外观与任务偏好调成你喜欢的样子')), 1)
+        from ..shell.page_header import PageHeader
+        # W4 两页示范：设置中心总览页统一页头（title 18/26 + caption 12/18），
+        # 右侧「保存更改」走 PageHeader.add_action 操作槽，不再用 hf.section_title。
+        header = PageHeader(title=tr('设置中心'),
+                            caption=tr('把常用外观与任务偏好调成你喜欢的样子'))
+        header.setObjectName('settingsOverviewHeader')
+        self.page_header = header
         self.save_center_button = PushButton(tr('保存更改'), header)
         self.save_center_button.setObjectName('saveCenterButton')
         self.save_center_button.setMinimumHeight(px(36))
         self.save_center_button.setMinimumWidth(px(88))
         self.save_center_button.clicked.connect(self._save_center)
-        header_row.addWidget(self.save_center_button, 0, Qt.AlignTop)
+        header.add_action(self.save_center_button)
         layout.addWidget(header)
 
         # 主题模式：三张大卡片
@@ -2760,6 +2761,15 @@ class SettingsPage(QWidget):
             pass
         try:
             self._refresh_routing_options()
+        except Exception:
+            pass
+        # W4：PageHeader 是普通 QWidget（无 retranslate_ui），语言切换需显式重翻。
+        try:
+            if hasattr(self, 'page_header'):
+                self.page_header.set_title(tr('设置中心'))
+                self.page_header.set_caption(tr('把常用外观与任务偏好调成你喜欢的样子'))
+            if hasattr(self, 'save_center_button'):
+                self.save_center_button.setText(tr('保存更改'))
         except Exception:
             pass
 

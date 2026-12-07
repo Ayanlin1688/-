@@ -56,7 +56,9 @@ def card_frame(parent=None, *, radius: int = 16, padding: int = 16, elevated: bo
     # 16px 圆角 + 1px 高光描边 + 柔和环境阴影 + 半透明填充。
     # 保留 QFrame 返回类型语义（GlassSurface 继承 QFrame）与 _hi_layout 契约。
     from .components.glass_surface import GlassSurface
-    frame = GlassSurface(parent, radius=radius, elevated=True)
+    # W4/R02：内容卡片用 surface.card 规范——16px 圆角 + 1px 高光 + 环境阴影，
+    # 但关闭玻璃光斑折射（refraction=False），避免内容容器出现液态玻璃 defect。
+    frame = GlassSurface(parent, radius=radius, elevated=True, refraction=False)
     frame._shell_glass = True
     frame.setObjectName('hiCard%d' % id(frame))
     layout = QVBoxLayout(frame)

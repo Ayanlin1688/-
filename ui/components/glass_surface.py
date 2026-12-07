@@ -45,10 +45,13 @@ class GlassSurface(QFrame):
     （150-200ms，复用 ``QPropertyAnimation``，与 ``ui/motion.py`` 的节奏一致）。
     """
 
-    def __init__(self, parent=None, radius=16, elevated=True):
+    def __init__(self, parent=None, radius=16, elevated=True, refraction=True):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, False)
         self._radius = px(radius)
+        # W4/R02：内容卡片用 surface.card（16 圆角 + 1px 高光 + 无玻璃折射）；
+        # 只有真正的浮动控件/导航玻璃才开启 refraction（HIG liquid-glass）。
+        self._refraction = refraction
         self._hover_amount = 0.0
         self._press_amount = 0.0
         self._hovered = False
@@ -157,8 +160,9 @@ class GlassSurface(QFrame):
             fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
         painter.fillPath(path, fill)
         # R15：双光斑折射层，随矩形几何实时重算；glass=False 下不叠加，
-        # 保证不透明兜底的填充 alpha 恒为 255。
-        self._aura_refraction(painter, rect, path)
+        # 保证不透明兜底的填充 alpha 恒为 255。内容卡片（refraction=False）不画折射。
+        if self._refraction:
+            self._aura_refraction(painter, rect, path)
         th = materials.palette()
         border_rgb = th.get('border', (255, 255, 255, 40))
         painter.setPen(Qt.NoPen)

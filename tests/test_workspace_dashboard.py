@@ -270,3 +270,38 @@ class WorkspaceDashboardTests(unittest.TestCase):
             wait_until(lambda: not self.page.task_manager.is_running)
             self.assertEqual(self.page.task_manager.tasks[0]['status'], 'duplicate')
             self.assertEqual(sum(path.rstrip('/').endswith(('/videos', '/video/generations')) for path, _, _ in server.calls), 1)
+
+
+class W4EmptyStateTests(unittest.TestCase):
+    """W4/R06：工作台「最近完成」空态四件套 + 主操作真实可达。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_recent_empty_state_has_four_pieces_and_action(self):
+        from ui.widgets.recent_completed_panel import RecentCompletedPanel
+        from qfluentwidgets import IconWidget
+        panel = RecentCompletedPanel(lambda *args: None)
+        panel.show()
+        self.app.processEvents()
+        try:
+            panel.update_history([])
+            self.assertFalse(panel.empty_state.isHidden())
+            # ① 图标
+            self.assertTrue(panel.empty_state.findChildren(IconWidget), '空态缺图标')
+            # ② 中文标题
+            self.assertTrue(panel.empty_label.text(), '空态缺标题')
+            # ③ 中文说明
+            self.assertTrue(panel.empty_hint.text(), '空态缺说明')
+            # ④ ≥32px 主操作按钮 + 真实动作信号
+            self.assertGreaterEqual(panel.empty_action.minimumHeight(), 32, '主操作按钮热区 <32px')
+            self.assertTrue(panel.empty_action.text(), '主操作按钮缺文案')
+            hits = []
+            panel.action_requested.connect(lambda: hits.append(1))
+            panel.empty_action.click()
+            self.assertEqual(hits, [1], '主操作按钮未触发 action_requested')
+        finally:
+            panel.close()
+            panel.deleteLater()
+            self.app.processEvents()

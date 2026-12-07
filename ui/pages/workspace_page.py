@@ -150,8 +150,14 @@ class WorkspacePage(QWidget):
         root = scrollable_body(self); root.setContentsMargins(26, 12, 26, 20); root.setSpacing(18)
         self.toolbar = QWidget(); self.toolbar.setMinimumHeight(56)
         header = WrapLayout(self.toolbar, spacing=12)
-        self.title_label = label(tr('工作台'), 22, '#F4F5F7', True)
-        header.addWidget(self.title_label)
+        # W4 示范：统一页头（title 18/26 + caption 12/18）。title_label 仍由
+        # PageHeader 内部用 workspace_surface.label() 创建，保留 lightColor/darkColor
+        # 颜色语义契约（test_theme_consistency）；字号 22→18 走 SHELL_FONT['title']。
+        from ..shell.page_header import PageHeader
+        self.page_header = PageHeader(title=tr('工作台'), caption=tr('集中管理生成任务、素材目录与运行状态'),
+                                      title_color='#F4F5F7')
+        self.title_label = self.page_header.title_label
+        header.addWidget(self.page_header)
         self.navigation_tabs = {}
         from ..materials import palette
         _tab_th = palette()
@@ -269,6 +275,7 @@ class WorkspacePage(QWidget):
         self.center_scroll.setWidgetResizable(True)
         self.center_scroll.setWidget(center)
         self.recent_panel = RecentCompletedPanel(self.append_log)
+        self.recent_panel.action_requested.connect(self.choose_directory)
         center_layout.addWidget(self.recent_panel)
         center_layout.addStretch(1)
         dialog_layout.addWidget(self.center_scroll, 1)
@@ -283,6 +290,7 @@ class WorkspacePage(QWidget):
         """语言切换后重建工作台页面与全部子控件文案；不重建任务表、不丢状态。"""
         try:
             self.title_label.setText(tr('工作台'))
+            self.page_header.set_caption(tr('集中管理生成任务、素材目录与运行状态'))
             for key, text in (('workspace', tr('工作台')), ('history', tr('任务历史')), ('settings', tr('设置'))):
                 button = self.navigation_tabs.get(key)
                 if button is not None:

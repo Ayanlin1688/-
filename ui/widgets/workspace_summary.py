@@ -125,8 +125,9 @@ class _CompatCard(QWidget):
 
 class WorkspaceSummary(QWidget):
     directory_requested = pyqtSignal(str)
-    # 4 张主卡 + 1 张复合卡：主行只留最需要一眼看到的信息（浅色主题微染仅对前 4 张生效）。
-    _TINTS = {0: (74, 141, 255), 1: (52, 199, 89), 2: (255, 184, 77), 3: (139, 92, 246)}
+    # W4/R06：四张主卡配色改为语义 token（accent/success/warning/secondary），
+    # 由 materials.semantic_colors() 按主题取色；不再硬编码蓝绿橙紫。
+    _SEMANTIC_KEYS = ('accent', 'success', 'warning', 'secondary')
     def __init__(self, parent=None):
         super().__init__(parent)
         root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(8)
@@ -155,17 +156,24 @@ class WorkspaceSummary(QWidget):
         self.blocks[0].bar.setVisible(True)
         self.blocks[1].bar.setVisible(True)
         self._last_tasks = ([], [], 0, False)
-        from ..materials import register_theme_callback
+        from ..materials import register_theme_callback, semantic_colors
+        self._semantic = {name: rgb for name, rgb in semantic_colors()}
         register_theme_callback(self._apply_mode_style)
         self._apply_mode_style()
 
     def _apply_mode_style(self):
+        """按主题刷新四张卡的微染 + 进度条语义色（W4）。"""
         try:
-            from ..materials import is_light
+            from ..materials import semantic_colors, is_light
+            self._semantic = {name: rgb for name, rgb in semantic_colors()}
             light = is_light()
             for index, card in enumerate(self.stat_cards):
-                rgb = self._TINTS.get(index)
+                key = self._SEMANTIC_KEYS[index % len(self._SEMANTIC_KEYS)]
+                rgb = self._semantic.get(key)
                 card.set_tint(QColor(rgb[0], rgb[1], rgb[2], 96) if (light and rgb) else None)
+                bar_color = '#%02x%02x%02x' % rgb if rgb else None
+                if bar_color:
+                    self.blocks[index].bar.set_color(bar_color)
         except RuntimeError:
             pass
         except Exception:
