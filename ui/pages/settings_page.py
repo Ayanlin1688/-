@@ -277,6 +277,12 @@ class SettingsPage(QWidget):
     generation_defaults_changed = pyqtSignal()
     # 连续模型同步完成事件在该窗口内合并，只展示最新一条 InfoBar。
     MODEL_SYNC_INFOBAR_DEBOUNCE = 1500
+    # R1 修正 4：这些文案已由窗格 TitleLabel 作为主层级显示；同名 section
+    # 标题只保留 titleLabel 对象供旧断言读取，视觉上隐藏以消除三连重复。
+    _PANE_TITLES = frozenset({
+        '当前线路', '模型池', '任务策略', '默认参数',
+        '定时执行', '外观与语言', '账号与许可', 'GitHub 同步',
+    })
 
     class _SettingsScrollProxy:
         """滚动代理：保持旧接口（ensureWidgetVisible / verticalScrollBar / widget），
@@ -557,6 +563,10 @@ class SettingsPage(QWidget):
 
     def _group(self, title):
         group = SettingsCardGroup(tr(title))
+        if title in self._PANE_TITLES:
+            # 保留对象与文案（旧断言读 text/styleSheet），只去掉重复的第二层中文标题；
+            # 窗格标题仍是 _page_title 的 TitleLabel，overline caption 层级不变。
+            group.titleLabel.hide()
         self.root.addWidget(group)
         self.groups.append(group)
         return group
@@ -1338,6 +1348,8 @@ class SettingsPage(QWidget):
             name = next((s.get('name') for s in self._stations() if s.get('id') == active and active), '')
             group.titleLabel.setText(tr('当前线路'))
             group.titleLabel.setToolTip(tr('地址已内置，无需填写'))
+            # 该标题与窗格 TitleLabel 同名：保留对象/文案供旧断言，视觉上去重。
+            group.titleLabel.hide()
         except Exception:
             pass
 

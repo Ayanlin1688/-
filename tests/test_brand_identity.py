@@ -144,6 +144,20 @@ class BrandWidgetTests(unittest.TestCase):
         painter.drawText.assert_not_called()
         painter.drawRoundedRect.assert_not_called()
 
+    def test_shell_brand_logo_and_toggle_never_overlap(self):
+        from ui.shell.brand import ShellBrandRow
+        brand = ShellBrandRow(expanded=True)
+        brand.resize(tokens.px(240), tokens.px(56))
+        self.widgets.append(brand)
+        logo = brand.logo_geometry()
+        toggle = brand.toggle_geometry()
+        self.assertGreater(toggle.left() - logo.right(), 0)
+        brand.set_expanded(False)
+        logo = brand.logo_geometry()
+        toggle = brand.toggle_geometry()
+        self.assertLessEqual(logo.bottom(), toggle.top())
+        self.assertEqual(logo.height(), tokens.px(20))
+
     def test_user_avatar_keeps_existing_user_monogram(self):
         avatar = UserAvatar()
         self.widgets.append(avatar)

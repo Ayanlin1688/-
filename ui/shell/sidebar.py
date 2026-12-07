@@ -192,6 +192,25 @@ class ShellNavItem(QToolButton):
         self.update()
 
 
+class ShellFooterItem(ShellNavItem):
+    """侧栏底部非关键入口：不参与选中胶囊/路由，折叠时仅隐藏绘制文字。
+
+    ``text()`` 始终保留完整文案：读屏与语言切换断言（含 ``_about_item.text()``）
+    不依赖侧栏双态；视觉上折叠态仍只画图标（``paintEvent`` 看 ``_expanded``）。
+    """
+
+    def set_expanded(self, expanded: bool):
+        self._expanded = bool(expanded)
+        self.setText(self._text)
+        self.setToolTip(self._text)
+        self.setAccessibleName(self._text)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if self._expanded
+                                else Qt.ToolButtonIconOnly)
+        self._apply_font()
+        self.updateGeometry()
+        self.update()
+
+
 class ShellCapsule(QWidget):
     """选中滑动胶囊：纯视觉覆盖层，不接收鼠标事件。"""
 
@@ -257,6 +276,7 @@ class ShellSideBar(QWidget):
         self.setMinimumWidth(px(SHELL_WIDTH['collapsed']))
         self._expanded = False
         self._items: list[ShellNavItem] = []
+        self._bottom_items: list[ShellFooterItem] = []
         self._groups: list[tuple[str, QWidget]] = []
 
         root = QVBoxLayout(self)
@@ -273,6 +293,15 @@ class ShellSideBar(QWidget):
         self._rows_layout.setSpacing(px(SHELL_SPACE['xxs']))
         self._rows_layout.setAlignment(Qt.AlignTop)
         root.addWidget(self._rows, 1)
+        # 底部非关键区（HIG sidebars.md）：关于等入口贴底，不进入路由/胶囊。
+        self._footer = QWidget(self)
+        self._footer.setObjectName('shellNavFooter')
+        self._footer_layout = QVBoxLayout(self._footer)
+        self._footer_layout.setContentsMargins(px(SHELL_SPACE['xs']), px(SHELL_SPACE['xxs']),
+                                               px(SHELL_SPACE['xs']), px(SHELL_SPACE['xs']))
+        self._footer_layout.setSpacing(px(SHELL_SPACE['xxs']))
+        self._footer_layout.setAlignment(Qt.AlignBottom)
+        root.addWidget(self._footer, 0)
 
         self._capsule = ShellCapsule(self._rows)
         self._capsule.lower()
@@ -315,6 +344,16 @@ class ShellSideBar(QWidget):
         self._rows_layout.addWidget(item)
         return item
 
+    def add_bottom_item(self, key: str, text: str, icon=None, on_clicked=None) -> ShellFooterItem:
+        """底部非关键入口：绝不参与 set_current 的路由选择与选中胶囊。"""
+        item = ShellFooterItem(key, text, icon, expanded=self._expanded, parent=self._footer)
+        item.setCheckable(False)
+        if callable(on_clicked):
+            item.clicked.connect(lambda _checked=False: on_clicked())
+        self._bottom_items.append(item)
+        self._footer_layout.addWidget(item)
+        return item
+
     def _on_item_clicked(self, key: str):
         self.set_current(key)
         self.routeRequested.emit(key)
@@ -337,6 +376,8 @@ class ShellSideBar(QWidget):
         """
         self._expanded = bool(expanded)
         for item in self._items:
+            item.set_expanded(self._expanded)
+        for item in self._bottom_items:
             item.set_expanded(self._expanded)
         for _title, label in self._groups:
             label.setVisible(self._expanded)
@@ -415,6 +456,8 @@ class ShellSideBar(QWidget):
     def refresh_theme(self):
         self._capsule.update()
         for item in self._items:
+            item.refresh_theme()
+        for item in self._bottom_items:
             item.refresh_theme()
         if getattr(self, '_brand', None) is not None:
             self._brand.refresh_theme()

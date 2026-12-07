@@ -18,6 +18,7 @@ from core.config_manager import ConfigManager
 from ui.pages.settings_page import SettingsPage
 from ui.shell.settings_subnav import SettingsSubNav
 from ui.shell.pane_stack import PaneStack
+from tests.qt_scale_support import flush_layout
 
 
 class SettingsSubNavTests(unittest.TestCase):
@@ -48,6 +49,30 @@ class SettingsSubNavTests(unittest.TestCase):
             # railActive 兼容属性同样恰一项（bool 真值）。
             active = [b for b in all_buttons if b.property('railActive')]
             self.assertEqual(len(active), 1)
+        finally:
+            page.deleteLater()
+
+    def test_indicator_target_matches_checked_entry_only(self):
+        """R1：checked 项 == 胶囊目标；分组标题不进入按钮表、不参与定位。"""
+        page = self._page()
+        try:
+            rail = page.rail
+            rail.show()
+            flush_layout(self.app, rail)
+            self.assertTrue(rail._headers)
+            self.assertFalse(any(header in rail._buttons.values() for header in rail._headers))
+            for key, button in rail.buttons().items():
+                with self.subTest(key=key):
+                    rail.set_checked(key, False)
+                    self.app.processEvents()
+                    self.assertEqual(rail.indicator_target_key(), key)
+                    self.assertTrue(button.isChecked())
+                    target = button.geometry()
+                    capsule = rail.indicator_geometry()
+                    self.assertEqual(capsule.x(), target.x())
+                    self.assertEqual(capsule.y(), target.y())
+                    self.assertEqual(capsule.width(), target.width())
+                    self.assertEqual(capsule.height(), target.height())
         finally:
             page.deleteLater()
 

@@ -180,8 +180,18 @@ class SettingsSubNav(QWidget):
         for item_key, item in self._buttons.items():
             item.setChecked(item_key == key)
         self._checked_key = key
-        self._move_indicator(button, bool(animate))
+        # R1：胶囊只认 entry key，header 从不参与定位；先落 key 再定位，
+        # 保证 _move_indicator 读到的目标与 checked 项严格一致。
+        self._move_indicator(bool(animate))
         self.itemChecked.emit(key)
+
+    def indicator_target_key(self) -> str:
+        """胶囊当前应定位到的 entry key（= _checked_key）；header 不会返回。"""
+        return self._checked_key
+
+    def indicator_geometry(self):
+        """胶囊在父坐标系下的几何，供「checked 项 == 指示器目标」断言。"""
+        return self._indicator.geometry()
 
     def checked_key(self) -> str:
         """当前选中 key；无选中时返回空串。"""
@@ -237,7 +247,7 @@ class SettingsSubNav(QWidget):
         self._apply_style()
         checked = self._buttons.get(self._checked_key)
         if checked is not None:
-            self._move_indicator(checked, False)
+            self._move_indicator(False)
 
     def orientation(self) -> str:
         """当前方向：'vertical' 或 'horizontal'。"""
@@ -256,7 +266,12 @@ class SettingsSubNav(QWidget):
             header.setVisible(not horizontal)
         self.update()
 
-    def _move_indicator(self, button, animate: bool):
+    def _move_indicator(self, animate: bool = True):
+        """只按 ``_checked_key`` 取 entry 定位；分组标题永不作为胶囊目标。"""
+        button = self._buttons.get(self._checked_key)
+        if button is None:
+            self._indicator.hide()
+            return
         self._layout.activate()
         rect = button.geometry()
         if rect.width() <= 0 or rect.height() <= 0:
@@ -266,6 +281,16 @@ class SettingsSubNav(QWidget):
         if rect.width() > 0 and rect.height() > 0:
             self._indicator.move_to(rect, animate)
             self._indicator.raise_()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # 构造期布局可能尚未定型：首帧显示后按 key 重新对齐一次，
+        # 避免胶囊停在分组标题上（R1 修正 2）。
+        self._move_indicator(False)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._move_indicator(False)
 
     def paintEvent(self, event):
         if self.width() <= 0 or self.height() <= 0:

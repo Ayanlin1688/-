@@ -13,7 +13,7 @@ tooltip / accessibleName 在「收起侧栏 / 展开侧栏」间切换（走 tr�
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, pyqtSignal
+from PyQt5.QtCore import Qt, QRect, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QPainter, QFontMetrics
 from PyQt5.QtWidgets import QWidget, QToolButton, QLabel
 
@@ -93,6 +93,16 @@ class ShellBrandRow(QWidget):
         self.updateGeometry()
         self.update()
 
+    def logo_geometry(self) -> QRect:
+        """logo 在品牌行父坐标系下的几何，供双态不重叠断言。"""
+        lx, ly = getattr(self, '_logo_geometry', (0, 0))
+        size = self._logo_size if self._expanded else self._logo_h_collapsed
+        return QRect(lx, ly, size, size)
+
+    def toggle_geometry(self) -> QRect:
+        """折叠按钮几何；与 logo_geometry() 同坐标系。"""
+        return self._toggle.geometry()
+
     def is_expanded(self) -> bool:
         return self._expanded
 
@@ -106,12 +116,10 @@ class ShellBrandRow(QWidget):
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform)
-        lx, ly = getattr(self, '_logo_geometry', (0, 0))
-        if self._expanded:
-            painter.drawPixmap(lx, ly, self._logo_size, self._logo_size, self._logo)
-        else:
-            # 折叠态 logo 等比缩到 20×20（y=4..24），与 28px 按钮（y=28..56）不重叠。
-            painter.drawPixmap(lx, ly, self._logo_h_collapsed, self._logo_h_collapsed, self._logo)
+        rect = self.logo_geometry()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
+        painter.drawPixmap(rect, self._logo)
 
     def refresh_theme(self):
         fg = QColor(materials.palette()['text1'])

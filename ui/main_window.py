@@ -33,11 +33,12 @@ from .pages.settings_page import SettingsPage
 from .pages.workspace_page import WorkspacePage
 from .theme import style_controls, style_page, apply_ui_mode
 from .materials import ACCENT, paint_background, paint_window_tint, window_background_snapshot, legacy_background_snapshot, ui_font_family
-from .motion import PageTransition
+from .motion import PageTransition, reduced_motion
 from .components.navigation_icons import ShoppingBagIcon
 from .model_catalog_controller import ModelCatalogController
 from .scaling import screen_factors, interface_factors, auto_window_scale, apply_interface_scale
 from .tokens import logical_width, px
+from .shell.tokens import SHELL_MOTION
 from .responsive import CoalescedCall
 from .window_resize import resize_hit_test
 from .window_backdrop import WindowsBackdropApi, WindowBackdrop, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE
@@ -102,7 +103,9 @@ class MainWindow(FluentWindow):
         self._setup_pages()
         self.stackedWidget.setAnimationEnabled(False)
         self.page_transition = PageTransition(self.stackedWidget)
-        self.page_transition.animation.setDuration(120)
+        # R1：页变时长取骨架 token 180ms；减弱动效时动画对象本身也必须是 0ms。
+        self.page_transition.animation.setDuration(
+            SHELL_MOTION['reduced'] if reduced_motion() else SHELL_MOTION['page'])
         # Native direct switching avoids two synchronous full-page snapshots.
         # Keep the transition owner for cancellation/cleanup of existing callers.
         self.stackedWidget.setCurrentWidget = self.page_transition._set_current
@@ -501,17 +504,22 @@ class MainWindow(FluentWindow):
                 item.setText(text)
             except Exception:
                 pass
+        for item in sidebar._items:
+            text = labels.get(item._key)
+            if text:
+                item._text = text
+                item.set_expanded(sidebar.is_expanded())
+        # R1：关于入口已迁到新侧栏底部，仍随语言总线即时重翻。
+        for item in getattr(sidebar, '_bottom_items', ()):
+            if item._key == 'about':
+                item._text = tr('关于')
+                item.set_expanded(sidebar.is_expanded())
         about_item = getattr(self, '_about_item', None)
         if about_item is not None:
             try:
                 about_item.setText(tr('关于'))
             except Exception:
                 pass
-        for item in sidebar._items:
-            text = labels.get(item._key)
-            if text:
-                item._text = text
-                item.set_expanded(sidebar.is_expanded())
         for label, key in getattr(self, '_shell_group_labels', []):
             try:
                 label.setText(tr(key))
@@ -648,6 +656,11 @@ class MainWindow(FluentWindow):
             self._retranslate_all()
         from .motion import set_reduced_motion
         set_reduced_motion(bool(config.get('reduce_motion', False)))
+        # 减弱动效可在运行中切换：同步页变动画对象的时长，便于断言与后续切页。
+        transition = getattr(self, 'page_transition', None)
+        if transition is not None:
+            transition.animation.setDuration(
+                SHELL_MOTION['reduced'] if reduced_motion() else SHELL_MOTION['page'])
         try:
             from . import materials
             from .palettes import resolve
@@ -1382,14 +1395,6 @@ class MainWindow(FluentWindow):
             self._build_shell_navigation()
         self.workspace_page.navigation_requested.connect(lambda route: self.switchTo({
             'workspace': self.workspace_page, 'history': self.history_page, 'settings': self.settings_page}[route]))
-        self._about_item = self.navigationInterface.addItem(
-            routeKey="about",
-            icon=FIF.INFO,
-            text=tr('关于'),
-            onClick=self.show_about,
-            selectable=False,
-            position=NavigationItemPosition.BOTTOM,
-        )
 
     def _build_shell_navigation(self):
         """按分组构建 ShellSideBar 导航：路由键 = 页面对象名，文案随语言重翻。"""
@@ -1413,6 +1418,10 @@ class MainWindow(FluentWindow):
                 page = pages[route]
                 self._shell_routes[route] = page
                 self._shell_sidebar.add_item(route, tr(text), self._shell_icon(icon_name))
+        # R1/G17：旧 navigationInterface 彻底不再 addItem；关于迁移到新侧栏
+        # 底部非关键区，不参与路由选择，只负责打开关于对话框。
+        self._about_item = self._shell_sidebar.add_bottom_item(
+            'about', tr('关于'), FIF.INFO, self.show_about)
         # 恢复上次展开状态（记忆化）。
         try:
             if self.config_manager.config.get('appearance', {}).get('nav_expanded'):
