@@ -11,7 +11,7 @@ E2 扩展（不改 R1/E1 既有接口）：
 from __future__ import annotations
 
 from PyQt5.QtCore import (
-    Qt, QRect, QPoint, QSize, QEvent, QTimer, QPropertyAnimation,
+    Qt, QRect, QRectF, QPoint, QSize, QEvent, QTimer, QPropertyAnimation,
     QEasingCurve, pyqtProperty, pyqtSignal,
 )
 from PyQt5.QtGui import QPainter, QPainterPath, QPen
@@ -294,6 +294,102 @@ class ShellFloatingQuickMenu(QFrame):
         painter.drawPath(path)
 
 
+class ShellFusionMask(QFrame):
+    """EP11④：岛内主按钮组的连续形状遮罩（分离 → 桥接 → 分离）。
+
+    这是 Qt 二维形状插值，不是物理仿真；只在 ``ShellContentHost.action_bar``
+    内实例化，不作用于侧栏导航 / 设置卡片 / 其他玻璃表面。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('shellFusionMask')
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self._buttons = []
+        self._amount = 0.0
+        self._anim = QPropertyAnimation(self, b'fusionAmount', self)
+        self._anim.setDuration(SHELL_MOTION['hover'])
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    @pyqtProperty(float)
+    def fusionAmount(self):
+        return self._amount
+
+    @fusionAmount.setter
+    def fusionAmount(self, value):
+        self._amount = max(0.0, min(1.0, float(value)))
+        self.update()
+
+    def set_buttons(self, buttons):
+        """仅接受岛内按钮：主操作 + 相邻 1-2 个动作按钮。"""
+        self._buttons = [button for button in (buttons or []) if button is not None]
+        self.update()
+
+    def set_fusion(self, amount, animate=True):
+        """0=分离，1=桥接；reduced_motion 下 0ms 到位。"""
+        target = max(0.0, min(1.0, float(amount)))
+        self._anim.stop()
+        if not animate or reduced_motion():
+            self.fusionAmount = target
+            return
+        self._anim.setStartValue(self._amount)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def _ordered_rects(self):
+        rects = []
+        for button in self._buttons:
+            if not button.isVisible():
+                continue
+            rect = QRectF(button.geometry())
+            if rect.width() <= 0 or rect.height() <= 0:
+                continue
+            rects.append(rect)
+        return sorted(rects, key=lambda rect: rect.center().x())
+
+    def _bridge_between(self, left, right, amount):
+        width = max(0.0, right.left() - left.right()) * max(0.0, min(1.0, amount))
+        if width <= 0:
+            return QRectF()
+        inset = min(left.height(), right.height()) * 0.28
+        return QRectF(left.right(), left.top() + inset, width,
+                      left.height() - inset * 2)
+
+    def _fusion_geometry(self, amount=None):
+        """返回 (连续 QPainterPath, 桥接矩形列表)，供绘制与测试观察形状变化。"""
+        strength = self._amount if amount is None else max(0.0, min(1.0, float(amount)))
+        rects = self._ordered_rects()
+        base_radius = px(SHELL_RADIUS['control'])
+        radius = max(1.0, base_radius * (1.0 - 0.55 * strength))
+        path = QPainterPath()
+        for rect in rects:
+            path.addRoundedRect(rect, radius, radius)
+        bridges = []
+        for index in range(len(rects) - 1):
+            bridge = self._bridge_between(rects[index], rects[index + 1], strength)
+            if not bridge.isEmpty():
+                bridges.append(bridge)
+                path.addRect(bridge)
+        return path.simplified(), bridges
+
+    def paintEvent(self, event):
+        if not self._buttons:
+            return
+        path, _bridges = self._fusion_geometry()
+        if path.isEmpty():
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        # floating_fill 在 glass=False 时恒 alpha=255；融合形状不改写填充契约。
+        painter.fillPath(path, materials.floating_fill(hover=round(2 * self._amount)))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.update()
+
+
 class ShellContentHost(QWidget):
     """内容外框：顶部套一个玻璃卡片容器，底部挂独立悬浮岛。"""
 
@@ -339,6 +435,11 @@ class ShellContentHost(QWidget):
                                                px(SHELL_SPACE['sm']), px(SHELL_SPACE['xs']))
         self._action_layout.setSpacing(px(SHELL_SPACE['sm']))
         self._action_layout.setAlignment(Qt.AlignRight)
+        # EP11④：融合遮罩先创建，绘制在按钮之下；严格只属于 action_bar。
+        self._fusion_mask = ShellFusionMask(self.action_bar)
+        self._fusion_mask.setGeometry(self.action_bar.rect())
+        self._fusion_hover = set()
+        self._fusion_pressed = False
         # EP12-01：按钮组指示器是绝对定位覆盖层，不进入布局、不接收鼠标事件。
         self._action_indicator = SlidingIndicator(self.action_bar,
                                                    duration=SHELL_MOTION['indicator'])
@@ -410,6 +511,7 @@ class ShellContentHost(QWidget):
             self._action_indicator.hide()
             self.action_bar.hide()
         QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
+        self._update_fusion_buttons()
         self.updateGeometry()
 
     def add_action(self, widget):
@@ -425,11 +527,13 @@ class ShellContentHost(QWidget):
             self._apply_bar_height(animate=False)
             self.action_bar.show()
         QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
+        self._update_fusion_buttons()
 
     def refresh_theme(self):
         self.card.update()
         self.action_bar.update()
         self._action_indicator.update()
+        self._fusion_mask.update()
         if self._segments is not None:
             self._segments._indicator.update()
 
@@ -450,6 +554,31 @@ class ShellContentHost(QWidget):
 
     def current_action_index(self):
         return _resolve_index(self._current_action, self._actions)
+
+    # ---- EP11④：仅岛内主按钮组融合 ---------------------------------------
+    def set_fusion(self, amount, animate=True):
+        """驱动主按钮组连续遮罩：0=分离，1=桥接；reduced_motion 直接到位。"""
+        self._fusion_mask.set_fusion(amount, animate=animate)
+
+    def fusion_amount(self):
+        return self._fusion_mask.fusionAmount
+
+    def _update_fusion_buttons(self):
+        buttons = []
+        if self.quick_main is not None and self.quick_main.isVisible():
+            buttons.append(self.quick_main)
+            center_x = self.quick_main.geometry().center().x()
+            others = [widget for widget in self._actions
+                      if isinstance(widget, QWidget) and widget.isVisible()]
+            others.sort(key=lambda widget: abs(widget.geometry().center().x() - center_x))
+            buttons.extend(others[:2])
+        self._fusion_mask.setGeometry(self.action_bar.rect())
+        self._fusion_mask.set_buttons(buttons)
+        self._sync_fusion_target()
+
+    def _sync_fusion_target(self):
+        target = 1.0 if self._fusion_hover or self._fusion_pressed else 0.0
+        self._fusion_mask.set_fusion(target)
 
     def set_action_segments(self, segments, on_select=None):
         """在岛内挂 ≥2 段的分段容器；复用同一 ``SlidingIndicator`` 类。"""
@@ -475,9 +604,11 @@ class ShellContentHost(QWidget):
             return
         slot = lambda _checked=False, w=widget: self.set_current_action(w, animate=True)
         clicked.connect(slot)
+        widget.installEventFilter(self)
         self._action_click_slots[widget] = slot
 
     def _disconnect_action(self, widget):
+        widget.removeEventFilter(self)
         slot = self._action_click_slots.pop(widget, None)
         if slot is None:
             return
@@ -541,6 +672,7 @@ class ShellContentHost(QWidget):
         self.quick_main.setFixedSize(px(32 if self._compact else 40),
                                      px(32 if self._compact else 40))
         QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
+        QTimer.singleShot(0, self._update_fusion_buttons)
 
     def bind_scroll_sources(self):
         """（重）绑定页面内 QScrollArea 的纵向滚动条。"""
@@ -610,6 +742,20 @@ class ShellContentHost(QWidget):
                 return True
         if obj is self.action_bar and event.type() in (QEvent.LayoutRequest, QEvent.Resize):
             QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
+            QTimer.singleShot(0, self._update_fusion_buttons)
+        if obj in self._fusion_mask._buttons:
+            if event.type() == QEvent.Enter:
+                self._fusion_hover.add(obj)
+                self._sync_fusion_target()
+            elif event.type() == QEvent.Leave:
+                self._fusion_hover.discard(obj)
+                self._sync_fusion_target()
+            elif event.type() == QEvent.MouseButtonPress:
+                self._fusion_pressed = True
+                self._sync_fusion_target()
+            elif event.type() in (QEvent.MouseButtonRelease, QEvent.MouseButtonDblClick):
+                self._fusion_pressed = False
+                self._sync_fusion_target()
         return super().eventFilter(obj, event)
 
     def resizeEvent(self, event):

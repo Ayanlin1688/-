@@ -313,7 +313,60 @@ SURFACE_FLOATING = {
     'fill_light_alpha': round(255 * 0.92),
     'fill_dark_alpha': round(255 * 0.88),
     'blur_alpha': 26,
+    # EP11③④：上缘内侧反光高度 / 底缘厚度线索线宽（均为设计 token，随 px 缩放）。
+    'inner_reflect': 24,
+    'thickness': 1,
 }
+
+
+def _clamp01(value):
+    return max(0.0, min(1.0, float(value)))
+
+
+def floating_inner_reflect(press=0.0):
+    """上缘内侧反光色：取当前主题高光/墨色，按压时克制减弱（EP11③）。
+
+    alpha 由主题 ``highlight`` 推导，不散落硬编码色值；glass=False 时本函数
+    只提供叠加高光，绝不改写 ``floating_fill()`` 的 alpha=255 兜底。
+    """
+    th = palette()
+    strength = _clamp01(press)
+    base = max(8, min(56, round(th.get('highlight', 30) * 1.3)))
+    alpha = round(base * (1.0 - 0.72 * strength))
+    rgb = tuple(th['ink'][:3])
+    return QColor(rgb[0], rgb[1], rgb[2], alpha)
+
+
+def floating_thickness(press=0.0):
+    """底缘 1px 厚度线索色：暗侧取主题 frame/ink，按压时加深（EP11③）。"""
+    th = palette()
+    strength = _clamp01(press)
+    rgb = tuple(th['ink'][:3]) if LIGHT_MODE else tuple(th['frame'][:3])
+    base = max(10, min(64, round(th.get('highlight', 30) * 1.1)))
+    alpha = min(255, round(base * (1.0 + 0.85 * strength)))
+    return QColor(rgb[0], rgb[1], rgb[2], alpha)
+
+
+def paint_floating_inner_reflect(painter, rect, path, press=0.0):
+    """沿浮层上缘向内 24px 的线性渐变，只落在裁剪形状内，不做整圈描边。"""
+    height = px(SURFACE_FLOATING['inner_reflect'])
+    color = floating_inner_reflect(press)
+    gradient = QLinearGradient(rect.topLeft(), QPointF(rect.left(), rect.top() + height))
+    gradient.setColorAt(0, color)
+    faded = QColor(color)
+    faded.setAlpha(0)
+    gradient.setColorAt(1, faded)
+    painter.fillPath(path, gradient)
+
+
+def paint_floating_thickness(painter, rect, press=0.0):
+    """浮层底缘单条 1px 暗线，与上缘高光对应形成厚度感。"""
+    line = max(1, px(SURFACE_FLOATING['thickness']))
+    painter.save()
+    painter.setPen(QPen(floating_thickness(press), line))
+    painter.drawLine(QPointF(rect.left() + line, rect.bottom() - line / 2.0),
+                     QPointF(rect.right() - line, rect.bottom() - line / 2.0))
+    painter.restore()
 
 
 def floating_fill(hover=0):

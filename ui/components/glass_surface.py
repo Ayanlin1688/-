@@ -38,6 +38,19 @@ def _tween(obj, animation, prop, value):
     animation.start()
 
 
+def _release_press(obj, press_anim, rebound_anim, prop):
+    """释放按压：属性回 0，另起一条克制的 overshoot 回弹（reduced 时 0ms）。"""
+    _tween(obj, press_anim, prop, 0.0)
+    rebound_anim.stop()
+    if reduced_motion():
+        obj.pressRebound = 0.0
+        return
+    rebound_anim.setStartValue(0.0)
+    rebound_anim.setKeyValueAt(0.45, 1.0)
+    rebound_anim.setEndValue(0.0)
+    rebound_anim.start()
+
+
 class GlassSurface(QFrame):
     """半透明磨砂玻璃容器：深色 rgba(17,26,49,0.72)，浅色 rgba(255,255,255,0.85)。
 
@@ -59,12 +72,20 @@ class GlassSurface(QFrame):
         self._press_amount = 0.0
         self._hovered = False
         self.setMouseTracking(True)
+        from ..shell.tokens import SHELL_MOTION  # 局部导入避免包初始化环
         self._anim = QPropertyAnimation(self, b'hoverAmount', self)
-        self._anim.setDuration(MOTION['base'])
+        self._anim.setDuration(SHELL_MOTION['hover'])
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._press_anim = QPropertyAnimation(self, b'pressAmount', self)
-        self._press_anim.setDuration(150)
+        self._press_anim.setDuration(SHELL_MOTION['press'])
         self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._rebound = 0.0
+        self._rebound_anim = QPropertyAnimation(self, b'pressRebound', self)
+        self._rebound_anim.setDuration(SHELL_MOTION['press'] * 2)
+        self._rebound_anim.setEasingCurve(QEasingCurve.OutQuad)
+        self._rebound_anim.setKeyValueAt(0.0, 0.0)
+        self._rebound_anim.setKeyValueAt(0.45, 1.0)
+        self._rebound_anim.setKeyValueAt(1.0, 0.0)
         if elevated:
             shadow = QGraphicsDropShadowEffect(self)
             shadow.setBlurRadius(px(28))
@@ -88,7 +109,41 @@ class GlassSurface(QFrame):
     @pressAmount.setter
     def pressAmount(self, value):
         self._press_amount = value
+        self._sync_shadow()
         self.update()
+
+    @pyqtProperty(float)
+    def pressRebound(self):
+        """释放回弹强度（0→克制峰值→0），与 pressAmount 共同驱动材质。"""
+        return self._rebound
+
+    @pressRebound.setter
+    def pressRebound(self, value):
+        self._rebound = max(0.0, min(1.0, float(value)))
+        self._sync_shadow()
+        self.update()
+
+    def _press_strength(self):
+        """按压 + 回弹叠加后的材质强度，限定在 0..1，避免 overshoot 越界。"""
+        return max(0.0, min(1.0, self._press_amount + 0.18 * self._rebound))
+
+    def _sync_shadow(self):
+        """按压时阴影收紧、回弹时逐步恢复，不新建阴影对象。"""
+        effect = self.graphicsEffect()
+        if not isinstance(effect, QGraphicsDropShadowEffect):
+            return
+        strength = self._press_strength()
+        effect.setOffset(0, px(8) - round(px(4) * strength))
+        effect.setBlurRadius(px(28) - round(px(8) * strength))
+
+    def set_dragging(self, dragging):
+        """拖动状态与 pressAmount 同源；岛当前不原生拖动时供外壳显式同步。"""
+        if dragging:
+            self._rebound_anim.stop()
+            self.pressRebound = 0.0
+            _tween(self, self._press_anim, 'pressAmount', 1.0)
+        else:
+            _release_press(self, self._press_anim, self._rebound_anim, 'pressAmount')
 
     def enterEvent(self, event):
         self._hovered = True
@@ -101,11 +156,13 @@ class GlassSurface(QFrame):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
+        self._rebound_anim.stop()
+        self.pressRebound = 0.0
         _tween(self, self._press_anim, 'pressAmount', 1.0)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        _tween(self, self._press_anim, 'pressAmount', 0.0)
+        _release_press(self, self._press_anim, self._rebound_anim, 'pressAmount')
         super().mouseReleaseEvent(event)
 
     def _base_fill(self):
@@ -125,7 +182,7 @@ class GlassSurface(QFrame):
         fill = self._base_fill()
         if materials.glass_enabled():
             # 仅玻璃态允许 hover/press 改变 alpha；不透明兜底恒定 alpha=255。
-            hover_boost = round(18 * self._hover_amount) - round(10 * self._press_amount)
+            hover_boost = round(18 * self._hover_amount) - round(10 * self._press_strength())
             fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
         return fill
 
@@ -175,6 +232,12 @@ class GlassSurface(QFrame):
         # 保证不透明兜底的填充 alpha 恒为 255。内容卡片（refraction=False）不画折射。
         if self._refraction:
             self._aura_refraction(painter, rect, path)
+        # EP11③：上缘 24px 内侧反光 + 底缘 1px 厚度线索，强度随 pressLevel 同步；
+        # 叠加层不改变 _effective_fill()，glass=False 填充 alpha 仍恒 255。
+        if self._floating:
+            strength = self._press_strength()
+            materials.paint_floating_inner_reflect(painter, QRectF(rect), path, strength)
+            materials.paint_floating_thickness(painter, QRectF(rect), strength)
         th = materials.palette()
         border_rgb = th.get('border', (255, 255, 255, 40))
         painter.setPen(Qt.NoPen)
@@ -216,12 +279,20 @@ class GlassPrimaryButton(QPushButton):
         self.setMinimumHeight(px(36))
         self._hover = 0.0
         self._press = 0.0
+        self._rebound = 0.0
+        from ..shell.tokens import SHELL_MOTION  # 局部导入避免包初始化环
         self._anim = QPropertyAnimation(self, b'hoverLevel', self)
         self._anim.setDuration(MOTION['fast'])
         self._anim.setEasingCurve(QEasingCurve.OutCubic)
         self._press_anim = QPropertyAnimation(self, b'pressLevel', self)
-        self._press_anim.setDuration(130)
+        self._press_anim.setDuration(SHELL_MOTION['press'])
         self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._rebound_anim = QPropertyAnimation(self, b'pressRebound', self)
+        self._rebound_anim.setDuration(SHELL_MOTION['press'] * 2)
+        self._rebound_anim.setEasingCurve(QEasingCurve.OutQuad)
+        self._rebound_anim.setKeyValueAt(0.0, 0.0)
+        self._rebound_anim.setKeyValueAt(0.45, 1.0)
+        self._rebound_anim.setKeyValueAt(1.0, 0.0)
         self._refresh_style()
 
     @pyqtProperty(float)
@@ -242,10 +313,32 @@ class GlassPrimaryButton(QPushButton):
         self._press = value
         self._refresh_style()
 
+    @pyqtProperty(float)
+    def pressRebound(self):
+        """释放后的轻微 overshoot，与 pressLevel 一起驱动按钮材质。"""
+        return self._rebound
+
+    @pressRebound.setter
+    def pressRebound(self, value):
+        self._rebound = max(0.0, min(1.0, float(value)))
+        self._refresh_style()
+
+    def _press_strength(self):
+        return max(0.0, min(1.0, self._press + 0.18 * self._rebound))
+
+    def set_dragging(self, dragging):
+        """拖动状态复用 pressLevel 通道，材质反馈与按压一致。"""
+        if dragging:
+            self._rebound_anim.stop()
+            self.pressRebound = 0.0
+            _tween(self, self._press_anim, 'pressLevel', 1.0)
+        else:
+            _release_press(self, self._press_anim, self._rebound_anim, 'pressLevel')
+
     def _refresh_style(self):
         th = materials.palette()
         accent, accent2 = th['accent'], th['accent2']
-        lift = round(14 * self._hover) - round(10 * self._press)
+        lift = round(14 * self._hover) - round(10 * self._press_strength())
         radius = px(10)
         self.setStyleSheet(
             "QPushButton{border:none;border-radius:%dpx;padding:0 %dpx;"
@@ -263,11 +356,13 @@ class GlassPrimaryButton(QPushButton):
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
+        self._rebound_anim.stop()
+        self.pressRebound = 0.0
         _tween(self, self._press_anim, 'pressLevel', 1.0)
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event):
-        _tween(self, self._press_anim, 'pressLevel', 0.0)
+        _release_press(self, self._press_anim, self._rebound_anim, 'pressLevel')
         super().mouseReleaseEvent(event)
 
 
