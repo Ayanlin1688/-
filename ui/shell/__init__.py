@@ -8,11 +8,15 @@
 ``ui.materials`` 当前主题调色板，本包不硬编码任何色值，以守住
 ``tests/test_design_tokens.py`` 的颜色字面量预算护栏。
 """
-from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH, HIT_MIN  # noqa: F401
+from .tokens import (
+    SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH,
+    SHELL_HEIGHT, SURFACE_FLOATING, HIT_MIN,
+)  # noqa: E401
 
 __all__ = [
     'ShellSideBar', 'ShellTitleBar', 'ShellContentHost',
-    'SHELL_SPACE', 'SHELL_RADIUS', 'SHELL_FONT', 'SHELL_MOTION', 'SHELL_WIDTH', 'HIT_MIN',
+    'SHELL_SPACE', 'SHELL_RADIUS', 'SHELL_FONT', 'SHELL_MOTION',
+    'SHELL_WIDTH', 'SHELL_HEIGHT', 'SURFACE_FLOATING', 'HIT_MIN',
 ]
 
 

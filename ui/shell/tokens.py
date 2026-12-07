@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+from ..materials import SURFACE_FLOATING
 from ..tokens import px
 
 # 8px 基准间距栅格（R03）。
@@ -30,7 +31,7 @@ SHELL_RADIUS = {
     'subnav': 12,
     'card': 16,
     'glass': 16,
-    'floating': 20,
+    'floating': SURFACE_FLOATING['radius'],  # 20
 }
 
 # 字号阶梯（R06）：display/title/subtitle/body/caption/overline，含行高倍率。
@@ -54,6 +55,8 @@ SHELL_MOTION = {
     'flyout': 140,        # 折叠态浮层进出（透明度 + 轻微位移）
     'grace': 120,         # 触发器 ↔ 浮层鼠标移动宽限
     'reorder': 120,       # 拖拽让位动画
+    'collapse': 180,      # 悬浮岛 56 ↔ 40 场景收缩
+    'stagger': 40,        # 快捷操作交错展开间隔
     'reduced': 0,         # 减弱动效：位移归零
     'easing': 'OutCubic',
 }
@@ -67,7 +70,14 @@ SHELL_WIDTH = {
     'titlebar': 40,    # W2：内容区头部行高度（原生 titleBar 仍占 48px 拖动带）
     'nav_row': 40,                      # 导航项高 40px（热区 ≥ 28）
     'group_header': 28,
-    'floating_gap': 24,                 # 悬浮岛距内容底边
+    'floating_gap': SURFACE_FLOATING['bottom_gap'],  # 悬浮岛距内容底边 24
+}
+
+# 悬浮岛高度与场景感知阈值（EP12-05）：热区恒定 ≥ HIT_MIN。
+SHELL_HEIGHT = {
+    'floating_expanded': 56,
+    'floating_compact': 40,
+    'scroll_threshold': 24,
 }
 
 HIT_MIN = 28  # 所有可点击控件热区下限（R07，100% 基准，随 px() 缩放）

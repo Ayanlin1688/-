@@ -12,8 +12,8 @@ R10（DESIGN_EXTRACT.md）：
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, QEasingCurve, QPropertyAnimation, pyqtProperty, QPointF
-from PyQt5.QtGui import QColor, QLinearGradient, QRadialGradient, QPainter, QPainterPath
+from PyQt5.QtCore import Qt, QEasingCurve, QPropertyAnimation, pyqtProperty, QPointF, QRectF
+from PyQt5.QtGui import QColor, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QFrame, QGraphicsDropShadowEffect, QPushButton, QWidget
 
 from .. import materials
@@ -45,10 +45,13 @@ class GlassSurface(QFrame):
     （150-200ms，复用 ``QPropertyAnimation``，与 ``ui/motion.py`` 的节奏一致）。
     """
 
-    def __init__(self, parent=None, radius=16, elevated=True, refraction=True):
+    def __init__(self, parent=None, radius=16, elevated=True, refraction=True, floating=False):
         super().__init__(parent)
         self.setAttribute(Qt.WA_StyledBackground, False)
         self._radius = px(radius)
+        # surface.floating（R12/EP12-03）：独立悬浮岛单独走材质分支，
+        # 不改变既有 GlassSurface / 卡片 / 普通 GlassActionBar 的绘制契约。
+        self._floating = bool(floating)
         # W4/R02：内容卡片用 surface.card（16 圆角 + 1px 高光 + 无玻璃折射）；
         # 只有真正的浮动控件/导航玻璃才开启 refraction（HIG liquid-glass）。
         self._refraction = refraction
@@ -107,6 +110,8 @@ class GlassSurface(QFrame):
 
     def _base_fill(self):
         """玻璃态取主题 surface 半透明；glass=False 走不透明兜底（alpha=255）。"""
+        if self._floating:
+            return materials.floating_fill()
         th = materials.palette()
         light = materials.is_light()
         rgb = tuple(th.get('surface', (17, 26, 49, 224))[:3])
@@ -114,6 +119,15 @@ class GlassSurface(QFrame):
             # R10 不透明兜底：颜色仍取当前主题 surface 的 RGB，仅把 alpha 提到 255。
             return QColor(rgb[0], rgb[1], rgb[2], 255)
         return QColor(255, 255, 255, 217) if light else QColor(17, 26, 49, 184)
+
+    def _effective_fill(self):
+        """paintEvent 真正使用的填充；glass=False 时 alpha 恒为 255。"""
+        fill = self._base_fill()
+        if materials.glass_enabled():
+            # 仅玻璃态允许 hover/press 改变 alpha；不透明兜底恒定 alpha=255。
+            hover_boost = round(18 * self._hover_amount) - round(10 * self._press_amount)
+            fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
+        return fill
 
     def _aura_refraction(self, painter, rect, path):
         """按玻璃矩形相对光斑坐标做采样偏移折射（R15）。
@@ -151,14 +165,12 @@ class GlassSurface(QFrame):
         path = QPainterPath()
         path.addRoundedRect(float(rect.x()), float(rect.y()), float(rect.width()), float(rect.height()),
                              self._radius, self._radius)
+        if self._floating:
+            # surface.floating：32px 模糊近似画在裁剪区外，glass=False 自动跳过。
+            materials.paint_floating_blur(painter, QRectF(rect), path)
         painter.save()
         painter.setClipPath(path)
-        fill = self._base_fill()
-        if materials.glass_enabled():
-            # 仅玻璃态允许 hover/press 改变 alpha；不透明兜底恒定 alpha=255。
-            hover_boost = round(18 * self._hover_amount) - round(10 * self._press_amount)
-            fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
-        painter.fillPath(path, fill)
+        painter.fillPath(path, self._effective_fill())
         # R15：双光斑折射层，随矩形几何实时重算；glass=False 下不叠加，
         # 保证不透明兜底的填充 alpha 恒为 255。内容卡片（refraction=False）不画折射。
         if self._refraction:
@@ -166,12 +178,13 @@ class GlassSurface(QFrame):
         th = materials.palette()
         border_rgb = th.get('border', (255, 255, 255, 40))
         painter.setPen(Qt.NoPen)
-        # 顶部 / 左侧细高光线，模拟玻璃折光边缘（不透明兜底仍保留描边）。
+        # 顶部 / 左侧细高光线，复用同一材质契约；悬浮岛按 token 收窄为 1px。
         highlight = QColor(255, 255, 255, int(th.get('highlight', 30)))
         gradient = QLinearGradient(rect.topLeft(), rect.topRight())
         gradient.setColorAt(0, highlight)
         gradient.setColorAt(1, QColor(255, 255, 255, 0))
-        painter.fillRect(rect.x(), rect.y(), rect.width(), 2, gradient)
+        top_line = px(materials.SURFACE_FLOATING['highlight']) if self._floating else 2
+        painter.fillRect(rect.x(), rect.y(), rect.width(), top_line, gradient)
         side_gradient = QLinearGradient(rect.topLeft(), rect.bottomLeft())
         side_gradient.setColorAt(0, highlight)
         side_gradient.setColorAt(1, QColor(255, 255, 255, 0))
@@ -186,7 +199,11 @@ class GlassActionBar(GlassSurface):
     """工作台底部悬浮玻璃岛操作条：圆角 16-20px，承载参数条与操作行。"""
 
     def __init__(self, parent=None, radius=18):
-        super().__init__(parent, radius=radius, elevated=True)
+        # 半径落在 shell 的 floating token（20）时自动启用 surface.floating，
+        # 既有 GlassActionBar(radius=18) 调用方（如爆款复刻页）零改动。
+        from ..shell.tokens import SHELL_RADIUS  # 局部导入避免包初始化环
+        floating = radius == SHELL_RADIUS['floating']
+        super().__init__(parent, radius=radius, elevated=True, floating=floating)
         self.setObjectName('glassActionBar')
 
 
@@ -252,6 +269,55 @@ class GlassPrimaryButton(QPushButton):
     def mouseReleaseEvent(self, event):
         _tween(self, self._press_anim, 'pressLevel', 0.0)
         super().mouseReleaseEvent(event)
+
+
+class ShellFloatingMainButton(GlassPrimaryButton):
+    """悬浮岛中央主操作：加号连续旋转 45° 变成关闭符号（可中断）。"""
+
+    def __init__(self, parent=None):
+        super().__init__('', parent)
+        self.setObjectName('shellFloatingMain')
+        self.setAccessibleName('快捷操作')
+        self.setToolTip('快捷操作')
+        self.setFixedSize(px(40), px(40))
+        self._rotation = 0.0
+        self._rotation_anim = QPropertyAnimation(self, b'quickRotation', self)
+        self._rotation_anim.setDuration(MOTION['fast'])
+        self._rotation_anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    @pyqtProperty(float)
+    def quickRotation(self):
+        return self._rotation
+
+    @quickRotation.setter
+    def quickRotation(self, value):
+        self._rotation = float(value)
+        self.update()
+
+    @property
+    def expanded(self):
+        return self._rotation > 22.0
+
+    def set_expanded(self, expanded: bool, animate: bool = True):
+        target = 45.0 if expanded else 0.0
+        self._rotation_anim.stop()
+        if reduced_motion() or not animate:
+            self.quickRotation = target
+            return
+        self._rotation_anim.setStartValue(self._rotation)
+        self._rotation_anim.setEndValue(target)
+        self._rotation_anim.start()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(self.width() / 2.0, self.height() / 2.0)
+        painter.rotate(self._rotation)
+        painter.setPen(QPen(materials.ink(230), max(1, px(2))))
+        arm = px(8)
+        painter.drawLine(-arm, 0, arm, 0)
+        painter.drawLine(0, -arm, 0, arm)
 
 
 class SlidingIndicator(QFrame):

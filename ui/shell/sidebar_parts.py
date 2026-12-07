@@ -8,7 +8,7 @@ from __future__ import annotations
 from PyQt5.QtCore import (
     Qt, QRect, QSize, QPoint, QEasingCurve, QPropertyAnimation, pyqtProperty, pyqtSignal, QTimer,
 )
-from PyQt5.QtGui import QColor, QPainter, QPen, QFont
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QFont
 from PyQt5.QtWidgets import (
     QWidget, QFrame, QToolButton, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
     QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
@@ -199,6 +199,98 @@ class ShellFlyoutTrigger(QToolButton):
         super().leaveEvent(event)
 
 
+class ShellFlyoutItem(QToolButton):
+    """EP12-02：折叠态只显图标，hover 时图标+文字弹性展开，外壳宽度不动。"""
+
+    def __init__(self, key, text, icon, flyout, parent=None):
+        super().__init__(parent)
+        self._key = key
+        self._text = text
+        self._flyout = flyout
+        self._reveal = 0.0
+        self.setObjectName('shellFlyoutItem_' + key)
+        self.setText(text)
+        self.setToolTip(text)
+        self.setAccessibleName(text)
+        if icon is not None:
+            self.setIcon(icon.icon() if hasattr(icon, 'icon') else icon)
+        self.setIconSize(QSize(px(20), px(20)))
+        self.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(px(SHELL_WIDTH['nav_row']))
+        self._collapsed_width = px(44)
+        self._full_width = max(self._collapsed_width, px(176))
+        self.setFixedWidth(self._collapsed_width)
+        self._anim = QPropertyAnimation(self, b'flyoutReveal', self)
+        self._anim.setDuration(SHELL_MOTION['hover'])
+        curve = QEasingCurve(QEasingCurve.OutBack)
+        try:
+            curve.setOvershoot(0.25)  # 克制回弹，禁止重度弹跳
+        except AttributeError:
+            pass
+        self._anim.setEasingCurve(curve)
+
+    @pyqtProperty(float)
+    def flyoutReveal(self):
+        return self._reveal
+
+    @flyoutReveal.setter
+    def flyoutReveal(self, value):
+        self._reveal = max(0.0, min(1.08, float(value)))
+        self.setFixedWidth(round(self._collapsed_width +
+                                 (self._full_width - self._collapsed_width) *
+                                 min(1.0, self._reveal)))
+        self.update()
+
+    def set_expanded(self, expanded: bool, animate: bool = True):
+        self._anim.stop()
+        target = 1.0 if expanded else 0.0
+        if reduced_motion() or not animate:
+            self.flyoutReveal = target
+            return
+        self._anim.setStartValue(self._reveal)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def enterEvent(self, event):
+        # hover 展开与 E1 的 120ms 宽限共存：进入条目即撤销待关闭。
+        if self._flyout is not None:
+            self._flyout.cancel_close()
+            owner = getattr(self._flyout, '_owner', None)
+            if owner is not None:
+                owner._cancel_flyout_close()
+        self.set_expanded(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.set_expanded(False)
+        super().leaveEvent(event)
+
+    def paintEvent(self, event):
+        th = materials.palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        hover = 1.0 if self.underMouse() else 0.0
+        path = QPainterPath()
+        path.addRoundedRect(1, 1, self.width() - 2, self.height() - 2,
+                            px(SHELL_RADIUS['control']), px(SHELL_RADIUS['control']))
+        painter.fillPath(path, materials.surface_fill(hover))
+        border = materials.surface_border(hover)
+        painter.setPen(QPen(border, max(1, px(1))))
+        painter.drawPath(path)
+        side = px(12)
+        icon_rect = QRect(side, (self.height() - self.iconSize().height()) // 2,
+                          self.iconSize().width(), self.iconSize().height())
+        self.icon().paint(painter, icon_rect)
+        if self._reveal > 0.01:
+            text_color = QColor(th['text1'])
+            text_color.setAlpha(round(255 * min(1.0, self._reveal)))
+            painter.setPen(text_color)
+            text_rect = self.rect().adjusted(px(40), 0, -px(8), 0)
+            painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, self._text)
+
+
 class ShellFlyout(QFrame):
     """折叠态浮出菜单：Qt.Popup，锚定触发图标右侧，避开视口边缘。"""
 
@@ -228,15 +320,7 @@ class ShellFlyout(QFrame):
                                px(SHELL_SPACE['xs']), px(SHELL_SPACE['xs']))
         lay.setSpacing(px(SHELL_SPACE['xxs']))
         for key, text, icon in entries:
-            button = QToolButton(self)
-            button.setObjectName('shellFlyoutItem_' + key)
-            button.setText(text)
-            button.setToolTip(text)
-            button.setAccessibleName(text)
-            if icon is not None:
-                button.setIcon(icon.icon() if hasattr(icon, 'icon') else icon)
-            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-            button.setFocusPolicy(Qt.StrongFocus)
+            button = ShellFlyoutItem(key, text, icon, self, self)
             button.clicked.connect(lambda _checked=False, k=key: self._select(k, on_select))
             self._entry_buttons.append(button)
             lay.addWidget(button)

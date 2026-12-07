@@ -301,6 +301,50 @@ def ink(alpha):
     return QColor(*THEME['ink'], alpha)
 
 
+# ---------------------------------------------------------------------------
+# surface.floating（R12 / EP12-03）：独立悬浮玻璃岛。
+# 这是 Qt 二维近似——用渐变叠加模拟 32px 背景模糊，不做真高斯；
+# 圆角 / 距底 / 填充透明度全部集中在此，界面层只取 token，不散落魔数。
+SURFACE_FLOATING = {
+    'blur': 32,
+    'radius': 20,
+    'bottom_gap': 24,
+    'highlight': 1,
+    'fill_light_alpha': round(255 * 0.92),
+    'fill_dark_alpha': round(255 * 0.88),
+    'blur_alpha': 26,
+}
+
+
+def floating_fill(hover=0):
+    """悬浮岛填充：light 92% / dark 88%；glass=False 恒为 alpha=255。"""
+    if LIGHT_MODE:
+        rgb = tuple(int(v) for v in THEME['surface'][:3])
+        alpha = SURFACE_FLOATING['fill_light_alpha']
+    else:
+        rgb = tuple(int(v) for v in QColor(THEME['bg2']).getRgb()[:3])
+        alpha = SURFACE_FLOATING['fill_dark_alpha']
+    if not GLASS_ENABLED:
+        return QColor(rgb[0], rgb[1], rgb[2], 255)
+    return QColor(rgb[0], rgb[1], rgb[2], min(255, alpha + round(THEME['surface_add'] * hover)))
+
+
+def paint_floating_blur(painter, rect, path):
+    """多层半透明环带近似 32px 背景模糊；glass=False 时完全跳过。"""
+    if not GLASS_ENABLED:
+        return
+    blur = px(SURFACE_FLOATING['blur'])
+    radius = px(SURFACE_FLOATING['radius'])
+    steps = 4
+    for step in range(steps, 0, -1):
+        grow = max(1, round(blur * step / steps))
+        alpha = round(SURFACE_FLOATING['blur_alpha'] * (steps - step + 1) / steps)
+        outer = QPainterPath()
+        outer.addRoundedRect(QRectF(rect.adjusted(-grow, -grow, grow, grow)),
+                             radius + grow, radius + grow)
+        painter.fillPath(outer.subtracted(path), ink(alpha))
+
+
 def surface_fill(hover=0):
     r, g, b, base = THEME['surface']
     return QColor(r, g, b, min(255, base + round(THEME['surface_add'] * hover)))
