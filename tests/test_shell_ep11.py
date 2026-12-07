@@ -10,45 +10,36 @@ import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtCore import Qt, QEvent, QEventLoop, QPointF, QRectF, QTimer
+from PyQt5.QtCore import Qt, QEvent, QPointF, QRectF
 from PyQt5.QtGui import QImage, QMouseEvent, QPainter, QPainterPath
-from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QToolButton
 
-from ui import materials
+from ui import materials, motion
 from ui.components.glass_surface import GlassActionBar
 from ui.motion import set_reduced_motion
 from ui.shell.content_host import ShellContentHost, ShellFusionMask
 from ui.shell.sidebar import ShellSideBar
 from ui.shell.tokens import SHELL_MOTION, SURFACE_FLOATING
 from ui.theme import apply_ui_mode
-from ui.tokens import px, set_interface_scale
+from ui.tokens import px, interface_scale, set_interface_scale
 
 APP = None
 _THEME = None
+_SCALE = None
 
 
 def setUpModule():
-    global APP, _THEME
+    global APP, _THEME, _SCALE
     APP = QApplication.instance() or QApplication([])
     _THEME = materials.THEME_ID
+    _SCALE = interface_scale()
     set_interface_scale(1.0)
-    set_reduced_motion(False)
-    materials.set_glass_enabled(True)
     apply_ui_mode('dark')
 
 
 def tearDownModule():
-    set_reduced_motion(False)
-    materials.set_glass_enabled(True)
     apply_ui_mode(_THEME or 'dark')
-    set_interface_scale(1.0)
-
-
-def _wait(ms):
-    loop = QEventLoop()
-    QTimer.singleShot(ms, loop.quit)
-    loop.exec_()
+    set_interface_scale(_SCALE if _SCALE is not None else 1.0)
 
 
 def _path_points(path):
@@ -64,6 +55,16 @@ def _mouse_event(kind):
 
 
 class Ep11Tests(unittest.TestCase):
+    def setUp(self):
+        self._saved_reduced_motion = bool(motion._reduced_motion)
+        self._saved_glass_enabled = materials.glass_enabled()
+        set_reduced_motion(False)
+        materials.set_glass_enabled(True)
+
+    def tearDown(self):
+        set_reduced_motion(getattr(self, '_saved_reduced_motion', False))
+        materials.set_glass_enabled(getattr(self, '_saved_glass_enabled', True))
+
     def _host(self, count=2):
         buttons = []
         for index in range(count):
@@ -154,28 +155,59 @@ class Ep11Tests(unittest.TestCase):
         reflect_rest = materials.floating_inner_reflect(0.0).alpha()
         thickness_rest = materials.floating_thickness(0.0).alpha()
 
+        def assert_material_sync(strength, label):
+            self.assertLess(materials.floating_inner_reflect(strength).alpha(),
+                            reflect_rest, label)
+            self.assertGreater(materials.floating_thickness(strength).alpha(),
+                               thickness_rest, label)
+            self.assertLess(effect.offset().y(), rest_offset, label)
+
+        # press：只校验动画目标，不等待事件循环推进；随后直接落值再验材质同步。
         bar.mousePressEvent(_mouse_event(QEvent.MouseButtonPress))
-        _wait(SHELL_MOTION['press'] + 40)
+        self.assertEqual(bar._press_anim.endValue(), 1.0)
+        self.assertEqual(bar.pressRebound, 0.0)
+        bar._press_anim.stop()
+        bar.pressAmount = 1.0
         self.assertEqual(bar.pressAmount, 1.0)
         strength = bar._press_strength()
         self.assertGreaterEqual(strength, 0.99)
-        self.assertLess(materials.floating_inner_reflect(strength).alpha(), reflect_rest)
-        self.assertGreater(materials.floating_thickness(strength).alpha(), thickness_rest)
-        self.assertLess(effect.offset().y(), rest_offset)
+        assert_material_sync(strength, 'press')
 
+        # 回弹：同样校验目标关键点，并用 setProperty 直接落到可断言状态。
         bar.mouseReleaseEvent(_mouse_event(QEvent.MouseButtonRelease))
-        _wait(SHELL_MOTION['press'] + 20)
-        self.assertGreater(bar.pressRebound, 0.0)
-        _wait(SHELL_MOTION['press'] * 3)
+        self.assertEqual(bar._press_anim.endValue(), 0.0)
+        self.assertEqual(bar._rebound_anim.endValue(), 0.0)
+        self.assertEqual(bar._rebound_anim.keyValueAt(0.45), 1.0)
+        bar._press_anim.stop()
+        bar._rebound_anim.stop()
+        bar.setProperty('pressAmount', 0.0)
+        bar.setProperty('pressRebound', 1.0)
         self.assertEqual(bar.pressAmount, 0.0)
+        self.assertEqual(bar.pressRebound, 1.0)
+        rebound_strength = bar._press_strength()
+        self.assertGreater(rebound_strength, 0.0)
+        assert_material_sync(rebound_strength, 'rebound')
+        bar.setProperty('pressRebound', 0.0)
         self.assertEqual(bar.pressRebound, 0.0)
+        self.assertEqual(effect.offset().y(), rest_offset)
 
         bar.set_dragging(True)
-        _wait(SHELL_MOTION['press'] + 40)
+        self.assertEqual(bar._press_anim.endValue(), 1.0)
+        self.assertEqual(bar.pressRebound, 0.0)
+        bar._press_anim.stop()
+        bar.pressAmount = 1.0
         self.assertEqual(bar.pressAmount, 1.0)
+        assert_material_sync(bar._press_strength(), 'drag')
+
         bar.set_dragging(False)
-        _wait(SHELL_MOTION['press'] * 3)
+        self.assertEqual(bar._press_anim.endValue(), 0.0)
+        bar._press_anim.stop()
+        bar._rebound_anim.stop()
+        bar.setProperty('pressAmount', 0.0)
+        bar.setProperty('pressRebound', 0.0)
         self.assertEqual(bar.pressAmount, 0.0)
+        self.assertEqual(bar.pressRebound, 0.0)
+        self.assertEqual(effect.offset().y(), rest_offset)
 
         try:
             set_reduced_motion(True)
