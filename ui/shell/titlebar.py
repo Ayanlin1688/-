@@ -43,18 +43,38 @@ class ShellTitleBar(QWidget):
         self.title_label.setObjectName('shellTitleLabel')
         font = QFont(self.title_label.font())
         font.setPixelSize(px(SHELL_FONT['subtitle'][0]))
-        font.setBold(True)
+        font.setWeight(QFont.DemiBold)
         self.title_label.setFont(font)
         self.title_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         lay.addWidget(self.title_label, 1)
 
+        # W2：全局状态占位（右侧），由宿主按需注入状态文案；默认空串不占视觉。
+        self.status_label = QLabel('', self)
+        self.status_label.setObjectName('shellStatusLabel')
+        status_font = QFont(self.status_label.font())
+        status_font.setPixelSize(px(SHELL_FONT['caption'][0]))
+        self.status_label.setFont(status_font)
+        self.status_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
+        self.status_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        lay.addWidget(self.status_label, 0)
+
     def set_title(self, title: str):
         self.title_label.setText(title)
 
+    def set_status(self, text: str):
+        """写入全局状态占位（空串即隐藏内容）。"""
+        self.status_label.setText(text or '')
+
     def refresh_theme(self):
-        for widget in (self.menu_button, self.title_label):
+        for widget in (self.menu_button, self.title_label, self.status_label):
             font = QFont(widget.font())
-            font.setPixelSize(px(SHELL_FONT['subtitle'][0] if widget is self.title_label else SHELL_FONT['body'][0]))
+            if widget is self.title_label:
+                font.setPixelSize(px(SHELL_FONT['subtitle'][0]))
+                font.setWeight(QFont.DemiBold)
+            elif widget is self.status_label:
+                font.setPixelSize(px(SHELL_FONT['caption'][0]))
+            else:
+                font.setPixelSize(px(SHELL_FONT['body'][0]))
             widget.setFont(font)
         self.style().polish(self)
         self.update()

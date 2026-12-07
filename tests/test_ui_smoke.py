@@ -119,17 +119,24 @@ class UiSmokeTests(unittest.TestCase):
     def test_navigation_brand_and_titlebar_show_english_title_only_once(self):
         self.window.show()
         flush_layout(self.app, self.window)
-        labels = [label for label in self.window.titleBar.findChildren(QLabel)
+        # G08 功能断言：chrome 带内同一标题只出现一处。W2 后原生 titleBar
+        # 的标题/图标已清空隐藏，标题唯一落在内容区头部行 ShellTitleBar。
+        native = [label for label in self.window.titleBar.findChildren(QLabel)
                   if label.text() == self.window.windowTitle()]
-        self.assertTrue(labels)
+        self.assertFalse(any(label.isVisible() for label in native))
+        shell = self.window._shell_titlebar
+        labels = [shell.title_label]
+        self.assertEqual(len(labels), 1)
+        self.assertTrue(labels[0].isVisible())
         from ui.tokens import px
         for label in labels:
-            self.assertEqual(label.font().pixelSize(), px(14))
-            self.assertFalse(label.font().bold())
+            self.assertEqual(label.font().pixelSize(), px(15))
+            self.assertTrue(label.font().bold())
         for collapsed in (False, True, False):
             self.window._sync_nav_pane(collapsed)
             self.assertEqual(self.window.brand_logo._expanded, not collapsed)
-            self.assertEqual(sum(label.isVisible() for label in labels), int(collapsed))
+            # 标题在内容区，侧栏折叠与否都保持可见。
+            self.assertTrue(shell.title_label.isVisible())
             self.assertEqual(self.window.brand_logo.title_text, 'LIN AIGC 自动化客户端')
 
     def test_advanced_parameters_toggle_with_collapsible_state(self):

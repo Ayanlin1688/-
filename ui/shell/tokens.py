@@ -60,7 +60,7 @@ from ..tokens import NAV_COLLAPSED_WIDTH, NAV_EXPAND_WIDTH  # noqa: E402
 SHELL_WIDTH = {
     'collapsed': NAV_COLLAPSED_WIDTH,   # 64
     'expanded': NAV_EXPAND_WIDTH,       # 240
-    'titlebar': 48,
+    'titlebar': 40,    # W2：内容区头部行高度（原生 titleBar 仍占 48px 拖动带）
     'nav_row': 40,                      # 导航项高 40px（热区 ≥ 28）
     'group_header': 28,
     'floating_gap': 24,                 # 悬浮岛距内容底边

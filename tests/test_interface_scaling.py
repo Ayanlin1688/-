@@ -754,9 +754,12 @@ class InterfaceWindowTests(unittest.TestCase):
         panel = self.window.navigationInterface.panel
         panel.expandAni.stop()
         panel.expandAni.setDuration(0)
-        labels = [label for label in self.window.titleBar.findChildren(QLabel)
+        # W2/G08：标题唯一落在内容区头部行；原生 titleBar 不再显示标题。
+        shell = self.window._shell_titlebar
+        self.assertTrue(shell.title_label.isVisible())
+        native = [label for label in self.window.titleBar.findChildren(QLabel)
                   if label.text() == self.window.windowTitle()]
-        self.assertTrue(labels)
+        self.assertFalse(any(label.isVisible() for label in native))
         for choice in ('1.0', '1.5', '1.6', '1.0'):
             with self.subTest(scale=choice):
                 self.manager.config['appearance']['ui_scale'] = choice
@@ -772,7 +775,8 @@ class InterfaceWindowTests(unittest.TestCase):
                     self.assertEqual(brand.width(), brand.expanded_width())
                     self.assertTrue(panel.rect().contains(bounds), (bounds, panel.rect()))
                     self.assertEqual(panel.width(), panel.expandWidth)
-                    self.assertFalse(any(label.isVisible() for label in labels))
+                    # 标题在内容区，旧导航面板展开/折叠都不影响其可见性。
+                    self.assertTrue(shell.title_label.isVisible())
 
     def test_task_rows_and_headers_share_scaled_metrics(self):
         panel = self.window.workspace_page.queue_panel

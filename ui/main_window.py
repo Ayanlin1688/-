@@ -199,6 +199,39 @@ class MainWindow(FluentWindow):
             'setting': FIF.SETTING, 'shopping': ShoppingBagIcon(),
         }.get(name)
 
+    def _shell_page_title(self, route_key):
+        """按路由键取走 tr() 的页面标题（W2/G08：标题随路由与语言切换）。
+
+        复用 ``_SHELL_NAV_GROUPS`` 的既有文案，不新增中文字面量（i18n ratchet）。
+        """
+        for _group, routes in self._SHELL_NAV_GROUPS:
+            for key, text, _icon in routes:
+                if key == route_key:
+                    return tr(text)
+        return self.windowTitle()
+
+    def _hide_native_title(self):
+        """清空并隐藏原生 titleBar 的标题与图标（W2）：标题只留在内容区头部行。"""
+        bar = getattr(self, 'titleBar', None)
+        if bar is None:
+            return
+        native_title = getattr(bar, 'titleLabel', None)
+        if native_title is not None:
+            native_title.setText('')
+            native_title.hide()
+        native_icon = getattr(bar, 'iconLabel', None)
+        if native_icon is not None:
+            native_icon.hide()
+
+    def setWindowTitle(self, title):
+        """QFluentWidgets 可能在 setWindowTitle 时把文案写回原生 titleLabel。
+
+        shell 模式下每次写回后立即再清空隐藏，保证 chrome 带内标题唯一（G08）。
+        """
+        super().setWindowTitle(title)
+        if getattr(self, '_use_shell_nav', False):
+            self._hide_native_title()
+
     def _setup_shell_chrome(self):
         """装配新外壳：停用原生 NavigationInterface，接上 Shell 三件套。
 
@@ -216,15 +249,17 @@ class MainWindow(FluentWindow):
 
         self._shell_sidebar = ShellSideBar(self)
         self._shell_titlebar = ShellTitleBar(APP_NAME, self)
-        # 原生 Fluent titleBar 已是唯一标题来源；隐藏壳内第二标题，避免 48px 带内重影。
-        # set_title() 仍照常更新文本，menu_button 保持可见作为折叠入口。
-        self._shell_titlebar.title_label.hide()
         self._shell_host = ShellContentHost(self.stackedWidget, self)
+        # W2：标题归属内容区头部行——ShellTitleBar 嵌入卡片之上的 24px 边距内，
+        # 页面标题走 tr() 随路由切换；原生 48px titleBar 只留窗口按钮与拖动热区。
+        self._shell_titlebar.title_label.show()
+        self._shell_host.set_header(self._shell_titlebar)
+        # 原生 48px titleBar 只留窗口按钮与拖动热区，标题/图标一律清空隐藏。
+        self._hide_native_title()
 
         shell_right = QVBoxLayout()
         shell_right.setContentsMargins(0, 0, 0, 0)
         shell_right.setSpacing(0)
-        shell_right.addWidget(self._shell_titlebar, 0)
         shell_right.addWidget(self._shell_host, 1)
 
         self.hBoxLayout.setContentsMargins(0, 48, 0, 0)
@@ -233,6 +268,8 @@ class MainWindow(FluentWindow):
         self.hBoxLayout.setStretchFactor(shell_right, 1)
 
         self._shell_sidebar.routeRequested.connect(self._on_shell_route)
+        # W1.7：品牌区折叠按钮与标题栏入口共用同一条状态链（折叠 + 记忆偏好）。
+        self._shell_sidebar.toggleRequested.connect(self._toggle_shell_sidebar)
         self._shell_titlebar.toggleRequested.connect(self._toggle_shell_sidebar)
         self._shell_routes = {}
         self._shell_group_labels = []
@@ -266,7 +303,8 @@ class MainWindow(FluentWindow):
         if widget is None:
             return
         self._shell_sidebar.set_current(widget.objectName())
-        self._shell_titlebar.set_title(widget.windowTitle() or self.windowTitle())
+        # W2/G08：标题走 tr()，随路由切换；页面 windowTitle 多为空，改为按路由键取。
+        self._shell_titlebar.set_title(self._shell_page_title(widget.objectName()))
         self._updateStackedBackground()
 
     def _refresh_theme_chrome(self):
@@ -292,8 +330,9 @@ class MainWindow(FluentWindow):
         super().switchTo(interface)
         interface.update()
         if getattr(self, '_use_shell_nav', False):
-            # 新外壳：立即同步选中胶囊（currentChanged 也会再同步一次，幂等）。
+            # 新外壳：立即同步选中胶囊与标题（currentChanged 也会再同步一次，幂等）。
             self._shell_sidebar.set_current(interface.objectName())
+            self._shell_titlebar.set_title(self._shell_page_title(interface.objectName()))
         else:
             QTimer.singleShot(0, self._update_nav_sliding_indicator)
 
@@ -467,7 +506,9 @@ class MainWindow(FluentWindow):
             pass
         widget = self.stackedWidget.currentWidget()
         if widget is not None:
-            self._shell_titlebar.set_title(widget.windowTitle() or self.windowTitle())
+            self._shell_titlebar.set_title(self._shell_page_title(widget.objectName()))
+        # 语言切换可能触发 setWindowTitle 写回原生 label，重翻后再清一次。
+        self._hide_native_title()
 
     def _retranslate_chrome(self):
         """语言切换即时生效：导航项 / 关于入口 / 菜单按钮提示。"""
@@ -532,6 +573,9 @@ class MainWindow(FluentWindow):
             if title_label is not None:
                 title_label.setText(_name)
             self.setWindowTitle(_name)
+            # shell 模式：任何窗口标题写回后，原生 titleLabel/iconLabel 都不能重现。
+            if getattr(self, '_use_shell_nav', False):
+                self._hide_native_title()
         except Exception:
             pass
 

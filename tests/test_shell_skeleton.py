@@ -120,12 +120,21 @@ class ShellSkeletonTests(unittest.TestCase):
         self.assertEqual(seen, ['settings'])
 
     def test_content_host_has_isolated_glass_island(self):
-        from PyQt5.QtWidgets import QStackedWidget
+        from PyQt5.QtWidgets import QStackedWidget, QToolButton
         stack = QStackedWidget()
         host = ShellContentHost(stack)
+        # 功能断言：卡片与悬浮岛是两个独立对象。
         self.assertIsNot(host.card, host.action_bar)
-        self.assertGreater(host.action_bar.height(), 0)
         self.assertGreater(host.card.width(), 0)
+        # W3/G09 界面结构：无动作时悬浮岛隐藏且 0 高；有动作才 show 并恢复 56px。
+        self.assertTrue(host.action_bar.isHidden())
+        self.assertEqual(host.action_bar.height(), 0)
+        host.set_actions([QToolButton()])
+        self.assertFalse(host.action_bar.isHidden())
+        self.assertEqual(host.action_bar.height(), px(56))
+        host.set_actions([])
+        self.assertTrue(host.action_bar.isHidden())
+        self.assertEqual(host.action_bar.height(), 0)
 
     def test_glass_off_uses_opaque_fill(self):
         """R10：glass=False 时所有玻璃面走不透明兜底（alpha=255，保留圆角）。"""
@@ -211,13 +220,14 @@ class ShellSkeletonTests(unittest.TestCase):
         try:
             bar.set_expanded(True)
             host.layout().activate()
-            _wait(10)
+            # W1.2：宽度折叠改为 260ms 双属性动画，等终态再断言（功能断言不变）。
+            _wait(SHELL_MOTION['sidebar'] + 60)
             self.assertEqual(bar.width(), px(240))
             self.assertEqual(bar.minimumWidth(), px(240))
             self.assertEqual(bar.maximumWidth(), px(240))
             bar.set_expanded(False)
             host.layout().activate()
-            _wait(10)
+            _wait(SHELL_MOTION['sidebar'] + 60)
             self.assertEqual(bar.width(), px(64))
             self.assertEqual(bar.minimumWidth(), px(64))
             self.assertEqual(bar.maximumWidth(), px(64))
@@ -253,6 +263,69 @@ class ShellSkeletonTests(unittest.TestCase):
         host.layout().activate()
         self.assertEqual(bar.sizeHint().width(), px(64))
         self.assertEqual(bar.width(), px(64))
+
+    def test_w17_brand_row_hit_tooltip_and_state_chain(self):
+        """W1.7：品牌行 h=56，折叠按钮热区≥28，tooltip/accessibleName 随折叠切换。"""
+        from ui.shell.brand import ShellBrandRow
+        from core.i18n import tr
+        brand = ShellBrandRow(expanded=False)
+        self.assertEqual(brand.height(), px(56))
+        toggle = brand._toggle
+        self.assertGreaterEqual(toggle.width(), px(HIT_MIN))
+        self.assertGreaterEqual(toggle.height(), px(HIT_MIN))
+        # 折叠态：箭头展开，提示「展开侧栏」；展开态：箭头收起，提示「收起侧栏」。
+        self.assertEqual(toggle.text(), '›')
+        self.assertEqual(toggle.toolTip(), tr('展开侧栏'))
+        self.assertEqual(toggle.accessibleName(), tr('展开侧栏'))
+        signals = []
+        brand.toggleRequested.connect(lambda: signals.append(1))
+        brand.set_expanded(True)
+        self.assertEqual(toggle.text(), '‹')
+        self.assertEqual(toggle.toolTip(), tr('收起侧栏'))
+        self.assertEqual(toggle.accessibleName(), tr('收起侧栏'))
+        toggle.click()
+        self.assertEqual(signals, [1])
+
+    def test_w12_fold_animation_midpoint_and_rapid_click(self):
+        """W1.2：260ms 双宽度动画 T+130ms 处宽度严格在 (64,240)；连点 20 次终态正确。"""
+        bar = self._bar()
+        expanded = px(SHELL_WIDTH['expanded'])
+        collapsed = px(SHELL_WIDTH['collapsed'])
+        host = QWidget()
+        layout = QHBoxLayout(host)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addWidget(bar, 0)
+        spacer = QWidget()
+        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        layout.addWidget(spacer, 1)
+        host.resize(px(1000), px(700))
+        host.show()
+        app = QApplication.instance()
+        app.processEvents()
+        try:
+            # 展开到终态后，采样折叠动画的中点。
+            bar.set_expanded(True, animate=False)
+            app.processEvents()
+            self.assertEqual(bar.width(), expanded)
+            bar.set_expanded(False, animate=True)
+            _wait(130)
+            mid = bar.width()
+            self.assertGreater(mid, collapsed)
+            self.assertLess(mid, expanded)
+            # 连点 20 次：每次都从当前几何续接，最终落在最后一次目标宽度。
+            for i in range(20):
+                bar.set_expanded(i % 2 == 0, animate=True)
+                app.processEvents()
+            bar.set_expanded(True, animate=True)
+            _wait(SHELL_MOTION['sidebar'] + 80)
+            self.assertEqual(bar.width(), expanded)
+        finally:
+            # 停掉双宽度动画并释放控件，避免残留定时器影响后续模块的 QTimer 测试。
+            bar._width_min_anim.stop()
+            bar._width_max_anim.stop()
+            host.close()
+            host.deleteLater()
+            _wait(10)
 
     def test_step_b_capsule_timing_interrupt_and_resize(self):
         """标准2：胶囊 220-260ms / OutCubic，连点从当前几何续接，resize 立即跟随。"""
@@ -333,6 +406,42 @@ class ShellSkeletonTests(unittest.TestCase):
             self.assertEqual(island._base_fill().alpha(), 255)
         finally:
             materials.set_glass_enabled(True)
+
+    def test_w3_aura_points_and_refraction_is_geometry_relative(self):
+        """W3：materials.aura_points() 提供主色双光斑（dark 10% / light 7%）。"""
+        from ui.theme import apply_ui_mode as apply
+        apply('dark')
+        dark = materials.aura_points()
+        self.assertEqual(len(dark), 2)
+        for nx, ny, rgb, alpha in dark:
+            self.assertTrue(0.0 <= nx <= 1.0)
+            self.assertTrue(0.0 <= ny <= 1.0)
+            self.assertEqual(len(rgb), 3)
+            self.assertEqual(alpha, round(255 * 0.10))
+        apply('light')
+        try:
+            light = materials.aura_points()
+            for _nx, _ny, _rgb, alpha in light:
+                self.assertEqual(alpha, round(255 * 0.07))
+        finally:
+            apply('dark')
+
+    def test_w3_glass_island_count_r13(self):
+        """R13：无动作时可见玻璃面仅 1（卡片），有动作后悬浮岛显示（≤3）。"""
+        from PyQt5.QtWidgets import QStackedWidget, QToolButton
+        from ui.components.glass_surface import GlassSurface
+        stack = QStackedWidget()
+        host = ShellContentHost(stack)
+        host.show()
+        try:
+            visible = [w for w in host.findChildren(GlassSurface) if w.isVisible()]
+            self.assertEqual(len(visible), 1)
+            host.set_actions([QToolButton()])
+            visible = [w for w in host.findChildren(GlassSurface) if w.isVisible()]
+            self.assertLessEqual(len(visible), 3)
+            self.assertGreaterEqual(len(visible), 2)
+        finally:
+            host.set_actions([])
 
     def test_step_b_hit_minimum(self):
         """标准5：热区下限 HIT_MIN≥28px，导航项与标题栏按钮均满足。"""

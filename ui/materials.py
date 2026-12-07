@@ -87,6 +87,25 @@ def glass_enabled() -> bool:
     return GLASS_ENABLED
 
 
+def aura_points():
+    """液态玻璃环境双光斑（DESIGN_EXTRACT R15）：主色，左上 + 右下。
+
+    - 强度：dark 10% / light 7%（相对不透明度的叠加 alpha）；
+    - 返回 ``(nx, ny, rgb, alpha255)``，nx/ny 为相对玻璃矩形的归一化锚点；
+    - ``GlassSurface`` 每次 paintEvent 用当前 rect 即时换算锚点并做采样偏移
+      折射，窗口/卡片几何变化实时联动，不使用任何静态贴图。
+
+    颜色取当前主题强调色，零硬编码色值。
+    """
+    strength = 0.07 if LIGHT_MODE else 0.10
+    alpha = round(255 * strength)
+    ar, ag, ab = (int(v) for v in THEME['accent_rgb'])
+    return (
+        (0.18, 0.12, (ar, ag, ab), alpha),
+        (0.82, 0.88, (ar, ag, ab), alpha),
+    )
+
+
 def accent_color():
     return THEME['accent']
 

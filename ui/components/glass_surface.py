@@ -12,8 +12,8 @@ R10（DESIGN_EXTRACT.md）：
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, QEasingCurve, QPropertyAnimation, pyqtProperty
-from PyQt5.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
+from PyQt5.QtCore import Qt, QEasingCurve, QPropertyAnimation, pyqtProperty, QPointF
+from PyQt5.QtGui import QColor, QLinearGradient, QRadialGradient, QPainter, QPainterPath
 from PyQt5.QtWidgets import QFrame, QGraphicsDropShadowEffect, QPushButton, QWidget
 
 from .. import materials
@@ -112,6 +112,35 @@ class GlassSurface(QFrame):
             return QColor(rgb[0], rgb[1], rgb[2], 255)
         return QColor(255, 255, 255, 217) if light else QColor(17, 26, 49, 184)
 
+    def _aura_refraction(self, painter, rect, path):
+        """按玻璃矩形相对光斑坐标做采样偏移折射（R15）。
+
+        光斑锚点是相对矩形的归一化坐标，每次 paintEvent 用当前 rect 实时重算，
+        几何变化立即联动；采样偏移沿「锚点 → 矩形中心」方向微调光斑中心，
+        模拟玻璃边缘把外部光斑折射进来的位移。禁用静态贴图。
+        glass=False 时不叠加（R10 兜底 alpha=255）。
+        """
+        if not materials.glass_enabled():
+            return
+        points = materials.aura_points()
+        if not points:
+            return
+        rw, rh = rect.width(), rect.height()
+        if rw <= 0 or rh <= 0:
+            return
+        cx, cy = rect.x() + rw / 2.0, rect.y() + rh / 2.0
+        span = max(1.0, float(max(rw, rh)))
+        for nx, ny, rgb, alpha in points:
+            ax = rect.x() + nx * rw
+            ay = rect.y() + ny * rh
+            # 采样偏移：把光斑朝矩形中心方向推入一小段（折射位移）。
+            sx = ax + (cx - ax) * 0.30
+            sy = ay + (cy - ay) * 0.30
+            gradient = QRadialGradient(QPointF(sx, sy), span * 0.9)
+            gradient.setColorAt(0, QColor(rgb[0], rgb[1], rgb[2], alpha))
+            gradient.setColorAt(1, QColor(rgb[0], rgb[1], rgb[2], 0))
+            painter.fillPath(path, gradient)
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -127,6 +156,9 @@ class GlassSurface(QFrame):
             hover_boost = round(18 * self._hover_amount) - round(10 * self._press_amount)
             fill.setAlpha(max(0, min(255, fill.alpha() + hover_boost)))
         painter.fillPath(path, fill)
+        # R15：双光斑折射层，随矩形几何实时重算；glass=False 下不叠加，
+        # 保证不透明兜底的填充 alpha 恒为 255。
+        self._aura_refraction(painter, rect, path)
         th = materials.palette()
         border_rgb = th.get('border', (255, 255, 255, 40))
         painter.setPen(Qt.NoPen)

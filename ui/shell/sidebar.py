@@ -19,6 +19,7 @@ from .. import materials, tokens as ui_tokens
 from ..motion import reduced_motion
 from ..tokens import px
 from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH
+from .brand import ShellBrandRow
 
 
 class ShellNavItem(QToolButton):
@@ -248,6 +249,7 @@ class ShellSideBar(QWidget):
     """整壳侧栏。外部通过 add_item 注册导航项，切换时调用 set_current。"""
 
     routeRequested = pyqtSignal(str)
+    toggleRequested = pyqtSignal()
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -260,6 +262,10 @@ class ShellSideBar(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        # W1.7 品牌区：顶部 h=56，折叠按钮与标题栏入口共用 toggleRequested 状态链。
+        self._brand = ShellBrandRow(expanded=False, parent=self)
+        self._brand.toggleRequested.connect(self.toggleRequested)
+        root.addWidget(self._brand, 0)
         self._rows = QWidget(self)
         self._rows.setObjectName('shellNavRows')
         self._rows_layout = QVBoxLayout(self._rows)
@@ -271,6 +277,13 @@ class ShellSideBar(QWidget):
         self._capsule = ShellCapsule(self._rows)
         self._capsule.lower()
         self._current_key = None
+        # W1.2：双 QPropertyAnimation 驱动宽度折叠，minimum/maximum 同步到位，
+        # 让 hBoxLayout 按 widget 宽度自动联动主内容，无需额外动画。
+        self._width_min_anim = QPropertyAnimation(self, b'minimumWidth', self)
+        self._width_max_anim = QPropertyAnimation(self, b'maximumWidth', self)
+        for anim in (self._width_min_anim, self._width_max_anim):
+            anim.setDuration(SHELL_MOTION['sidebar'])
+            anim.setEasingCurve(QEasingCurve.OutCubic)
 
     # ---- 构建 ----
     def add_group(self, title: str):
@@ -313,16 +326,36 @@ class ShellSideBar(QWidget):
             item.setChecked(item._key == key)
         QTimer.singleShot(0, lambda: self._sync_capsule(animate=animate))
 
-    def set_expanded(self, expanded: bool):
-        """双态切换；显式把 width_hint() 固定到 widget 实际宽度，布局才会尊重该宽度。"""
+    def set_expanded(self, expanded: bool, animate: bool = True):
+        """双态切换（W1.2）。
+
+        展开 240 / 收起 64：minimumWidth 与 maximumWidth 走双
+        ``QPropertyAnimation``（260ms OutCubic），hBoxLayout 按被夹住的
+        widget 宽度自动联动主内容，无需额外动画。动画期间宽度严格落在
+        (64, 240) 开区间内；reduced_motion 或未 show 的控件直接到位
+        （保住"立即到位"的既有功能契约）。
+        """
         self._expanded = bool(expanded)
         for item in self._items:
             item.set_expanded(self._expanded)
         for _title, label in self._groups:
             label.setVisible(self._expanded)
-        # setMinimumWidth 不足以让 hBoxLayout 按 hint 分配：展开态会被 item 文字撑到
-        # ~136px。setFixedWidth 同时压住 minimum/maximum，真实宽度严格等于双态 token。
-        self.setFixedWidth(self.width_hint())
+        if getattr(self, '_brand', None) is not None:
+            self._brand.set_expanded(self._expanded)
+        target = self.width_hint()
+        self._width_min_anim.stop()
+        self._width_max_anim.stop()
+        instant = reduced_motion() or not animate or not self.isVisible()
+        if instant:
+            # setFixedWidth 同时压住 min/max，真实宽度严格等于双态 token。
+            self.setFixedWidth(target)
+        else:
+            start = self.width()
+            for anim, end in ((self._width_min_anim, target), (self._width_max_anim, target)):
+                anim.setDuration(0 if reduced_motion() else SHELL_MOTION['sidebar'])
+                anim.setStartValue(start)
+                anim.setEndValue(end)
+                anim.start()
         self._sync_capsule(animate=False)
         self.updateGeometry()
 
@@ -383,5 +416,7 @@ class ShellSideBar(QWidget):
         self._capsule.update()
         for item in self._items:
             item.refresh_theme()
+        if getattr(self, '_brand', None) is not None:
+            self._brand.refresh_theme()
         self.style().polish(self)
         self.update()

@@ -66,11 +66,16 @@ class Round2RefineTests(unittest.TestCase):
         self.assertIn('选择目录', panel.empty_button.text())
 
     def test_titlebar_gap_and_dialog_chrome(self):
-        QTest.qWait(120)  # 等待延迟应用的标题栏补丁
-        self.assertTrue(getattr(self.window.titleBar, '_studio_gap', False))
-        labels = [c for c in self.window.titleBar.children() if hasattr(c, 'text') and callable(getattr(c, 'text', None)) and c.text()]
-        title = labels[-1]
-        self.assertGreaterEqual(title.x(), 26)
+        QTest.qWait(120)  # 等待标题栏补丁/外壳装配完成
+        # W2/G08：标题唯一落在内容区头部行；原生 titleBar 不再承载标题，
+        # 旧的 _studio_gap（原生标题 x≥26 防徽标遮挡）随之退役。
+        shell_title = self.window._shell_titlebar.title_label
+        self.assertTrue(shell_title.isVisible())
+        native_titles = [c for c in self.window.titleBar.children()
+                         if hasattr(c, 'text') and callable(getattr(c, 'text', None))
+                         and c.text() == self.window.windowTitle()]
+        self.assertFalse(any(c.isVisible() for c in native_titles))
+        self.assertGreaterEqual(shell_title.x(), 0)
 
         page = self.window.workspace_page
         page.open_controls()
