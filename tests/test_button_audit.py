@@ -237,11 +237,11 @@ class ButtonAuditTests(unittest.TestCase):
         self.assertIs(self.window.stackedWidget.currentWidget(), self.window.workspace_page)
 
     def test_main_navigation_and_maximize_buttons(self):
+        sidebar = self.window._shell_sidebar
         for page in (self.window.settings_page, self.window.history_page, self.window.workspace_page):
-            item = self.window.navigationInterface.widget(page.objectName()).itemWidget
-            QTest.mouseClick(item, Qt.LeftButton, pos=QPoint(20, 18))
+            item = next(it for it in sidebar._items if it._key == page.objectName())
+            item.click()
             self.assertIs(self.window.stackedWidget.currentWidget(), page)
-        menu = self.window.navigationInterface.panel.menuButton
 
         def wait_nav_expanded(expected, timeout_ms=2000, step_ms=25):
             # 有上限的条件轮询：等导航动画结束并把 nav_expanded 写回配置
@@ -252,11 +252,13 @@ class ButtonAuditTests(unittest.TestCase):
                     return
                 QTest.qWait(step_ms)
 
-        menu.click()
+        self.window._toggle_shell_sidebar()
         wait_nav_expanded(True)
+        self.assertTrue(sidebar.is_expanded())
         self.assertTrue(self.config.config['appearance']['nav_expanded'])
-        menu.click()
+        self.window._toggle_shell_sidebar()
         wait_nav_expanded(False)
+        self.assertFalse(sidebar.is_expanded())
         self.assertFalse(self.config.config['appearance']['nav_expanded'])
         with patch.object(self.window, '_release_titlebar_mouse'):
             self.window.titleBar.maxBtn.click()

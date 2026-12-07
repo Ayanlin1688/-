@@ -1,25 +1,22 @@
-"""导航项展开态点击回归：点击后不得收缩消失（QFluentWidgets 展开动画 sizeHint=0 缺陷）。
+"""New-shell navigation click regressions: expand round trips and single selection.
 
-实测复现：展开态点击「历史记录/设置/工作台」→ setExpanded 动画按 sizeHint（宽 0）设置尺寸，
-被点击项宽度归零从界面消失；用户侧表现为“点击后就消失了”。
-
-选中态按段10改为蓝色实心圆角条、白色图标/文字；像素回归同时守住单一选中项，
-展开/折叠和四档缩放不得叠加旧竖线或丢失选中背景。
+点击后不得收缩消失的回归迁移到可见的 ShellSideBar：路由项点击仍须切页，
+折叠/展开两态与四档缩放下宽度稳定，选中胶囊始终唯一跟随当前页。
+旧 navigationInterface 仅是回滚对象，不再作为断言目标。
 """
-import math
 import os
 import tempfile
 import unittest
 from pathlib import Path
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
 from PyQt5.QtCore import QPoint, Qt
-from PyQt5.QtGui import QColor
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication
 
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
-from ui import materials
+from ui.shell.tokens import HIT_MIN, SHELL_MOTION, SHELL_WIDTH
 from ui.tokens import px
 
 
@@ -39,26 +36,45 @@ class NavExpandClickTests(unittest.TestCase):
         manager = ConfigManager(Path(temp.name) / 'config.json')
         manager.load_config()
         window = MainWindow(manager, network_time=False, model_sync=False)
+        # 与样板一致：保留 CoalescedCall 语义，但禁用响应式自动收起以固定双态。
+        window._responsive_resize.callback = lambda: None
         window.resize(1200, 800)
         window.show()
         QTest.qWait(400)
         flush_layout(self.app, window)
         return temp, window
 
+    @staticmethod
+    def _item(window, route):
+        return next(it for it in window._shell_sidebar._items if it._key == route)
+
+    @staticmethod
+    def _page(window, route):
+        return next(window.stackedWidget.widget(i)
+                    for i in range(window.stackedWidget.count())
+                    if window.stackedWidget.widget(i).objectName() == route)
+
     def test_click_in_expand_mode_keeps_item_width(self):
         temp, window = self._window()
         try:
-            nav = window.navigationInterface
-            if nav.panel.isCollapsed():
-                window._toggle_navigation()          # 展开（240 宽文字导航）
-                QTest.qWait(600)
+            sidebar = window._shell_sidebar
+            if not sidebar.is_expanded():
+                window._toggle_shell_sidebar()
+                QTest.qWait(SHELL_MOTION['sidebar'] + 60)
+            flush_layout(self.app, window)
+            self.assertTrue(sidebar.is_expanded())
+            self.assertEqual(sidebar.width_hint(), px(SHELL_WIDTH['expanded']))
             for route in ('historyPage', 'settingsPage', 'workspacePage'):
-                item = nav.widget(route)
-                inner = item.itemWidget
-                inner.itemClicked.emit(True, False)  # 与真实点击同一条处理链（叶子 clickArrow 恒 False）
-                QTest.qWait(400)
-                self.assertGreater(item.width(), 120,
-                                   f'{route} 点击后宽度异常：{item.width()}（应保持展开宽度，而非收缩消失）')
+                item = self._item(window, route)
+                before = item.width()
+                item.click()
+                QTest.qWait(60)
+                flush_layout(self.app, window)
+                self.assertTrue(sidebar.is_expanded(), route)
+                self.assertEqual(sidebar.width_hint(), px(SHELL_WIDTH['expanded']))
+                self.assertGreaterEqual(item.width(), px(HIT_MIN), route)
+                self.assertEqual(item.width(), before, route)
+                self.assertIs(window.stackedWidget.currentWidget(), self._page(window, route))
         finally:
             window.close()
             window.deleteLater()
@@ -68,19 +84,25 @@ class NavExpandClickTests(unittest.TestCase):
     def test_expand_toggle_round_trip_keeps_widths(self):
         temp, window = self._window()
         try:
-            nav = window.navigationInterface
+            sidebar = window._shell_sidebar
             for _ in range(2):
-                window._toggle_navigation()
-                QTest.qWait(500)
+                window._toggle_shell_sidebar()
+                QTest.qWait(SHELL_MOTION['sidebar'] + 60)
+                flush_layout(self.app, window)
                 for route in ('historyPage', 'settingsPage'):
-                    item = nav.widget(route)
-                    inner = item.itemWidget
-                    inner.itemClicked.emit(True, False)
-                    QTest.qWait(250)
+                    item = self._item(window, route)
+                    before = item.width()
+                    item.click()
+                    QTest.qWait(60)
+                    flush_layout(self.app, window)
+                    self.assertGreaterEqual(item.width(), px(HIT_MIN), route)
+                    self.assertEqual(item.width(), before, route)
+            self.assertFalse(sidebar.is_expanded())
+            self.assertEqual(sidebar.width_hint(), px(SHELL_WIDTH['collapsed']))
             for route in ('historyPage', 'settingsPage', 'workspacePage'):
-                item = nav.widget(route)
-                self.assertEqual(item.width(), px(48),
-                                 f'{route} 折叠宽度异常：{item.width()}')
+                item = self._item(window, route)
+                self.assertGreaterEqual(item.width(), px(HIT_MIN), route)
+                self.assertLessEqual(item.width(), sidebar.width(), route)
         finally:
             window.close()
             window.deleteLater()
@@ -89,7 +111,7 @@ class NavExpandClickTests(unittest.TestCase):
 
 
 class NavSelectionSingletonTests(unittest.TestCase):
-    """段10：蓝色圆角条只标识当前页，白色图标/文字在两态均可读。"""
+    """选中胶囊只标识当前页；双态与缩放均保持唯一选中和可读文字/图标。"""
 
     @classmethod
     def setUpClass(cls):
@@ -105,75 +127,65 @@ class NavSelectionSingletonTests(unittest.TestCase):
         self.manager = ConfigManager(Path(self.temp.name) / 'config.json')
         self.manager.load_config()
         self.window = MainWindow(self.manager, network_time=False, model_sync=False)
+        self.window._responsive_resize.callback = lambda: None
         self.window.resize(1200, 800)
         self.window.show()
         QTest.qWait(300)
         flush_layout(self.app, self.window)
-        # 滑动指示条动画只影响面板层叠加，关闭后选中态同步落位，便于稳定做像素统计。
-        self.window.navigationInterface.setIndicatorAnimationEnabled(False)
 
     def tearDown(self):
         self.window.close()
         self.window.deleteLater()
         QTest.qWait(100)
 
+    def _item(self, route):
+        return next(it for it in self.window._shell_sidebar._items if it._key == route)
+
+    def _page(self, route):
+        return next(self.window.stackedWidget.widget(i)
+                    for i in range(self.window.stackedWidget.count())
+                    if self.window.stackedWidget.widget(i).objectName() == route)
+
+    def _set_mode(self, expanded):
+        sidebar = self.window._shell_sidebar
+        if sidebar.is_expanded() != expanded:
+            self.window._toggle_shell_sidebar()
+            QTest.qWait(SHELL_MOTION['sidebar'] + 60)
+        flush_layout(self.app, self.window)
+        self.assertEqual(sidebar.is_expanded(), expanded)
+
     def _assert_single_selection(self, route):
-        item = self.window.navigationInterface.widget(route)
-        inner = item.itemWidget
-        self.assertTrue(item.isSelected, route)
-        self.assertEqual(inner.height(), px(44))
-        image = inner.grab().toImage()
-        blue = QColor(materials.ecommerce_color('navigation_selected'))
-        # Away from glyphs the entire row is filled, including both edges.
-        for y in (px(5), image.height() - px(5)):
-            for x in range(px(9), image.width() - px(9)):
-                self.assertEqual(image.pixelColor(x, y), blue, (route, x, y))
-        self.assertNotEqual(image.pixelColor(0, 0), blue, 'selection must have rounded corners')
-
-        foreground = QColor(materials.ecommerce_color('navigation_selected_text'))
-        halfway = tuple((base + text) / 2 for base, text in zip(
-            blue.getRgb()[:3], foreground.getRgb()[:3]))
-
-        def foreground_pixels(left, right):
-            # Small scaled fonts blend their strokes with the selected blue.
-            # Count pixels reaching half the foreground contrast, including
-            # antialiasing, instead of requiring opaque white font interiors.
-            return sum(1 for x in range(max(0, math.floor(left)), min(image.width(), math.ceil(right)))
-                       for y in range(px(10), image.height() - px(10))
-                       if all(value >= threshold for value, threshold in zip(
-                           image.pixelColor(x, y).getRgb()[:3], halfway)))
-
-        icon_rect = self.window._rail_icon_rect(inner)
-        self.assertGreater(foreground_pixels(icon_rect.left(), icon_rect.right()), px(5), route)
-        if not inner.isCompacted:
-            text_rect = inner.textRect()
-            self.assertGreater(foreground_pixels(text_rect.left(), text_rect.right()), px(10), route)
-        selected = []
-        for page in (self.window.workspace_page, self.window.image_generation_page,
-                     self.window.video_creation_page, self.window.replica_page, self.window.ecommerce_page,
-                     self.window.history_page, self.window.settings_page):
-            other = self.window.navigationInterface.widget(page.objectName())
-            if other.isSelected:
-                selected.append(page.objectName())
-            else:
-                snapshot = other.itemWidget.grab().toImage()
-                self.assertNotEqual(snapshot.pixelColor(snapshot.width() // 2, px(5)), blue)
-        self.assertEqual(selected, [route])
+        sidebar = self.window._shell_sidebar
+        item = self._item(route)
+        self.assertTrue(item.isChecked(), route)
+        self.assertEqual([it._key for it in sidebar._items if it.isChecked()], [route])
+        self.assertEqual(item.height(), px(SHELL_WIDTH['nav_row']), route)
+        self.assertGreaterEqual(item.height(), px(HIT_MIN), route)
+        self.assertFalse(item.icon().isNull(), route)
+        if sidebar.is_expanded():
+            self.assertTrue(item.text().strip(), route)
+        else:
+            self.assertTrue(item.toolTip().strip(), route)
+            self.assertTrue(item.accessibleName().strip(), route)
+        # 选中提示由自绘胶囊承担：同步到位后几何必须贴合当前项。
+        sidebar._sync_capsule(animate=False)
+        capsule = sidebar._capsule
+        self.assertFalse(capsule.isHidden(), route)
+        self.assertEqual(capsule.height(), item.height(), route)
+        self.assertGreaterEqual(capsule.width(), item.width(), route)
+        item_top = item.mapTo(sidebar._rows, QPoint(0, 0)).y()
+        self.assertLessEqual(abs(capsule.y() - item_top), px(4), route)
 
     def test_default_collapsed_rail_has_single_filled_selection(self):
+        self._set_mode(False)
         self.window.switchTo(self.window.workspace_page)
         QTest.qWait(60)
         self._assert_single_selection('workspacePage')
 
     def test_expanded_and_collapsed_toggles_keep_single_filled_selection(self):
         self.window.switchTo(self.window.workspace_page)
-        QTest.qWait(60)
         for round_index in range(10):
-            expanded = round_index % 2 == 0
-            if self.window.navigationInterface.panel.isCollapsed() == expanded:
-                self.window._toggle_navigation()
-                QTest.qWait(450)
-            self.window._sync_nav_pane(self.window.navigationInterface.panel.isCollapsed())
+            self._set_mode(round_index % 2 == 0)
             self.window.switchTo(self.window.workspace_page)
             QTest.qWait(40)
             self._assert_single_selection('workspacePage')
@@ -195,53 +207,49 @@ class NavSelectionSingletonTests(unittest.TestCase):
                 self._assert_single_selection(route)
 
     def test_filled_selection_tracks_interface_scale(self):
-        panel = self.window.navigationInterface.panel
+        sidebar = self.window._shell_sidebar
         for choice in ('1.0', '1.25', '1.5', '1.75'):
             with self.subTest(scale=choice):
                 self.manager.config['appearance']['ui_scale'] = choice
                 self.window._apply_interface_scale()
-                if not panel.isCollapsed():
-                    panel.collapse()
-                    QTest.qWait(300)
-                self.window._sync_nav_pane(True)
+                sidebar.set_expanded(False, animate=False)
+                flush_layout(self.app, self.window)
                 self.window.switchTo(self.window.workspace_page)
                 QTest.qWait(80)
                 self._assert_single_selection('workspacePage')
-                expected_scale = float(choice)
-                self.assertEqual(px(44), round(44 * expected_scale))
+                self.assertEqual(self._item('workspacePage').height(),
+                                 px(SHELL_WIDTH['nav_row']))
         self.manager.config['appearance']['ui_scale'] = '1.0'
         self.window._apply_interface_scale()
-        self.window._sync_nav_pane(True)
+        sidebar.set_expanded(False, animate=False)
+        flush_layout(self.app, self.window)
         self.window.switchTo(self.window.workspace_page)
         QTest.qWait(80)
         self._assert_single_selection('workspacePage')
 
     def test_full_row_edges_click_through_at_all_scales_in_both_modes(self):
-        panel = self.window.navigationInterface.panel
-        pages = (self.window.workspace_page, self.window.image_generation_page,
-                 self.window.video_creation_page, self.window.replica_page, self.window.ecommerce_page,
-                 self.window.history_page, self.window.settings_page)
+        pages = [self._page(route) for route in (
+            'workspacePage', 'imageGenerationPage', 'videoCreationPage',
+            'replicaPage', 'ecommercePage', 'historyPage', 'settingsPage')]
         for scale in ('1.0', '1.25', '1.5', '1.75'):
             self.manager.config['appearance']['ui_scale'] = scale
             self.window._apply_interface_scale()
-            for collapsed in (True, False):
-                if panel.isCollapsed() != collapsed:
-                    self.window._toggle_navigation()
-                    QTest.qWait(350)
-                self.window._sync_nav_pane(collapsed)
+            for expanded in (False, True):
+                self.window._shell_sidebar.set_expanded(expanded, animate=False)
+                flush_layout(self.app, self.window)
                 for page in pages:
-                    inner = self.window.navigationInterface.widget(page.objectName()).itemWidget
-                    for point in (QPoint(1, inner.height() // 2),
-                                  QPoint(inner.width() - 2, inner.height() // 2),
-                                  QPoint(inner.width() // 2, inner.height() - 2)):
-                        with self.subTest(scale=scale, collapsed=collapsed,
+                    item = self._item(page.objectName())
+                    for point in (QPoint(1, item.height() // 2),
+                                  QPoint(item.width() - 2, item.height() // 2),
+                                  QPoint(item.width() // 2, item.height() - 2)):
+                        with self.subTest(scale=scale, expanded=expanded,
                                           route=page.objectName(), point=point):
                             self.window.switchTo(pages[1] if page is pages[0] else pages[0])
-                            QTest.mouseClick(inner, Qt.LeftButton, pos=point)
+                            QTest.mouseClick(item, Qt.LeftButton, pos=point)
                             self.assertIs(self.window.stackedWidget.currentWidget(), page)
-                            self.assertEqual(inner.height(), px(44))
-                            self.assertEqual(inner.size(), inner.parentWidget().size())
-
+                            self.assertTrue(item.isChecked())
+                            self.assertEqual(item.height(), px(SHELL_WIDTH['nav_row']))
+                            self.assertGreaterEqual(item.width(), px(HIT_MIN))
 
 if __name__ == '__main__':
     unittest.main()

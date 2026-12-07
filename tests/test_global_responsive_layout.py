@@ -14,6 +14,7 @@ from PyQt5.QtWidgets import QApplication, QAbstractButton, QBoxLayout
 
 from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
+from ui.shell.tokens import BREAK_COLLAPSE
 from ui.tokens import px
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from tests.test_interface_scaling import FakeScreen
@@ -69,8 +70,8 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
                     flush_layout(self.app, self.window)
                     self.assertEqual(self.window.size(), QSize(width, height))
                     self.assertAlmostEqual(self.window._interface_factors['z'], float(scale))
-                    if width < px(1160):
-                        self.assertTrue(self.window.navigationInterface.panel.isCollapsed())
+                    if width < px(BREAK_COLLAPSE):
+                        self.assertFalse(self.window._shell_sidebar.is_expanded())
                     check()
 
     def assert_no_horizontal_scroll(self, area):

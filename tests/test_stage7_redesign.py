@@ -14,6 +14,7 @@ from core.builtin_relay import BUILTIN_RELAY
 from core.config_manager import ConfigManager
 from core.line_routing import resolve_line
 from ui.main_window import MainWindow
+from ui.shell.tokens import SHELL_WIDTH
 from ui.tokens import px
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from test_task_manager import wait_until
@@ -69,8 +70,9 @@ class RedesignLayoutTests(unittest.TestCase):
         self.assertEqual(self.window.hBoxLayout.contentsMargins().left(), px(8))
         self.assertEqual(self.window.titleBar.x(), px(8))
         self.assertEqual(len(self.window.workspace_page.queue_panel.rows), 0)
-        item = self.window.navigationInterface.widget(self.window.workspace_page.objectName())
-        self.assertEqual(item.height(), px(44))
+        item = next(it for it in self.window._shell_sidebar._items
+                    if it._key == self.window.workspace_page.objectName())
+        self.assertEqual(item.height(), px(SHELL_WIDTH['nav_row']))
 
 
 class RelayStationTests(unittest.TestCase):

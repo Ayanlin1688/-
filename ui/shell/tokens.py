@@ -68,6 +68,12 @@ SHELL_WIDTH = {
 
 HIT_MIN = 28  # 所有可点击控件热区下限（R07，100% 基准，随 px() 缩放）
 
+# W5 响应式断点（三段滞回）：窄于 BREAK_COLLAPSE 强制折叠侧栏，
+# 宽于 BREAK_EXPAND 恢复展开，中间滞回带保持当前状态避免临界抖动。
+# 与 settings_page.SETTINGS_NARROW_LOGICAL_WIDTH=1200 对齐（同一逻辑宽度口径）。
+BREAK_COLLAPSE = 1200
+BREAK_EXPAND = 1400
+
 
 def shell_px(value: int) -> int:
     """骨架度量的缩放入口，语义上等价于 ui.tokens.px。"""

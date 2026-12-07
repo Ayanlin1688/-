@@ -8,9 +8,9 @@ import threading
 import time
 import logging
 
-from PyQt5.QtGui import QColor, QFont, QIcon, QLinearGradient, QPainter, QPainterPath
+from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath
 from PyQt5.QtCore import QAbstractEventDispatcher, QElapsedTimer, QMargins, Qt, QTimer, QRect, QRectF, QEvent, QPointF, QSizeF
-from PyQt5.QtWidgets import QApplication, QVBoxLayout, QWidget, QSizePolicy
+from PyQt5.QtWidgets import QApplication, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, Dialog, FluentIcon as FIF, FluentWindow, InfoBar, NavigationItemPosition, Theme, setTheme, setThemeColor
 
 from core.config_manager import ConfigManager
@@ -20,7 +20,7 @@ from core.version import APP_NAME, APP_VERSION
 from core.network_clock import NetworkClock
 from core.scheduler import ScheduleEngine
 from .components.custom_widgets import ensure_ui_font
-from .components.glass_surface import GlassSurface, SlidingIndicator
+from .components.glass_surface import GlassSurface
 from .assets import asset_path
 from .components.studio_dialog import safe_delete_dialog
 from .pages.history_page import HistoryPage
@@ -107,10 +107,8 @@ class MainWindow(FluentWindow):
         # Keep the transition owner for cancellation/cleanup of existing callers.
         self.stackedWidget.setCurrentWidget = self.page_transition._set_current
         self.stackedWidget.currentChanged.connect(self._on_shell_interface_changed)
-        # 旧导航项照旧构建：实例已从布局摘除并隐藏，仅保留对象/测试契约/回滚能力。
+        # 旧 navigationInterface 实例已从布局摘除并保持隐藏，仅保留对象/测试契约/回滚能力。
         # 界面上只出现新 ShellSideBar，二者不会同时可见。
-        self._rail_indicator_setters = []
-        self._setup_navigation_chrome()
         self.navigationInterface.hide()
         self.config_manager.error_callback = self.workspace_page.append_log
         if getattr(self.config_manager, 'load_error', ''):
@@ -247,6 +245,15 @@ class MainWindow(FluentWindow):
         self.hBoxLayout.removeItem(self.widgetLayout)
         self.navigationInterface.hide()
 
+        # 旧轨道的品牌/头像对象保留为业务入口（隐藏但可点击）：品牌回工作台，
+        # 头像开关于弹窗。新外壳的可见品牌与折叠入口由 ShellSideBar 承担。
+        from .components.brand_widgets import BrandLogo, UserAvatar
+        self.brand_logo = BrandLogo(self)
+        self.brand_logo.clicked.connect(lambda: self.switchTo(self.workspace_page))
+        self.user_avatar = UserAvatar(self)
+        self.user_avatar.clicked.connect(self.show_about)
+        self.user_avatar.setToolTip(tr('当前用户 · 版本信息'))
+
         self._shell_sidebar = ShellSideBar(self)
         self._shell_titlebar = ShellTitleBar(APP_NAME, self)
         self._shell_host = ShellContentHost(self.stackedWidget, self)
@@ -256,6 +263,20 @@ class MainWindow(FluentWindow):
         self._shell_host.set_header(self._shell_titlebar)
         # 原生 48px titleBar 只留窗口按钮与拖动热区，标题/图标一律清空隐藏。
         self._hide_native_title()
+        # 最大化按钮与双击热区沿用带校验的全屏切换；拖拽抖动加固独立于导航外壳。
+        QTimer.singleShot(30, self._apply_titlebar_tweak)
+        try:
+            max_button = self.titleBar.maxBtn
+            try:
+                max_button.clicked.disconnect()
+            except Exception:
+                pass
+            max_button.clicked.connect(self._studio_toggle_maximized)
+            self.titleBar.setDoubleClickEnabled(False)
+            self.titleBar.mouseDoubleClickEvent = self._studio_titlebar_double_click
+        except Exception:
+            pass
+        self._harden_titlebar_drag()
 
         shell_right = QVBoxLayout()
         shell_right.setContentsMargins(0, 0, 0, 0)
@@ -311,7 +332,6 @@ class MainWindow(FluentWindow):
         from . import materials
         bg = materials.palette()['bg1']
         self.setCustomBackgroundColor(bg, bg)
-        self._apply_nav_style()
         for item in self._nav_items:
             item.update()
         if getattr(self, '_use_shell_nav', False):
@@ -333,8 +353,6 @@ class MainWindow(FluentWindow):
             # 新外壳：立即同步选中胶囊与标题（currentChanged 也会再同步一次，幂等）。
             self._shell_sidebar.set_current(interface.objectName())
             self._shell_titlebar.set_title(self._shell_page_title(interface.objectName()))
-        else:
-            QTimer.singleShot(0, self._update_nav_sliding_indicator)
 
     def eventFilter(self, watched, event):
         pending = getattr(self, '_first_frame_target', None)
@@ -424,7 +442,6 @@ class MainWindow(FluentWindow):
 
     def on_interface_scale_committed(self, old_scale, new_scale):
         """在冻结更新期间同步导航，保持用户选定的窗口几何。"""
-        self._sync_nav_pane(self.navigationInterface.panel.isCollapsed())
         if getattr(self, '_use_shell_nav', False):
             self._shell_sidebar.refresh_theme()
             self._shell_titlebar.refresh_theme()
@@ -526,10 +543,6 @@ class MainWindow(FluentWindow):
                 about_item.setText(tr('关于'))
             except Exception:
                 pass
-        try:
-            self.navigationInterface.panel.menuButton.setToolTip(tr('展开 / 收起导航'))
-        except Exception:
-            pass
         try:
             avatar = getattr(self, 'user_avatar', None)
             if avatar is not None:
@@ -635,12 +648,6 @@ class MainWindow(FluentWindow):
             self._retranslate_all()
         from .motion import set_reduced_motion
         set_reduced_motion(bool(config.get('reduce_motion', False)))
-        from .tokens import MOTION
-        from PyQt5.QtCore import QEasingCurve
-        # 旧导航动画参数照旧维护（对象隐藏但测试契约与回滚能力保留）。
-        animation = self.navigationInterface.panel.expandAni
-        animation.setDuration(0 if config.get('reduce_motion', False) else 120)
-        animation.setEasingCurve(QEasingCurve.OutCubic)
         try:
             from . import materials
             from .palettes import resolve
@@ -655,13 +662,6 @@ class MainWindow(FluentWindow):
             from . import materials
             bg = materials.palette()['bg1']
             self.setCustomBackgroundColor(bg, bg)
-            self._apply_nav_style()
-            for setter in self._rail_indicator_setters:
-                try:
-                    th = materials.palette()
-                    setter(th['accent'], th['accent'])
-                except Exception:
-                    pass
             if getattr(self, '_use_shell_nav', False):
                 self._shell_sidebar.refresh_theme()
                 self._shell_titlebar.refresh_theme()
@@ -684,8 +684,6 @@ class MainWindow(FluentWindow):
         factors = apply_interface_scale(app, screen, scale_setting, extra_scale=extra_scale)
         self._interface_factors = factors
         self.settings_page.update_interface_scale_status(factors)
-        panel = self.navigationInterface.panel
-        self._sync_nav_pane(panel.isCollapsed())
         if getattr(self, '_use_shell_nav', False):
             # 新外壳：缩放改变 px()，刷新字体/度量并重算胶囊几何。
             self._shell_sidebar.refresh_theme()
@@ -713,18 +711,6 @@ class MainWindow(FluentWindow):
         if current is not None and current.get('z') == extra and current.get('dpi') == base['dpi']:
             return
         self._apply_interface_scale(native_frame=False)
-
-    def _apply_nav_style(self):
-        """导航栏底色跟随当前主题。"""
-        from qfluentwidgets import setCustomStyleSheet
-        from . import materials
-        style = ('NavigationPanel[menu=true], NavigationPanel[menu=false] '
-                 '{background:%s; border:0; padding:0; border-radius:12px;}'
-                 % materials.nav_background())
-        setCustomStyleSheet(self.navigationInterface.panel, style, style)
-        border_rgba = materials.rgba(materials.palette()['border'])
-        for separator in getattr(self, '_nav_group_lines', ()):
-            separator.setStyleSheet('background:%s;' % border_rgba)
 
     def _apply_blur_setting(self, config=None):
         if getattr(self, '_closing', False):
@@ -802,446 +788,6 @@ class MainWindow(FluentWindow):
     def _repaint_material(self):
         if not self._closing:
             self.update()
-
-    def _setup_navigation_chrome(self) -> None:
-        """两态导航：折叠为 64px 图标栏（品牌徽标居顶、用户头像贴底），展开为 240px 文字导航。"""
-        from .components.brand_widgets import BrandLogo, UserAvatar
-        from . import tokens as design
-        panel = self.navigationInterface.panel
-        panel.setFixedWidth(design.NAV_COLLAPSED_WIDTH)
-        # 菜单按钮保留为两态切换入口：折叠态即左上角汉堡按钮，展开态为收起入口。
-        panel.menuButton.setVisible(True)
-        try:
-            panel.menuButton.clicked.disconnect()
-        except Exception:
-            pass
-        panel.menuButton.clicked.connect(self._toggle_navigation)
-        try:
-            self.navigationInterface.displayModeChanged.connect(self._on_nav_display_mode_changed)
-        except Exception:
-            pass
-        return_button = getattr(panel, 'returnButton', None)
-        if return_button is not None:
-            return_button.hide()
-        self.brand_logo = BrandLogo(self)
-        self.navigationInterface.insertWidget(0, 'brandLogo', self.brand_logo,
-                                              onClick=lambda: self.switchTo(self.workspace_page),
-                                              position=NavigationItemPosition.TOP,
-                                              tooltip=APP_NAME)
-        self.user_avatar = UserAvatar(self)
-        self.navigationInterface.addWidget('userAvatar', self.user_avatar, onClick=self.show_about,
-                                           position=NavigationItemPosition.BOTTOM,
-                                           tooltip=tr('当前用户 · 版本信息'))
-        # Keep every primary page in the same rail geometry.  The image and
-        # video pages are registered by _setup_navigation(), so omitting them
-        # here leaves the native item sizing/margins in effect for only those
-        # two entries.
-        routes = [self.workspace_page.objectName(), self.image_generation_page.objectName(),
-                  self.video_creation_page.objectName(), self.replica_page.objectName(),
-                  self.media_reverse_page.objectName(), self.ecommerce_page.objectName(),
-                  self.history_page.objectName(), self.settings_page.objectName(), 'about']
-        self._nav_rail_items = []
-        for route in routes:
-            try:
-                item = self.navigationInterface.widget(route)
-            except Exception:
-                continue
-            item.setFixedHeight(px(44))
-            inner = getattr(item, 'itemWidget', item)
-            font = inner.font()
-            font.setPixelSize(14)
-            item.setFont(font)
-            original = inner._margins
-            self._nav_rail_items.append((item, inner, original))
-            inner._margins = lambda original=original: self._rail_margins(original())
-            setter = getattr(inner, 'setIndicatorColor', None)
-            if setter:
-                from . import materials
-                th = materials.palette()
-                setter(th['accent'], th['accent'])
-                self._rail_indicator_setters.append(setter)
-            self._decorate_rail_item(inner)
-            item.hitRect = item.rect
-            inner.hitRect = inner.rect
-            # 指示条只由原生 setIndicatorColor 绘制；这里只校正其几何：
-            # 44px 导航行内垂直居中，并随界面缩放（原生硬编码 10/16 不随缩放）。
-            for target in (item, inner):
-                target.indicatorRect = lambda target=target: self._rail_indicator_rect(target)
-            self._guard_leaf_nav_item(item, inner)
-            # 点击后延迟一拍校正尺寸：吸收原生在两态切换边缘的任何小动作（幂等）。
-            item.clicked.connect(lambda *args, _self=self: QTimer.singleShot(300, _self._settle_nav_pane))
-        # Keep brand/menu at their native full rail width; only the page rows
-        # receive the symmetric 8px inset, including in the 64px compact rail.
-        self._nav_rows = QWidget(panel)
-        self._nav_rows.setObjectName('navigationRows')
-        # _sync_nav_pane owns this subtree's fonts, row constraints and layout
-        # spacing.  Theme polish must not apply a second scale to those values.
-        self._nav_rows.setProperty('studioManagedScale', True)
-        self._nav_rows.setMinimumWidth(0)
-        self._nav_rows.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self._nav_rows_layout = QVBoxLayout(self._nav_rows)
-        self._nav_rows_layout.setContentsMargins(8, 0, 8, 0)
-        self._nav_rows_layout.setSpacing(4)
-        self._nav_group_separators = []
-        self._nav_group_lines = []
-
-        def _make_group_separator():
-            sep = QWidget(self._nav_rows)
-            sep.setObjectName('navigationGroupSeparator')
-            # 4px layout spacing + 9px separator + 4px spacing = 16px + 1px line.
-            sep.setFixedHeight(9)
-            line_layout = QVBoxLayout(sep)
-            line_layout.setContentsMargins(0, 4, 0, 4)
-            line = QWidget(sep)
-            line.setObjectName('navigationGroupLine')
-            line_layout.addWidget(line)
-            self._nav_group_separators.append(sep)
-            self._nav_group_lines.append(line)
-            return sep, line
-
-        self._nav_creation_separator, self._nav_creation_line = _make_group_separator()
-        self._nav_group_separator, self._nav_group_line = _make_group_separator()
-        self._nav_primary_count = len(routes) - 1
-        for route in routes[:-1]:
-            item = self.navigationInterface.widget(route)
-            panel.topLayout.removeWidget(item)
-            if route == self.image_generation_page.objectName():
-                self._nav_rows_layout.addWidget(self._nav_creation_separator)
-            elif route == self.history_page.objectName():
-                self._nav_rows_layout.addWidget(self._nav_group_separator)
-            self._nav_rows_layout.addWidget(item)
-        panel.topLayout.addWidget(self._nav_rows)
-        self._nav_sliding_indicator = SlidingIndicator(self._nav_rows)
-        self._nav_sliding_indicator.lower()
-        QTimer.singleShot(150, lambda: self._update_nav_sliding_indicator(animate=False))
-        separator_count = len(self._nav_group_separators)
-        self._nav_rows.setFixedHeight(
-            self._nav_primary_count * 44
-            + (self._nav_primary_count - 1 - separator_count) * 4
-            + separator_count * (16 + 1))
-        # 应用初始折叠样式。
-        self._sync_nav_pane(True)
-        # 恢复上次的展开状态（记忆化）。
-        try:
-            if self.config_manager.config.get('appearance', {}).get('nav_expanded'):
-                def _restore_expanded_pane():
-                    try:
-                        panel = self.navigationInterface.panel
-                        if panel.isCollapsed():
-                            self._toggle_navigation()
-                        else:
-                            self._sync_nav_pane(False)
-                    except Exception:
-                        pass
-                QTimer.singleShot(120, _restore_expanded_pane)
-        except Exception:
-            pass
-        panel = self.navigationInterface.panel
-        panel.setContentsMargins(0, 0, 0, 0)
-        for layout_name, spacing in (('topLayout', design.SPACE['sm']),):
-            layout = getattr(panel, layout_name, None)
-            try:
-                if layout is not None:
-                    layout.setSpacing(0)
-                    layout.setContentsMargins(0, 0, 0, 0)
-            except Exception:
-                pass
-        try:
-            panel.bottomLayout.setContentsMargins(8, 12, 8, 10)
-            self.user_avatar.setMinimumWidth(0)
-            self.user_avatar.setMaximumWidth(px(48))
-        except Exception:
-            pass
-        # 标题栏呼吸位：等窗口标题写入后再应用图标/标题间距。
-        QTimer.singleShot(30, self._apply_titlebar_tweak)
-        # 最大化按钮：接管为带校验重试的切换，避免个别环境下点击被系统动画吞掉。
-        try:
-            max_button = self.titleBar.maxBtn
-            try:
-                max_button.clicked.disconnect()
-            except Exception:
-                pass
-            max_button.clicked.connect(self._studio_toggle_maximized)
-            self.titleBar.setDoubleClickEnabled(False)
-            self.titleBar.mouseDoubleClickEvent = self._studio_titlebar_double_click
-        except Exception:
-            pass
-        # 关于入口由底部头像承担，导航栏保持纯图标三入口。
-        try:
-            self.navigationInterface.widget('about').hide()
-        except Exception:
-            pass
-        # 标题栏拖拽误触发加固：点击手抖不再演变为“窗口漂移”。
-        self._harden_titlebar_drag()
-        # 真实屏幕自愈：窗口在后台/被遮挡期间绘制可能被系统节流，导航区
-        # 只在屏幕上残留空白（PrintWindow 自检看不到这类问题）。守卫保证
-        # 激活/恢复/切页/低频都会补一次重绘，导航内容任何情况下自动回来。
-        self._install_repaint_guard()
-
-    def _install_repaint_guard(self) -> None:
-        guard = QTimer(self)
-        guard.setSingleShot(True)
-        guard.setInterval(120)
-        guard.timeout.connect(self._integrity_repaint)
-        self._repaint_guard = guard
-        try:
-            self.stackedWidget.currentChanged.connect(lambda *_: guard.start())
-        except Exception:
-            pass
-
-    def _integrity_repaint(self) -> None:
-        try:
-            if not self.isVisible() or self.isMinimized():
-                return
-            panel = self.navigationInterface.panel
-            panel.update()
-            for item, inner, _original in getattr(self, '_nav_rail_items', []):
-                try:
-                    inner.update()
-                except Exception:
-                    pass
-            # 页面栈 / 当前页 / 标题栏同样可能被系统节流留下残影：一并补绘。
-            try:
-                page = self.stackedWidget.currentWidget()
-                if page is not None:
-                    page.update()
-            except Exception:
-                pass
-            try:
-                self.titleBar.update()
-            except Exception:
-                pass
-            try:
-                from PyQt5.QtWidgets import QApplication
-                modal = QApplication.activeModalWidget()
-                if modal is not None:
-                    modal.update()
-            except Exception:
-                pass
-            self.update()
-        except Exception:
-            pass
-
-    def _toggle_navigation(self) -> None:
-        """菜单按钮：两态切换（展开前先释放折叠态的固定宽度，保证过渡动画）。"""
-        panel = self.navigationInterface.panel
-        expanding = panel.isCollapsed()
-        try:
-            if expanding:
-                self._sync_nav_pane(False)
-                panel.expand()
-            else:
-                panel.collapse()
-        except Exception:
-            pass
-        try:
-            self.config_manager.update(('appearance', 'nav_expanded'), bool(expanding))
-        except Exception:
-            pass
-        # 动画结束后再落一次样式，避免被原生 setCompacted 的固定尺寸覆盖。
-        QTimer.singleShot(320, self._settle_nav_pane)
-
-    def _update_nav_sliding_indicator(self, animate: bool = True) -> None:
-        """把液态玻璃滑动指示条移动到当前选中导航项的位置（220-260ms 缓动）。"""
-        indicator = getattr(self, '_nav_sliding_indicator', None)
-        rows = getattr(self, '_nav_rows', None)
-        if indicator is None or rows is None:
-            return
-        target = None
-        for item, inner, _original in getattr(self, '_nav_rail_items', []):
-            if getattr(inner, 'isSelected', False):
-                target = item
-                break
-        if target is None:
-            indicator.hide()
-            return
-        try:
-            top_left = target.mapTo(rows, target.rect().topLeft())
-        except (RuntimeError, AttributeError):
-            return
-        bar_width = max(1, px(3))
-        bar_height = max(2, px(16))
-        rect = QRect(top_left.x(), top_left.y() + (target.height() - bar_height) // 2,
-                     bar_width, bar_height)
-        indicator.move_to(rect, animate=animate)
-
-    def _settle_nav_pane(self) -> None:
-        try:
-            self._sync_nav_pane(self.navigationInterface.panel.isCollapsed())
-        except Exception:
-            pass
-        self._integrity_repaint()
-        self._update_nav_sliding_indicator(animate=False)
-
-    def _on_nav_display_mode_changed(self, mode=None) -> None:
-        # 原生在发出信号后还会执行 setCompacted（会重置尺寸），延后一拍再同步。
-        QTimer.singleShot(0, self._settle_nav_pane)
-
-    def _sync_nav_pane(self, collapsed: bool) -> None:
-        """按折叠/展开状态同步导航尺寸：折叠 64px 固定栏；展开释放宽度并还原内边距。"""
-        from . import tokens as design
-        panel = self.navigationInterface.panel
-        nav_height = self.navigationInterface.height()
-        if nav_height > 0 and panel.height() != nav_height:
-            # InterfaceScaler restores captured min/max sizes; the navigation
-            # panel is parent-sized by QFluentWidgets and must track its rail.
-            panel.setFixedHeight(nav_height)
-        try:
-            if collapsed:
-                panel.setFixedWidth(design.NAV_COLLAPSED_WIDTH)
-                # The panel is hosted by NavigationInterface; at scaled
-                # sizes the native expand animation can leave the host at its
-                # previous collapsed width.  Keep the host and panel in lock
-                # step so the page stack always starts after the rail.
-                self.navigationInterface.setFixedWidth(design.NAV_COLLAPSED_WIDTH)
-            else:
-                panel.setMinimumWidth(0)
-                panel.setMaximumWidth(16777215)
-        except Exception:
-            pass
-        for item, inner, original in getattr(self, '_nav_rail_items', []):
-            try:
-                font = inner.font()
-                font.setPixelSize(px(14))
-                item.setFont(font)
-                if collapsed:
-                    item.setMinimumSize(0, px(44)); item.setMaximumSize(px(48), px(44))
-                    inner.setMinimumSize(0, px(44)); inner.setMaximumSize(px(48), px(44))
-                    inner._margins = lambda original=original: self._rail_margins(original())
-                else:
-                    item.setMinimumSize(0, px(44)); item.setMaximumSize(16777215, px(44))
-                    inner.setMinimumSize(0, px(44)); inner.setMaximumSize(16777215, px(44))
-                    inner._margins = original
-                inner.updateGeometry()
-            except Exception:
-                pass
-        try:
-            panel.menuButton.setToolTip(tr('展开 / 收起导航'))
-        except Exception:
-            pass
-        rows = getattr(self, '_nav_rows', None)
-        if rows is not None:
-            separators = getattr(self, '_nav_group_separators', ())
-            separator_count = len(separators)
-            rows.setFixedHeight(
-                self._nav_primary_count * px(44)
-                + (self._nav_primary_count - 1 - separator_count) * px(4)
-                + separator_count * (px(16) + px(1)))
-            self._nav_rows_layout.setContentsMargins(px(8), 0, px(8), 0)
-            self._nav_rows_layout.setSpacing(px(4))
-            for sep in separators:
-                sep.setFixedHeight(px(16) + px(1) - 2 * px(4))
-                sep.layout().setContentsMargins(0, px(4), 0, px(4))
-            from . import materials
-            border_rgba = materials.rgba(materials.palette()['border'])
-            for line in getattr(self, '_nav_group_lines', ()):
-                line.setStyleSheet('background:%s;' % border_rgba)
-            self.user_avatar.setFixedWidth(px(48))
-        try:
-            brand = getattr(self, 'brand_logo', None)
-            if brand is not None and hasattr(brand, 'set_expanded'):
-                brand.set_expanded(not collapsed)
-                expanded_width = max(design.NAV_EXPAND_WIDTH, brand.expanded_width() + px(16))
-                if panel.expandWidth != expanded_width:
-                    panel.setExpandWidth(expanded_width)
-                    if not collapsed and not panel.isCollapsed():
-                        panel.expandAni.stop()
-                        panel.expand(useAni=False)
-                if not collapsed:
-                    self.navigationInterface.setFixedWidth(expanded_width)
-        except Exception:
-            pass
-        try:
-            title_bar = getattr(self, 'titleBar', None)
-            layout = getattr(title_bar, 'hBoxLayout', None) or (title_bar.layout() if title_bar is not None else None)
-            if layout is not None:
-                want = self.windowTitle()
-                for index in range(layout.count()):
-                    item = layout.itemAt(index)
-                    widget = item.widget() if item is not None else None
-                    if widget is not None and hasattr(widget, 'text') and widget.text() == want:
-                        widget.setVisible(bool(collapsed))
-                        break
-        except Exception:
-            pass
-
-    @staticmethod
-    def _decorate_rail_item(inner) -> None:
-        """One blue rounded selection with consistently centred icons."""
-        def paint(event, inner=inner):
-            from . import materials
-            from qfluentwidgets import drawIcon
-            painter = QPainter(inner)
-            painter.setRenderHints(QPainter.Antialiasing | QPainter.TextAntialiasing)
-            painter.setPen(Qt.NoPen)
-            if inner.isSelected or inner.isEnter:
-                painter.setBrush(QColor(materials.ecommerce_color(
-                    'navigation_selected' if inner.isSelected else 'navigation_hover')))
-                painter.drawRoundedRect(QRectF(inner.rect()), px(10), px(10))
-            color = (materials.ecommerce_color('navigation_selected_text')
-                     if inner.isSelected else materials.text_color(1))
-            # Keep a readable physical minimum for thin SVG strokes.  At
-            # compact auto scales a 16px logical box can round down to 13px,
-            # which makes selected icons disappear into the blue background.
-            drawIcon(inner._icon, painter, MainWindow._rail_icon_rect(inner), fill=color)
-            if not inner.isCompacted:
-                painter.setFont(inner.font()); painter.setPen(QColor(color))
-                text_rect = inner.textRect()
-                text = inner.fontMetrics().elidedText(inner.text(), Qt.ElideRight, int(text_rect.width()))
-                painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft, text)
-            painter.end()
-
-        inner.paintEvent = paint
-        inner.iconRect = lambda: QRectF(
-            (inner.width() - px(16)) / 2 if inner.isCompacted else px(12),
-            (inner.height() - px(16)) / 2, px(16), px(16))
-        inner.textRect = lambda: MainWindow._rail_text_rect(inner)
-
-    @staticmethod
-    def _rail_icon_rect(widget) -> QRectF:
-        """Return the physical rectangle used to draw the rail icon."""
-        box = widget.iconRect()
-        size = max(px(16), 16)
-        return QRectF(box.center().x() - size / 2,
-                      box.center().y() - size / 2, size, size)
-
-    @staticmethod
-    def _rail_text_rect(widget) -> QRectF:
-        """Leave a visible gap after the icon, including at compact scales."""
-        left = max(px(38), MainWindow._rail_icon_rect(widget).right() + max(1, px(2)))
-        right = widget.width() - px(12)
-        return QRectF(left, 0, max(0, right - left), widget.height())
-
-    @staticmethod
-    def _rail_indicator_rect(widget) -> QRectF:
-        """Native indicator geometry: scaled with the interface and centred in the 44px row."""
-        margins = widget._margins()
-        height = max(2, px(16))
-        width = max(1, px(3))
-        return QRectF(float(margins.left()), (widget.height() - height) / 2.0,
-                      float(width), float(height))
-
-    @staticmethod
-    def _guard_leaf_nav_item(item, inner) -> None:
-        """叶子导航项防御：禁用 QFluentWidgets 的展开/收起尺寸动画。
-
-        本主题下树节点 sizeHint 宽度为 0；展开态点击会触发 setExpanded 的几何动画，
-        将节点收缩到 0 宽——被点击的导航项随即从界面消失（实测复现“点击后就消失了”）。
-        三个导航项均为叶子节点、没有可展开的子列表：仅保留展开状态与箭头动画。
-        """
-        original = item.setExpanded
-
-        def safe_set_expanded(is_expanded, ani=False, _item=item, _inner=inner, _orig=original):
-            if _item.isLeaf():
-                _item.isExpanded = bool(is_expanded)
-                try:
-                    _inner.setExpanded(bool(is_expanded))
-                except Exception:
-                    pass
-                return
-            return _orig(is_expanded, ani)
-
-        item.setExpanded = safe_set_expanded
 
     def _harden_titlebar_drag(self) -> None:
         """标题栏拖拽加固：7px 位移阈值，杜绝点击手抖被误判为“拖动窗口”。
@@ -1415,8 +961,6 @@ class MainWindow(FluentWindow):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        # 旧导航指示条对象隐藏但保留几何同步（测试契约/回滚）；新外壳胶囊由 ShellSideBar.resizeEvent 自行跟随。
-        QTimer.singleShot(0, lambda: self._update_nav_sliding_indicator(animate=False))
         self._sync_window_frame(native=False)
         app = QApplication.instance()
         if (getattr(self, '_auto_scale_resize', None) is not None
@@ -1436,16 +980,23 @@ class MainWindow(FluentWindow):
         if getattr(self, '_closing', False) or self._backdrop.dragging:
             return
         try:
-            narrow = logical_width(self.width()) < 1160
+            from .shell.tokens import BREAK_COLLAPSE, BREAK_EXPAND
+            lw = logical_width(self.width())
+            # W5 三段滞回：窄于 1200 强制折叠，宽于 1400 恢复展开，中间保持当前状态。
+            if lw < BREAK_COLLAPSE:
+                narrow = True
+                expanded_target = False
+            elif lw > BREAK_EXPAND:
+                narrow = False
+                expanded_target = True
+            else:
+                narrow = False  # 滞回带内不改窄档语义（设置页按自身 1200 判据另算）
+                expanded_target = None
             if getattr(self, '_use_shell_nav', False):
                 sidebar = getattr(self, '_shell_sidebar', None)
-                if narrow and sidebar is not None and sidebar.is_expanded():
-                    sidebar.set_expanded(False)
-            else:
-                panel = self.navigationInterface.panel
-                if narrow and not panel.isCollapsed():
-                    panel.collapse()
-                    QTimer.singleShot(320, self._settle_nav_pane)
+                if sidebar is not None and expanded_target is not None \
+                        and sidebar.is_expanded() != expanded_target:
+                    sidebar.set_expanded(expanded_target)
             settings = getattr(self, 'settings_page', None)
             apply_layout = getattr(settings, 'apply_responsive_layout', None)
             if apply_layout is not None:
@@ -1529,9 +1080,6 @@ class MainWindow(FluentWindow):
             QTimer.singleShot(0, self._sync_window_frame)
             QTimer.singleShot(0, self._sync_window_state_controls)
             self._schedule_geometry_save()
-        if event.type() in (QEvent.ActivationChange, QEvent.WindowStateChange, QEvent.Show):
-            # 激活/恢复/显示后补一次重绘：修复“后台期间绘制节流”造成的屏幕残留空白。
-            QTimer.singleShot(120, self._integrity_repaint)
 
     def _apply_titlebar_tweak(self):
         """Keep the title at its usual position with the brand's regular 14px font."""

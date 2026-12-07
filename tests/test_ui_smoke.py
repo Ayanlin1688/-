@@ -132,12 +132,15 @@ class UiSmokeTests(unittest.TestCase):
         for label in labels:
             self.assertEqual(label.font().pixelSize(), px(15))
             self.assertTrue(label.font().bold())
-        for collapsed in (False, True, False):
-            self.window._sync_nav_pane(collapsed)
-            self.assertEqual(self.window.brand_logo._expanded, not collapsed)
+        sidebar = self.window._shell_sidebar
+        for expanded in (True, False, True):
+            sidebar.set_expanded(expanded, animate=False)
+            self.assertEqual(sidebar.is_expanded(), expanded)
+            brand = sidebar._brand
+            self.assertEqual(brand.is_expanded(), expanded)
             # 标题在内容区，侧栏折叠与否都保持可见。
             self.assertTrue(shell.title_label.isVisible())
-            self.assertEqual(self.window.brand_logo.title_text, 'LIN AIGC 自动化客户端')
+            self.assertEqual(brand._name.text(), 'LIN AIGC')
 
     def test_advanced_parameters_toggle_with_collapsible_state(self):
         window = self.window

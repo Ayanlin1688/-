@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea, QVBo
 
 from core.config_manager import ConfigManager, DEFAULT_CONFIG
 from ui import tokens
+from ui.shell.tokens import SHELL_WIDTH
 from ui.scaling import (AUTO_MAX_TOTAL, SCALE_CHOICES, apply_interface_scale, auto_window_scale,
                         interface_factors)
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
@@ -582,7 +583,8 @@ class InterfaceWindowTests(unittest.TestCase):
         self.assertEqual(self.window._interface_factors['z'], 1.25)
         self.assertIn('125%', page.ui_scale_status.text())
         self.assertEqual(ConfigManager(self.path).load_config()['appearance']['ui_scale'], '1.25')
-        self.assertEqual(self.window.navigationInterface.panel.minimumWidth(), 80)
+        self.assertEqual(self.window._shell_sidebar.width_hint(),
+                         tokens.px(SHELL_WIDTH['collapsed']))
 
     def test_api_key_edit_resets_ecommerce_model_test_status(self):
         ecommerce = self.window.ecommerce_page
@@ -732,13 +734,20 @@ class InterfaceWindowTests(unittest.TestCase):
         self.manager.config['appearance']['ui_scale'] = '1.6'
         self.window.resize(3200, 1800)
         self.window.apply_appearance()
+        sidebar = self.window._shell_sidebar
+        brand = sidebar._brand
         for collapsed in (False, True, False, True):
-            self.window._sync_nav_pane(collapsed)
-            self.assertEqual(self.window.brand_logo.height(), round(68 * 1.6))
-            expected_width = round(64 * 1.6) if collapsed else self.window.brand_logo.expanded_width()
-            self.assertEqual(self.window.brand_logo.width(), expected_width)
-            self.assertGreaterEqual(self.window.navigationInterface.panel.expandWidth,
-                                    self.window.brand_logo.expanded_width() + round(16 * 1.6))
+            sidebar.set_expanded(not collapsed, animate=False)
+            flush_layout(self.app, self.window)
+            self.assertEqual(brand.is_expanded(), not collapsed)
+            if collapsed:
+                self.assertFalse(brand._name.isVisible())
+                self.assertEqual(sidebar.width_hint(), tokens.px(SHELL_WIDTH['collapsed']))
+            else:
+                self.assertTrue(brand._name.isVisible())
+                self.assertEqual(sidebar.width_hint(), tokens.px(SHELL_WIDTH['expanded']))
+                self.assertGreaterEqual(sidebar.width_hint(),
+                                        brand._name.width() + round(16 * 1.6))
         self.manager.config['appearance']['theme'] = 'light'
         self.window.apply_appearance()
         QTest.qWait(30)
@@ -751,9 +760,7 @@ class InterfaceWindowTests(unittest.TestCase):
         screen.start()
         self.addCleanup(screen.stop)
         self.window.resize(2200, 1000)
-        panel = self.window.navigationInterface.panel
-        panel.expandAni.stop()
-        panel.expandAni.setDuration(0)
+        sidebar = self.window._shell_sidebar
         # W2/G08：标题唯一落在内容区头部行；原生 titleBar 不再显示标题。
         shell = self.window._shell_titlebar
         self.assertTrue(shell.title_label.isVisible())
@@ -764,17 +771,18 @@ class InterfaceWindowTests(unittest.TestCase):
             with self.subTest(scale=choice):
                 self.manager.config['appearance']['ui_scale'] = choice
                 self.window._apply_interface_scale()
-                self.window._sync_nav_pane(False)
-                panel.expand(useAni=False)
+                sidebar.set_expanded(True, animate=False)
+                flush_layout(self.app, self.window)
                 for page in (self.window.workspace_page, self.window.history_page, self.window.settings_page):
                     self.window.switchTo(page)
                     flush_layout(self.app, self.window)
-                    brand = self.window.brand_logo
-                    bounds = QRect(brand.mapTo(panel, QPoint()), brand.size())
-                    self.assertTrue(brand._expanded)
-                    self.assertEqual(brand.width(), brand.expanded_width())
-                    self.assertTrue(panel.rect().contains(bounds), (bounds, panel.rect()))
-                    self.assertEqual(panel.width(), panel.expandWidth)
+                    brand = sidebar._brand
+                    self.assertTrue(brand.is_expanded())
+                    self.assertTrue(brand._name.isVisible())
+                    self.assertLessEqual(
+                        brand._name.mapTo(sidebar, QPoint()).x() + brand._name.width(),
+                        sidebar.width())
+                    self.assertEqual(sidebar.width_hint(), tokens.px(SHELL_WIDTH['expanded']))
                     # 标题在内容区，旧导航面板展开/折叠都不影响其可见性。
                     self.assertTrue(shell.title_label.isVisible())
 

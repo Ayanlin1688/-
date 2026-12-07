@@ -45,8 +45,9 @@ class InteractionTests(unittest.TestCase):
     def test_navigation_and_setting_card_types(self):
         self.assertIsInstance(self.window, FluentWindow)
         for page in (self.window.history_page, self.window.settings_page, self.window.workspace_page):
-            nav = self.window.navigationInterface.widget(page.objectName())
-            QTest.mouseClick(nav.itemWidget, Qt.LeftButton, pos=QPoint(20, 18))
+            item = next(it for it in self.window._shell_sidebar._items
+                        if it._key == page.objectName())
+            item.click()
             QTest.qWait(350)
             self.assertIs(self.window.stackedWidget.currentWidget(), page)
             self.assertTrue(page.isVisible())

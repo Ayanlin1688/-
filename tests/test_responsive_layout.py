@@ -15,9 +15,10 @@ from PyQt5.QtWidgets import QApplication, QAbstractButton, QWidget
 
 from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
-from ui.motion import set_reduced_motion
+from ui.motion import reduced_motion, set_reduced_motion
 from ui.responsive import CoalescedCall, WrapLayout
 from ui.scaling import apply_interface_scale, auto_window_scale
+from ui.shell.tokens import SHELL_MOTION
 from ui.tokens import px
 from tests.test_interface_scaling import FakeScreen
 from tests.test_task_manager import wait_until
@@ -111,7 +112,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.window.apply_appearance()
         self.resize(960)
         self.assertEqual(self.window.size(), QSize(960, 600))
-        self.assertTrue(self.window.navigationInterface.panel.isCollapsed())
+        self.assertFalse(self.window._shell_sidebar.is_expanded())
         for layout in (self.page.toolbar.layout(), self.page.directory_bar.layout(),
                        self.page.task_monitor.layout(), self.page.summary.metrics_row):
             self.assert_layout_inside(layout)
@@ -358,7 +359,8 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.assert_reachable(self.page.body_scroll, self.page.start_button)
 
     def test_reduced_motion_applies_to_navigation_and_log_resize(self):
-        self.assertEqual(self.window.navigationInterface.panel.expandAni.duration(), 0)
+        self.assertTrue(reduced_motion())
+        self.assertEqual(SHELL_MOTION['reduced'], 0)
         self.page.log_drawer.toggle()
         QTest.qWait(40)
         self.assertEqual(self.page.log_drawer._animation.duration(), 0)
@@ -367,7 +369,8 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.assertGreaterEqual(self.page.log_drawer.height(), self.page.log_drawer._header_height())
         self.config.config['appearance']['reduce_motion'] = False
         self.window.apply_appearance()
-        self.assertGreater(self.window.navigationInterface.panel.expandAni.duration(), 0)
+        self.assertFalse(reduced_motion())
+        self.assertGreater(SHELL_MOTION['sidebar'], 0)
 
 
 class CoalescedLayoutTests(unittest.TestCase):
