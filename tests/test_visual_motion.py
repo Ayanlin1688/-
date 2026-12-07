@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +14,22 @@ from qfluentwidgets import TransparentToolButton
 from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
 from test_task_manager import wait_until
+
+
+def _wait_until(predicate, timeout_ms=1500, step_ms=50):
+    """Poll ``predicate`` on the Qt event loop; True if it became true in time.
+
+    VisualClock stops its timer from its own tick, so after showMinimized() the
+    transition depends on the event loop actually running.  A fixed qWait is
+    enough on an idle machine but too short under full-suite load.
+    """
+    deadline = time.monotonic() + timeout_ms / 1000
+    while True:
+        if predicate():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        QTest.qWait(step_ms)
 
 
 class VisualMotionTests(unittest.TestCase):
@@ -135,9 +152,14 @@ class VisualMotionTests(unittest.TestCase):
         first = dot.grab().toImage(); QTest.qWait(330)
         self.assertTrue(dot.property('pulseRunning'))
         self.assertNotEqual(first, dot.grab().toImage())
-        self.window.showMinimized(); QTest.qWait(120)
-        self.assertFalse(dot.property('pulseRunning'))
-        self.assertFalse(self.window._visual_clock.timer.isActive())
+        self.window.showMinimized()
+        self.assertTrue(
+            _wait_until(lambda: not self.window._visual_clock.timer.isActive()),
+            'visual clock stayed active after minimize')
+        self.assertTrue(
+            _wait_until(lambda: not dot.property('pulseRunning')),
+            'status dot kept pulsing after minimize: pulseRunning=%r'
+            % dot.property('pulseRunning'))
         self.window.showNormal(); QTest.qWait(200)
         self.assertTrue(dot.property('pulseRunning'))
         self.assertEqual(dot.color.name(), '#3b82f6')
