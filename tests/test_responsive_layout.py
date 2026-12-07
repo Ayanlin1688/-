@@ -388,10 +388,12 @@ class CoalescedLayoutTests(unittest.TestCase):
         call = CoalescedCall(parent, callback, 20)
         for _index in range(10):
             call.schedule()
-        QTest.qWait(50)
+        # 20 ms debounce can be delayed by a busy full-suite event loop; wait
+        # well past the timer boundary instead of assuming a 50 ms slice.
+        QTest.qWait(250)
         callback.assert_called_once()
         call.schedule()
-        QTest.qWait(50)
+        QTest.qWait(250)
         self.assertEqual(callback.call_count, 2)
         parent.deleteLater()
         QTest.qWait(10)

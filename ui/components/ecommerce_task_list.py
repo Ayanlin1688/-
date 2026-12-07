@@ -70,6 +70,19 @@ def _image(key):
     return image_async.cached_image(key)
 
 
+def _thin_scrollbar_style():
+    """6px vertical scrollbar with colors from the active materials palette."""
+    border = materials.surface_border(2)
+    handle = _rgba(border, round(border.alpha() / 255, 3))
+    return (
+        'QScrollBar:vertical {width:%dpx; background:transparent; margin:0;}'
+        'QScrollBar::handle:vertical {background:%s; border-radius:%dpx; min-height:%dpx;}'
+        'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,'
+        'QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical'
+        ' {height:0; background:transparent;}'
+        % (px(6), handle, px(3), px(24)))
+
+
 def _label(size=13, bold=False, wrap=False, text=''):
     widget = QLabel(text)
     widget.setTextFormat(Qt.PlainText)
@@ -337,6 +350,9 @@ class EcommerceTaskCard(CardWidget):
         self.index = int(index)
         self._selected = False
         self.setProperty('selected', False)
+        self._active = False
+        self.setProperty('active', False)
+        self.setFocusPolicy(Qt.NoFocus)
         self._hover = False
         self._styled = False
         self._theme_id = None
@@ -611,6 +627,15 @@ class EcommerceTaskCard(CardWidget):
         self.checkbox.blockSignals(False)
         self.update()
 
+    def set_active(self, active):
+        """Keyboard focus row: visual feedback without toggling selection."""
+        active = bool(active)
+        if active == self._active:
+            return
+        self._active = active
+        self.setProperty('active', active)
+        self.update()
+
     def set_busy(self, busy):
         busy = bool(busy)
         for button in (self.view_button, self.preview_button, self.delete_button):
@@ -671,6 +696,10 @@ class EcommerceTaskCard(CardWidget):
         self.update()
         super().leaveEvent(event)
 
+    def mousePressEvent(self, event):
+        self.panel.setFocus(Qt.OtherFocusReason)
+        super().mousePressEvent(event)
+
     def paintEvent(self, event):
         painter = QPainter(self)
         try:
@@ -684,8 +713,13 @@ class EcommerceTaskCard(CardWidget):
                 fill = QColor(accent)
                 fill.setAlpha(20)
                 border = accent
+            elif self._active:
+                fill = QColor(accent)
+                fill.setAlpha(12)
+                border = accent
             else:
-                fill = materials.surface_fill(1 if self._hover else 0)
+                level = 2 if self._hover else (1 if self.index % 2 else 0)
+                fill = materials.surface_fill(level)
                 border = materials.surface_border(1 if self._hover else 0)
             if materials.is_light():
                 fill = QColor(fill)
@@ -922,6 +956,7 @@ class EcommerceTaskList(QWidget):
 
     def __init__(self, stage_text, parent=None):
         super().__init__(parent)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.stage_text = stage_text if callable(stage_text) else (lambda status: str(status or ''))
         self._groups = []
         self._selected = set()
@@ -998,6 +1033,8 @@ class EcommerceTaskList(QWidget):
         self.rows_scroll.setStyleSheet('QScrollArea{background:transparent;border:0;}')
         self.rows_scroll.setWidget(self.rows_host)
         self.rows_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.rows_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.rows_scroll.verticalScrollBar().setStyleSheet(_thin_scrollbar_style())
         root.addWidget(self.rows_scroll, 1)
 
         self.bottom_bar = _GlassBar(self)
@@ -1273,6 +1310,27 @@ class EcommerceTaskList(QWidget):
         finally:
             self.setUpdatesEnabled(updates_enabled)
             self.update()
+
+    def keyPressEvent(self, event):
+        cards = [card for group in self.page_groups()
+                 if (card := self.card_for(group.get('group_id'))) is not None]
+        if event.key() not in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End) or not cards:
+            super().keyPressEvent(event)
+            return
+        current = next((index for index, card in enumerate(cards) if card._active), -1)
+        if event.key() == Qt.Key_Up:
+            target = max(0, current - 1)
+        elif event.key() == Qt.Key_Down:
+            target = min(len(cards) - 1, current + 1 if current >= 0 else 0)
+        elif event.key() == Qt.Key_Home:
+            target = 0
+        else:
+            target = len(cards) - 1
+        for card in cards:
+            card.set_active(False)
+        cards[target].set_active(True)
+        self.rows_scroll.ensureWidgetVisible(cards[target])
+        event.accept()
 
     def resizeEvent(self, event):
         # Cards may be constructed before the top-level window is shown; a

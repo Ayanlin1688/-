@@ -33,6 +33,7 @@ from core.log_redaction import redact_structure, redact_text
 from .. import materials
 from ..components.ecommerce_result_panel import EcommerceResultCard, EcommerceResultPanel
 from ..components.ecommerce_task_list import EcommerceTaskList, RESUMABLE_STATUSES
+from ..components.empty_state import EmptyStateWidget
 from ..components.ecommerce_step_bar import EcommerceStepBar
 from ..components.ecommerce_analysis_view import EcommerceAnalysisView
 from ..components.ecommerce_submission_view import EcommerceSubmissionView
@@ -834,26 +835,23 @@ class EcommercePage(QWidget):
         self.empty_state = self._single_card('ecommerceEmptyState')
         self.empty_state.setMinimumHeight(px(420))
         empty = QVBoxLayout(self.empty_state)
-        empty.setContentsMargins(px(28), px(28), px(28), px(28))
-        empty.setSpacing(px(16))
-        empty.addStretch(1)
-        self.empty_icon = QLabel()
-        self.empty_icon.setFixedSize(40, 40)
-        empty.addWidget(self.empty_icon, 0, Qt.AlignHCenter)
-        self.empty_title_label = QLabel(tr('填写完左侧信息后点击「开始制作」'))
-        self.empty_subtitle_label = QLabel(tr('AI 将自动分析产品并生成图片'))
-        for label in (self.empty_title_label, self.empty_subtitle_label):
-            label.setTextFormat(Qt.PlainText)
-            label.setWordWrap(True)
-            label.setAlignment(Qt.AlignCenter)
-            label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            empty.addWidget(label)
-        self.empty_action_button = PushButton(tr('点击上传产品图'), self.empty_state)
+        empty.setContentsMargins(px(12), px(12), px(12), px(12))
+        empty.setSpacing(px(8))
+        glyph = QLabel()
+        glyph.setFixedSize(px(40), px(40))
+        inner = EmptyStateWidget(
+            icon=glyph,
+            title=tr('填写完左侧信息后点击「开始制作」'),
+            caption=tr('AI 将自动分析产品并生成图片'),
+            action=tr('点击上传产品图'),
+            parent=self.empty_state,
+            action_slot=self._choose_products)
+        self.empty_icon = inner.icon_widget
+        self.empty_title_label = inner.title_label
+        self.empty_subtitle_label = inner.caption_label
+        self.empty_action_button = inner.action_button
         self.empty_action_button.setObjectName('ecommerceEmptyAction')
-        self.empty_action_button.setMinimumHeight(px(28))
-        self.empty_action_button.clicked.connect(self._choose_products)
-        empty.addWidget(self.empty_action_button, 0, Qt.AlignHCenter)
-        empty.addStretch(2)
+        empty.addWidget(inner, 1)
         result_root.addWidget(self.empty_state)
         return form_root, result_root
 

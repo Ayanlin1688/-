@@ -4,9 +4,9 @@ import logging
 import os
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize
+from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize, QItemSelectionModel
 from PyQt5.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
-from PyQt5.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem
+from PyQt5.QtWidgets import QApplication, QAbstractItemView, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem
 from ..responsive import CoalescedCall, WrapLayout, scrollable_body
 from ..tokens import px
 from qfluentwidgets import CheckBox, ComboBox, InfoBar, LineEdit, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF
@@ -19,11 +19,20 @@ from ..i18n_helpers import retranslate_tree
 from ..file_actions import open_local
 from ..history_cleanup import DELETABLE_STATUSES, output_summary
 from ..components.history_dialog import DeleteHistoryDialog
+from ..components.empty_state import EmptyStateWidget
 from ..components.studio_dialog import is_dialog_alive, safe_delete_dialog
 from ..tokens import interface_scale
 from .. import materials
 
 HISTORY_DISPLAY_LIMIT = 100  # 历史页只渲染最近 N 条（页脚文案同步承诺）
+HISTORY_ROW_HEIGHT = 38      # px() 基准：与列表/表格统一的行高档
+
+
+def _css_color(value):
+    """QColor -> Qt stylesheet rgba string (keeps alpha, no literal colors)."""
+    color = QColor(value)
+    return materials.rgba((color.red(), color.green(), color.blue()),
+                          round(color.alpha() / 255, 3))
 
 
 def _stamp(value):
@@ -59,6 +68,33 @@ class HistoryItemDelegate(TableItemDelegate):
             option = QStyleOptionViewItem(option)
             option.state &= ~QStyle.State_HasFocus
         super().paint(painter, option, index)
+
+
+class HistoryTable(TableWidget):
+    """History table with HIG row navigation: Up/Down and Home/End."""
+
+    def keyPressEvent(self, event):
+        row = self.currentRow()
+        count = self.rowCount()
+        key = event.key()
+        if key in (Qt.Key_Up, Qt.Key_Down, Qt.Key_Home, Qt.Key_End) and count:
+            if key == Qt.Key_Up:
+                row = max(0, row - 1)
+            elif key == Qt.Key_Down:
+                row = min(count - 1, row + 1 if row >= 0 else 0)
+            elif key == Qt.Key_Home:
+                row = 0
+            else:
+                row = count - 1
+            column = max(0, self.currentColumn())
+            flags = QItemSelectionModel.ClearAndSelect | QItemSelectionModel.Rows
+            self.setCurrentCell(row, column, flags)
+            item = self.item(row, column)
+            if item is not None:
+                self.scrollToItem(item)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
 
 class SelectionHeader(QHeaderView):
@@ -187,7 +223,8 @@ class HistoryPage(QWidget):
         pills_row.addStretch(1)
         root.addLayout(pills_row)
         columns = ['', tr('序号'), tr('类型'), tr('产品'), tr('任务名'), tr('模型'), tr('状态'), tr('提交时间'), tr('完成时间'), tr('文件大小'), tr('操作')]
-        self.table = TableWidget()
+        self.table = HistoryTable()
+        self.table.setObjectName('historyTaskTable')
         self.table.setItemDelegate(HistoryItemDelegate(self.table))
         self.selection_header = SelectionHeader(self.table)
         self.table.setHorizontalHeader(self.selection_header)
@@ -211,12 +248,15 @@ class HistoryPage(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.setIconSize(QSize(px(32), px(32)))
         self.table.setEditTriggers(self.table.NoEditTriggers)
-        self.table.setWordWrap(False)  # 单行显示：长内容截断而不折行（行高恒定 54）
+        self.table.setWordWrap(False)  # 单行显示：长内容截断而不折行（行高由 HISTORY_ROW_HEIGHT 统一）
         header = self.table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.Interactive)
         header.setMinimumSectionSize(px(44))
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
-        self.table.verticalHeader().setDefaultSectionSize(px(54))
+        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.verticalHeader().setDefaultSectionSize(px(HISTORY_ROW_HEIGHT))
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         self._selection_scale = interface_scale()
         self.table.setColumnWidth(0, px(92))
@@ -246,7 +286,7 @@ class HistoryPage(QWidget):
         if self._selection_scale != scale:
             self._selection_scale = scale
         self.table.horizontalHeader().setMinimumSectionSize(px(44))
-        self.table.verticalHeader().setDefaultSectionSize(px(54))
+        self.table.verticalHeader().setDefaultSectionSize(px(HISTORY_ROW_HEIGHT))
         self._column_relayout.schedule()
 
     def _fit_columns(self):
@@ -271,26 +311,15 @@ class HistoryPage(QWidget):
                 self.table.setColumnWidth(index, width)
 
     def _build_empty_view(self):
-        """空态三件套：图标 + 说明 + 主操作（去工作台创建任务）。"""
-        view = QWidget()
-        column = QVBoxLayout(view)
-        column.setContentsMargins(0, 24, 0, 24)
-        column.setSpacing(8)
-        column.addStretch(1)
-        glyph = IconWidget(FIF.HISTORY)
-        glyph.setFixedSize(40, 40)  # 空态插画档（图标三档之外的展示尺寸）
-        column.addWidget(glyph, 0, Qt.AlignHCenter)
-        title = StrongBodyLabel(tr('暂无历史记录'))
-        title.setAlignment(Qt.AlignCenter)
-        column.addWidget(title)
-        hint = CaptionLabel(tr('完成的任务会显示在这里，可先到工作台开始创作'))
-        hint.setWordWrap(True)
-        hint.setAlignment(Qt.AlignCenter)
-        column.addWidget(hint)
-        self.empty_action = PushButton(FIF.ADD, tr('去工作台创建任务'))
-        self.empty_action.clicked.connect(lambda: self.create_requested.emit())
-        column.addWidget(self.empty_action, 0, Qt.AlignHCenter)
-        column.addStretch(1)
+        """Four-piece empty state: icon, title, caption and a real action."""
+        view = EmptyStateWidget(
+            FIF.HISTORY,
+            tr('暂无历史记录'),
+            tr('完成的任务会显示在这里，可先到工作台开始创作'),
+            tr('去工作台创建任务'),
+            action_slot=lambda: self.create_requested.emit())
+        view.setObjectName('historyEmptyState')
+        self.empty_action = view.action_button
         return view
 
     @staticmethod
@@ -846,23 +875,34 @@ class HistoryPage(QWidget):
                 materials.ecommerce_color('history_type_fg'))
 
     def refresh_colors(self):
-        from .. import hifidelity as hf
-        c = hf.colors()
-        self.table.setAlternatingRowColors(False)
-        # 整表是一张圆角卡片容器：统一不透明底色、消除行白块与透明区割裂，
-        # 单元格背景透明，只保留细分隔线，从而彻底去掉旧版表格的「重影」。
+        self.table.setAlternatingRowColors(True)
+        colors = materials.palette()
+        fill = _css_color(materials.surface_fill(0))
+        zebra = _css_color(materials.surface_fill(1))
+        hover = _css_color(materials.surface_fill(2))
+        accent = materials.rgba(materials.accent_rgb(), 0.16)
+        # One mechanism only: QSS owns zebra / hover / persistent selection.
+        # ::item must not set a background, otherwise alternate-background-color
+        # on the view is masked by the item style.
         self.table.setStyleSheet(
-            'TableWidget {background:%s; border:1px solid %s; border-radius:%dpx;}'
+            'TableWidget {background:%s; alternate-background-color:%s;'
+            ' border:1px solid %s; border-radius:%dpx; selection-background-color:%s;}'
             ' QHeaderView::section {background:transparent; color:%s; border:0; '
             'border-bottom:1px solid %s; padding:%dpx %dpx; font-weight:600;}'
-            ' QTableView::item {background:transparent; color:%s; border:0; '
-            'border-bottom:1px solid %s; padding:%dpx %dpx;}'
+            ' QTableView::item {color:%s; border:0; '
+            'border-bottom:1px solid %s; padding:2px %dpx;}'
+            ' QTableView::item:hover:!selected {background:%s;}'
             ' QTableView::item:selected {background:%s;}'
-            ' QTableView::item:hover {background:%s;}'
-            % (c['surface'], c['border'], px(14),
-               c['text3'], c['border'], px(10), px(6),
-               c['text1'], c['border'], px(6), px(6),
-               c['accent_rgba'], c['surface_alt']))
+            ' QScrollBar:vertical {width:%dpx; background:transparent; margin:0;}'
+            ' QScrollBar::handle:vertical {background:%s; border-radius:%dpx; min-height:%dpx;}'
+            ' QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,'
+            ' QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical'
+            ' {height:0; background:transparent;}'
+            % (fill, zebra, _css_color(materials.surface_border(1)), px(14), accent,
+               colors['text3'], _css_color(materials.surface_border(1)), px(10), px(6),
+               colors['text1'], _css_color(materials.surface_border(0)), px(6),
+               hover, accent, px(6), _css_color(materials.surface_border(2)),
+               px(3), px(24)))
         for row, task in enumerate(self.records):
             for column, colors in ((2, self._type_colors(task)), (6, self._tag_colors(task.get('status')))):
                 wrapper = self.table.cellWidget(row, column)

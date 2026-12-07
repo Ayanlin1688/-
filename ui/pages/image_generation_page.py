@@ -357,9 +357,19 @@ class _ReferenceDropStrip(QFrame):
         self.text_label.setAlignment(Qt.AlignCenter)
         self.text_label.setWordWrap(True)
         self.text_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.title_label = QLabel(tr('上传参考图片'), self)
+        self.title_label.setObjectName('imageReferenceDropTitle')
+        self.title_label.setAlignment(Qt.AlignCenter)
+        self.title_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.action_button = PushButton(tr('选择图片'), self)
+        self.action_button.setObjectName('imageReferenceDropAction')
+        self.action_button.setMinimumHeight(px(32))
+        self.action_button.clicked.connect(self.clicked.emit)
         layout.addStretch(1)
         layout.addWidget(self.icon_label, 0, Qt.AlignVCenter)
+        layout.addWidget(self.title_label, 0, Qt.AlignVCenter)
         layout.addWidget(self.text_label, 0, Qt.AlignVCenter)
+        layout.addWidget(self.action_button, 0, Qt.AlignVCenter)
         layout.addStretch(1)
         self.retranslate_ui()
         self.refresh_colors()
@@ -376,13 +386,18 @@ class _ReferenceDropStrip(QFrame):
             ' font-size:%dpx;}'
             'QLabel#imageReferenceDropText {background:transparent; color:%s;'
             ' font-size:%dpx;}'
-            % (surface, border, px(8), primary, px(20), hint, px(12)))
+            'QLabel#imageReferenceDropTitle {background:transparent; color:%s;'
+            ' font-size:%dpx; font-weight:600;}'
+            % (surface, border, px(8), primary, px(20), hint, px(12),
+               primary, px(13)))
 
     def refresh_interface_scale(self):
         self.setFixedHeight(px(96))
         self.refresh_colors()
 
     def retranslate_ui(self):
+        self.title_label.setText(tr('上传参考图片'))
+        self.action_button.setText(tr('选择图片'))
         self.text_label.setText(tr(
             '点击上传图片 (支持 JPG、PNG、WEBP 格式，最多只能上传8张图片)'))
 

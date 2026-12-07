@@ -49,6 +49,7 @@ from ..components.image_pickers import (
     GalleryPickerDialog, UrlImageDialog, UsedImagePickerDialog,
     image_cache_dir, is_image_file, resolve_input_entries,
 )
+from ..components.empty_state import EmptyStateWidget
 from ..components.image_upload_grid import ImageUploadGrid
 from ..components.image_lightbox import ImageLightbox
 from ..components.platform_multi_select import PlatformMultiSelect
@@ -1464,6 +1465,11 @@ class EcommerceBatchPage(QWidget):
         self._rows_layout = QVBoxLayout()
         self._rows_layout.setContentsMargins(0, 0, 0, 0)
         self._rows_layout.setSpacing(px(10))
+        self.rows_empty = EmptyStateWidget(
+            FIF.ADD, tr('暂无任务'), tr('新增商品行后即可填写批量制作参数'),
+            tr('新增 1 行'), parent=panel, action_slot=lambda: self.add_rows(1))
+        self.rows_empty.setObjectName('batchEmptyState')
+        self._rows_layout.addWidget(self.rows_empty)
         layout.addLayout(self._rows_layout)
         self._body_layout.addWidget(panel)
 
@@ -2265,6 +2271,7 @@ class EcommerceBatchPage(QWidget):
 
     def _refresh_summary(self):
         total = len(self.rows)
+        self.rows_empty.setVisible(total == 0)
         ready = self.ready_count()
         selected = self.selected_count()
         self.stats_label.setText(tr('共 {total} 行 · 就绪 {ready}').format(
@@ -2447,6 +2454,8 @@ class EcommerceBatchPage(QWidget):
         self.style_gallery_button.setText(tr('画廊选图'))
         self.add_one_button.setText(tr('新增 1 行'))
         self.add_five_button.setText(tr('新增 5 行'))
+        self.rows_empty.set_texts(
+            tr('暂无任务'), tr('新增商品行后即可填写批量制作参数'), tr('新增 1 行'))
         self.delete_button.setText(tr('删除选中'))
         self.clear_button.setText(tr('清空'))
         self.footer_hint.setText(

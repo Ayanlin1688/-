@@ -12,6 +12,7 @@ from core.task_state import submission_images
 from .task_queue_panel import TaskQueuePanel, FILTER_KEYS
 from .workspace_surface import WorkspaceCard, BreathingDot, ReferenceStrip, label, style_button, BLUE, GREEN, RED, YELLOW, MUTED
 from ..motion import Shimmer
+from .. import materials
 from ..tokens import px
 from ..responsive import CoalescedCall, WrapLayout
 
@@ -107,6 +108,20 @@ def apply_grid_columns(grid, widths):
 def state_color(s): return GREEN if s=='completed' else RED if s=='failed' else BLUE if s in ACTIVE else YELLOW if s in {'retry_wait','cooldown_wait','submission_unknown'} else MUTED
 
 
+def _thin_scrollbar_style():
+    """6px vertical scrollbar, source colors only from materials."""
+    border = materials.surface_border(2)
+    handle = 'rgba(%d,%d,%d,%s)' % (border.red(), border.green(), border.blue(),
+                                    round(border.alpha() / 255, 3))
+    return (
+        'QScrollBar:vertical {width:%dpx; background:transparent; margin:0;}'
+        'QScrollBar::handle:vertical {background:%s; border-radius:%dpx; min-height:%dpx;}'
+        'QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,'
+        'QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical'
+        ' {height:0; background:transparent;}'
+        % (px(6), handle, px(3), px(24)))
+
+
 class TaskProgress(ProgressBar):
     def __init__(self, p=None):
         super().__init__(p)
@@ -142,7 +157,7 @@ class TaskProgress(ProgressBar):
 class ExpandedTaskRow(QWidget):
     action_requested=pyqtSignal(int,str); reorder_requested=pyqtSignal(int,object); preview_requested=pyqtSignal(str)
     def __init__(self,index,task,defaults,parent=None):
-        super().__init__(parent); self.index=index; self.defaults=defaults; self.task={}; self.editable=True; self.busy=False; self._hover=False; self.setFixedHeight(52)
+        super().__init__(parent); self.index=index; self.defaults=defaults; self.task={}; self.editable=True; self.busy=False; self._hover=False; self.setObjectName('workspaceTaskRow'); self.setProperty('zebra', index % 2 == 0); self.setProperty('selected', False); self.setFixedHeight(52)
         root=QHBoxLayout(self); root.setContentsMargins(0,0,0,0); root.setSpacing(0)
         self.host=QWidget(); self.host.setFixedHeight(52); self.grid=QGridLayout(self.host)
         # Rows can be created after the global interface scale has already
@@ -287,22 +302,27 @@ class ExpandedTaskRow(QWidget):
 
     def paintEvent(self,e):
         s=self.task.get('status'); p=QPainter(self); p.setRenderHint(QPainter.Antialiasing)
-        if s in ACTIVE:
-            tint=QLinearGradient(0,0,self.width(),0); tint.setColorAt(0,QColor(91,141,239,16)); tint.setColorAt(1,QColor(91,141,239,4)); p.fillRect(self.rect(),tint)
-        elif s=='failed':
-            tint=QLinearGradient(0,0,self.width(),0); tint.setColorAt(0,QColor(239,68,68,16)); tint.setColorAt(1,QColor(239,68,68,4)); p.fillRect(self.rect(),tint)
+        zebra = materials.surface_fill(1 if self.index % 2 else 0)
+        p.fillRect(self.rect(), zebra)
+        if self.property('selected'):
+            accent = QColor(*materials.accent_rgb()); accent.setAlpha(20)
+            p.fillRect(self.rect(), accent)
         elif self._hover:
-            from ..materials import is_light
-            p.fillRect(self.rect(), QColor(15,26,52,6) if is_light() else QColor(255,255,255,5))
+            p.fillRect(self.rect(), materials.surface_fill(2))
+        if s in ACTIVE or s=='failed':
+            tone = QColor(materials.palette()['error' if s == 'failed' else 'accent'])
+            tint=QLinearGradient(0,0,self.width(),0)
+            tint.setColorAt(0,QColor(tone.red(), tone.green(), tone.blue(), 16))
+            tint.setColorAt(1,QColor(tone.red(), tone.green(), tone.blue(), 4))
+            p.fillRect(self.rect(),tint)
         if s in ACTIVE or s=='failed':
             if s=='failed':
-                p.setBrush(QColor('#EF4444'))
+                p.setBrush(QColor(materials.palette()['error']))
             else:
-                from ..materials import palette
-                p.setBrush(QColor(palette()['accent']))
+                p.setBrush(QColor(materials.palette()['accent']))
             p.setPen(Qt.NoPen); p.drawRoundedRect(QRectF(0,1,3,self.height()-2),1.5,1.5)
-        from ..materials import is_light as _is_light_row
-        p.setPen(QPen(QColor(15,26,52,14) if _is_light_row() else QColor(255,255,255,10),1)); p.drawLine(0,self.height()-1,self.width(),self.height()-1)
+        border = materials.surface_border(0)
+        p.setPen(QPen(border,1)); p.drawLine(0,self.height()-1,self.width(),self.height()-1)
 
 
 class WorkspaceTaskTable(TaskQueuePanel):
@@ -344,6 +364,9 @@ class WorkspaceTaskTable(TaskQueuePanel):
         except Exception:
             pass
         self.list.currentItemChanged.connect(self._selected_task_changed); self.list.setContextMenuPolicy(Qt.CustomContextMenu); self.list.customContextMenuRequested.connect(self._context_menu)
+        self.list.setSelectionBehavior(self.list.SelectRows)
+        self.list.setSelectionMode(self.list.SingleSelection)
+        self.list.verticalScrollBar().setStyleSheet(_thin_scrollbar_style())
         try:
             self.list.viewport().installEventFilter(self)
         except Exception:
@@ -352,8 +375,9 @@ class WorkspaceTaskTable(TaskQueuePanel):
         self.table_scroll = QScrollArea()
         self.table_scroll.setFrameShape(QScrollArea.NoFrame)
         self.table_scroll.setWidgetResizable(True)
-        self.table_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.table_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.table_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.table_scroll.verticalScrollBar().setStyleSheet(_thin_scrollbar_style())
         self.table_scroll.setWidget(self.surface)
         root.addWidget(self.table_scroll,1)
         # 空状态：卡片内居中引导（图标 + 主文案 + 提示 + 选择目录按钮）。
@@ -542,7 +566,7 @@ class WorkspaceTaskTable(TaskQueuePanel):
             self._tasks=incoming
             status_changed = False
             for i, (task, row) in enumerate(zip(incoming, self.rows)):
-                row.index=i; row.update_task(task)
+                row.index=i; row.setProperty('zebra', i % 2 == 0); row.update_task(task)
                 item=self._task_items.get(i)
                 if item is not None:
                     status_text = tr(STATUS_TEXT.get(task.get('status','waiting'), task.get('status','waiting')))
@@ -558,6 +582,7 @@ class WorkspaceTaskTable(TaskQueuePanel):
             if status_changed:
                 self._filter(self.filter_box.currentText())
             self._apply_column_widths()
+            self._sync_row_selection()
             return
         # 显式销毁旧行控件：list.clear() 只删条目，setItemWidget 挂载的部件不会随之释放。
         for row in self.rows:
@@ -568,7 +593,7 @@ class WorkspaceTaskTable(TaskQueuePanel):
         self._tasks=incoming; self.list.clear(); self.rows=[]; self._task_items={}
         for i,t in enumerate(self._tasks):
             it=QListWidgetItem(self.list); it.setData(Qt.UserRole+1,i); it.setData(Qt.UserRole, tr(STATUS_TEXT.get(t.get('status','waiting'), t.get('status','waiting')))); row=ExpandedTaskRow(i,t,self.defaults); row.action_requested.connect(self.action_requested); row.reorder_requested.connect(self.reorder_requested); row.preview_requested.connect(self.preview_requested); it.setSizeHint(QSize(0,px(56))); self.list.setItemWidget(it,row); self.rows.append(row); self._task_items[i]=it
-        self.list.setVisible(bool(tasks)); self.table_scroll.setVisible(bool(tasks)); self.empty_panel.setVisible(not tasks); self.count_label.setText(f'{len(tasks)} {tr("个任务")}'); self._update_product_summary(self._tasks); self._filter(self.filter_box.currentText()); self._apply_column_widths()
+        self.list.setVisible(bool(tasks)); self.table_scroll.setVisible(bool(tasks)); self.empty_panel.setVisible(not tasks); self.count_label.setText(f'{len(tasks)} {tr("个任务")}'); self._update_product_summary(self._tasks); self._filter(self.filter_box.currentText()); self._apply_column_widths(); self._sync_row_selection()
 
     def _update_product_summary(self, tasks):
         products = {task.get('product') or '未分组' for task in tasks}
@@ -633,7 +658,17 @@ class WorkspaceTaskTable(TaskQueuePanel):
             tr('全部重置为自动识别'))
         for row in self.rows:
             row.set_editable(self.models_editable, self.busy)
+    def _sync_row_selection(self):
+        current = self.list.currentRow()
+        for index, row in enumerate(self.rows):
+            item = self.list.item(index)
+            selected = bool(item is not None and index == current and item.isSelected())
+            if row.property('selected') != selected:
+                row.setProperty('selected', selected)
+                row.update()
+
     def _selected_task_changed(self,c,p):
+        self._sync_row_selection()
         if c is not None and isinstance(c.data(Qt.UserRole+1),int): self.task_selected.emit(c.data(Qt.UserRole+1))
     def _context_menu(self,pos):
         if self.busy:

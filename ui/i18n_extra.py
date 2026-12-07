@@ -50,6 +50,10 @@ _EXTRA = {
     '请检查配置目录写入权限': 'Please check write permission of the config directory',
     '已保存': 'Saved',
     '保存失败': 'Save Failed',
+    '新增 1 行': 'Add 1 row',
+    '新增商品行后即可填写批量制作参数': 'Add a product row to configure batch generation',
+    '上传参考图片': 'Upload reference images',
+    '选择图片': 'Choose images',
 }
 
 

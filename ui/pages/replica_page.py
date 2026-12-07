@@ -28,6 +28,7 @@ from core.skill_registry import SkillRegistry, SkillRegistryError
 from core.video_prompt_limits import prompt_limit_for
 from .. import materials
 from ..components.glass_surface import GlassActionBar, GlassPrimaryButton, GlassSurface
+from ..components.empty_state import EmptyStateWidget
 from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import ModelComboBox, catalog_snapshot
 from ..responsive import CoalescedCall, ContentHeight, WrapLayout, scrollable_body
@@ -745,31 +746,27 @@ class ReplicaPage(QWidget):
         frame.setMinimumWidth(0)
         frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(px(12), px(20), px(12), px(20))
+        layout.setContentsMargins(px(12), px(12), px(12), px(12))
         layout.setSpacing(px(6))
-        icon_widget = IconWidget(icon, frame)
-        icon_widget.setFixedSize(px(36), px(36))
-        icon_widget.setProperty('studioManagedScale', True)
-        layout.addWidget(icon_widget, 0, Qt.AlignHCenter)
         frame.title_source = title
         frame.subtitle_source = subtitle
-        frame.title_label = QLabel(tr(title), frame)
-        frame.title_label.setAlignment(Qt.AlignCenter)
-        frame.title_label.setWordWrap(True)
-        frame.title_label.setStyleSheet('font-weight:600;')
-        frame.subtitle_label = QLabel(tr(subtitle), frame)
-        frame.subtitle_label.setAlignment(Qt.AlignCenter)
-        frame.subtitle_label.setWordWrap(True)
-        layout.addWidget(frame.title_label)
-        layout.addWidget(frame.subtitle_label)
-        frame.action_button = None
-        if action_slot is not None:
-            button = PushButton(action_icon or FIF.ADD, '', frame)
-            button.setObjectName(action_object_name or 'replicaEmptyAction')
-            button.setMinimumHeight(px(28))
-            button.clicked.connect(action_slot)
-            layout.addWidget(button, 0, Qt.AlignHCenter)
-            frame.action_button = button
+        inner = EmptyStateWidget(
+            icon, tr(title), tr(subtitle), '',
+            parent=frame, icon_size=36,
+            action_slot=action_slot)
+        inner.icon_widget.setProperty('studioManagedScale', True)
+        inner.setObjectName('replicaEmptyStateContent')
+        frame.title_label = inner.title_label
+        frame.subtitle_label = inner.caption_label
+        font = frame.title_label.font()
+        font.setBold(True)
+        frame.title_label.setFont(font)
+        frame.action_button = inner.action_button
+        if frame.action_button is not None:
+            frame.action_button.setObjectName(action_object_name or 'replicaEmptyAction')
+            frame.action_button.setMinimumHeight(px(28))
+            frame.action_button.setIcon((action_icon or FIF.ADD).icon())
+        layout.addWidget(inner, 1)
         return frame
 
     def _update_material_empty_states(self):

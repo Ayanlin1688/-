@@ -27,6 +27,7 @@ from core.replica_director import extract_frame, plan_shots, probe_duration
 from core.skill_registry import SkillRegistry, SkillRegistryError
 from .. import materials
 from ..components.glass_surface import GlassSurface
+from ..components.empty_state import EmptyStateWidget
 from ..responsive import WrapLayout, scrollable_body
 from ..theme import style_controls, style_page
 from ..tokens import px
@@ -366,23 +367,16 @@ class MediaReversePage(QWidget):
         self.history_list.setSpacing(px(3))
         self.history_list.itemClicked.connect(self._show_history)
         left.addWidget(self.history_list, 1)
-        self.history_empty = QWidget(self.history_rail)
+        self.history_empty = EmptyStateWidget(
+            FIF.HISTORY, tr('历史记录'), self.page_header.caption_label.text(),
+            self.new_analysis_button.text(), parent=None, icon_size=34,
+            action_slot=self._new_analysis)
         self.history_empty.setObjectName('mediaReverseHistoryEmpty')
-        empty_layout = QVBoxLayout(self.history_empty)
-        empty_layout.setContentsMargins(px(6), px(18), px(6), px(18))
-        empty_layout.setSpacing(px(8))
-        empty_icon = IconWidget(FIF.HISTORY, self.history_empty)
-        empty_icon.setFixedSize(px(34), px(34))
-        empty_layout.addWidget(empty_icon, 0, Qt.AlignHCenter)
-        self.history_empty_title = QLabel(tr('历史记录'), self.history_empty)
+        self.history_empty_title = self.history_empty.title_label
         self.history_empty_title.setObjectName('mediaReverseHistoryEmptyTitle')
-        self.history_empty_title.setAlignment(Qt.AlignCenter)
-        empty_layout.addWidget(self.history_empty_title)
-        self.history_empty_hint = QLabel(self.page_header.caption_label.text(), self.history_empty)
+        self.history_empty_hint = self.history_empty.caption_label
         self.history_empty_hint.setObjectName('mediaReverseHistoryEmptyHint')
-        self.history_empty_hint.setAlignment(Qt.AlignCenter)
-        self.history_empty_hint.setWordWrap(True)
-        empty_layout.addWidget(self.history_empty_hint)
+        self.history_empty_action = self.history_empty.action_button
         left.addWidget(self.history_empty, 1)
         self.history_empty.hide()
         columns.addWidget(self.history_rail, 0)
@@ -1035,6 +1029,7 @@ class MediaReversePage(QWidget):
         self.page_header.set_caption(tr('上传图片或视频，AI 自动拆解视觉维度并生成可用提示词'))
         self.history_empty_title.setText(tr('历史记录'))
         self.history_empty_hint.setText(self.page_header.caption_label.text())
+        self.history_empty_action.setText(self.new_analysis_button.text())
         self.mode_combo.setItemText(0, tr('视频反推'))
         self.mode_combo.setItemText(1, tr('图片反推'))
         self.mode_video_button.setText(tr('视频反推'))

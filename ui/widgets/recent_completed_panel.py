@@ -58,7 +58,8 @@ class RecentCompletedPanel(QWidget):
         empty.setContentsMargins(0, 0, 0, 0)
         empty.setSpacing(10)
         empty.addStretch(1)
-        icon = IconWidget(FIF.VIDEO); icon.setFixedSize(38, 38)
+        icon = IconWidget(FIF.VIDEO); icon.setObjectName('recentEmptyIcon'); icon.setFixedSize(38, 38)
+        self.empty_icon = icon
         empty.addWidget(icon, 0, Qt.AlignHCenter)
         # W4 空态四件套：图标 + 中文标题 + 中文说明 + ≥32px 主操作按钮。
         self.empty_label = StrongBodyLabel(tr('暂无完成的视频'))
