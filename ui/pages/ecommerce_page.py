@@ -8,7 +8,7 @@ import time
 import inspect
 from urllib.parse import urlsplit
 
-from PyQt5.QtCore import QEvent, Qt, QThread, QSignalBlocker, QTimer, pyqtSignal, pyqtSlot
+from PyQt5.QtCore import QEvent, Qt, QThread, QSignalBlocker, QTimer, QPointF, pyqtSignal, pyqtSlot
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QTextCharFormat, QTextCursor
 from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLayout,
@@ -73,6 +73,26 @@ def _item_text(status):
         'pending': tr('等待'), 'running': tr('生成中'), 'succeeded': tr('成功'),
         'failed': tr('失败'), 'skipped': tr('跳过'),
     }.get(status, status)
+
+
+def _paint_surface_highlight(painter, rect):
+    """surface.card: 1px top highlight, matched to the workspace card material."""
+    glow = QColor(255, 255, 255, 175 if materials.is_light() else 48)
+    painter.setPen(QPen(glow, 1))
+    inset = px(14)
+    painter.drawLine(QPointF(rect.left() + inset, rect.top() + 1),
+                     QPointF(rect.right() - inset, rect.top() + 1))
+
+
+class _SurfaceCard(QFrame):
+    """surface.card: opaque frame carrying the shared 1px top highlight."""
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        _paint_surface_highlight(painter, self.rect())
+        painter.end()
 
 
 class EcommerceWorker(QThread):
@@ -498,7 +518,7 @@ class EcommercePage(QWidget):
 
         actions = WrapLayout()
         actions.setContentsMargins(0, 0, 0, 0)
-        actions.setSpacing(12)
+        actions.setSpacing(px(12))
         self.start_button = PrimaryPushButton(tr('开始生成'))
         self.cancel_button = PushButton(tr('取消'))
         self.cancel_button.setEnabled(False)
@@ -520,7 +540,7 @@ class EcommercePage(QWidget):
         self.right_state_row = QWidget(self.right_header_host)
         status_row = WrapLayout(self.right_state_row)
         status_row.setContentsMargins(0, 0, 0, 0)
-        status_row.setSpacing(12)
+        status_row.setSpacing(px(12))
         status_row.addWidget(self.stage_label)
         status_row.addWidget(self.summary_label, 1)
         self.right_header_host.layout().addWidget(self.right_state_row)
@@ -736,22 +756,17 @@ class EcommercePage(QWidget):
         shell.setSpacing(0)
         self.single_header = QWidget()
         self.single_header.setObjectName('ecommerceSingleHeader')
-        self.single_header.setMinimumHeight(76)
+        self.single_header.setMinimumHeight(px(76))
         header = QBoxLayout(QBoxLayout.LeftToRight, self.single_header)
-        header.setContentsMargins(48, 12, 48, 12)
-        header.setSpacing(24)
-        heading = QVBoxLayout()
-        heading.setSpacing(4)
-        self.single_title_label = TitleLabel(tr('电商图制作'))
-        self.single_title_label.setWordWrap(True)
-        self.single_title_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        self.single_subtitle_label = CaptionLabel(
-            tr('上传产品图，AI 自动生成电商轮播图与详情图'))
-        self.single_subtitle_label.setWordWrap(True)
-        self.single_subtitle_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        heading.addWidget(self.single_title_label)
-        heading.addWidget(self.single_subtitle_label)
-        header.addLayout(heading, 1)
+        header.setContentsMargins(px(48), px(12), px(48), px(12))
+        header.setSpacing(px(24))
+        from ..shell.page_header import PageHeader
+        self.single_page_header = PageHeader(
+            title=tr('电商图制作'),
+            caption=tr('上传产品图，AI 自动生成电商轮播图与详情图'))
+        self.single_title_label = self.single_page_header.title_label
+        self.single_subtitle_label = self.single_page_header.caption_label
+        header.addWidget(self.single_page_header, 1)
         self.history_tasks_button = PushButton(tr('历史任务'))
         self.history_tasks_button.setObjectName('ecommerceHistoryTasksButton')
         self.batch_creation_button = PushButton(tr('批量制作'))
@@ -760,16 +775,16 @@ class EcommercePage(QWidget):
         self.batch_creation_button.clicked.connect(lambda: self._show_batch_view())
         self.single_navigation = QWidget()
         navigation = WrapLayout(self.single_navigation)
-        navigation.setSpacing(12)
+        navigation.setSpacing(px(12))
         for button in (self.history_tasks_button, self.batch_creation_button):
-            button.setFixedHeight(36)
+            button.setFixedHeight(px(36))
             navigation.addWidget(button)
         header.addWidget(self.single_navigation)
         shell.addWidget(self.single_header)
 
         self.single_columns_layout = QBoxLayout(QBoxLayout.LeftToRight)
-        self.single_columns_layout.setContentsMargins(48, 0, 48, 24)
-        self.single_columns_layout.setSpacing(24)
+        self.single_columns_layout.setContentsMargins(px(48), 0, px(48), px(24))
+        self.single_columns_layout.setSpacing(px(24))
         self.single_columns_host = QWidget()
         self.single_columns_host.setMinimumWidth(0)
         self.single_columns_host.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -797,7 +812,7 @@ class EcommercePage(QWidget):
             content.setMinimumWidth(0)
             layout = QVBoxLayout(content)
             layout.setContentsMargins(0, 0, 0, 0)
-            layout.setSpacing(16)
+            layout.setSpacing(px(16))
             # 控件的内容最小宽度不能反向撑大整个页面。
             layout.setSizeConstraint(QLayout.SetNoConstraint)
             area.setWidget(content)
@@ -812,15 +827,15 @@ class EcommercePage(QWidget):
         self.right_header_host.setObjectName('ecommerceRightHeaderHost')
         right_header = QVBoxLayout(self.right_header_host)
         right_header.setContentsMargins(0, 0, 0, 0)
-        right_header.setSpacing(4)
+        right_header.setSpacing(px(4))
         self.step_bar = EcommerceStepBar(self.right_header_host)
         right_header.addWidget(self.step_bar)
         result_root.addWidget(self.right_header_host)
         self.empty_state = self._single_card('ecommerceEmptyState')
-        self.empty_state.setMinimumHeight(420)
+        self.empty_state.setMinimumHeight(px(420))
         empty = QVBoxLayout(self.empty_state)
-        empty.setContentsMargins(28, 28, 28, 28)
-        empty.setSpacing(16)
+        empty.setContentsMargins(px(28), px(28), px(28), px(28))
+        empty.setSpacing(px(16))
         empty.addStretch(1)
         self.empty_icon = QLabel()
         self.empty_icon.setFixedSize(40, 40)
@@ -833,13 +848,18 @@ class EcommercePage(QWidget):
             label.setAlignment(Qt.AlignCenter)
             label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             empty.addWidget(label)
+        self.empty_action_button = PushButton(tr('点击上传产品图'), self.empty_state)
+        self.empty_action_button.setObjectName('ecommerceEmptyAction')
+        self.empty_action_button.setMinimumHeight(px(28))
+        self.empty_action_button.clicked.connect(self._choose_products)
+        empty.addWidget(self.empty_action_button, 0, Qt.AlignHCenter)
         empty.addStretch(2)
         result_root.addWidget(self.empty_state)
         return form_root, result_root
 
     def _single_card(self, name):
         # 普通 QFrame 保持不透明直显，不挂载卡片入场/透明度动效。
-        card = QFrame()
+        card = _SurfaceCard()
         card.setObjectName(name)
         card.setAttribute(Qt.WA_StyledBackground, True)
         self._single_cards.append(card)
@@ -848,8 +868,8 @@ class EcommercePage(QWidget):
     def _card(self, root, title, form=True):
         card = self._single_card('ecommerceSingleCard' + str(len(self._single_cards)))
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(16)
+        layout.setContentsMargins(px(20), px(18), px(20), px(18))
+        layout.setSpacing(px(16))
         label = StrongBodyLabel(title)
         self._single_card_titles.append(label)
         layout.addWidget(label)
@@ -938,7 +958,7 @@ class EcommercePage(QWidget):
         self.completion_regenerate_button = PushButton(tr('重新生成'))
         self.completion_open_button = PushButton()
         self.completion_prompt_button = DropDownPushButton(tr('提示词'))
-        self.completion_prompt_button.setMinimumWidth(88)
+        self.completion_prompt_button.setMinimumWidth(px(88))
         self.completion_preview_button = PrimaryPushButton(tr('查看平台效果'))
         self.completion_regenerate_button.clicked.connect(lambda: self._run_regenerate())
         self.completion_open_button.clicked.connect(lambda: self.open_output())
@@ -946,7 +966,7 @@ class EcommercePage(QWidget):
             lambda: self._show_platform_preview((self._group or {}).get('group_id', '')))
         for button in (self.completion_regenerate_button, self.completion_open_button,
                        self.completion_prompt_button, self.completion_preview_button):
-            button.setFixedHeight(32)
+            button.setFixedHeight(px(32))
             toolbar.addWidget(button)
         self.prompt_menu = RoundMenu(parent=self)
         self.prompt_actions = []
@@ -962,7 +982,7 @@ class EcommercePage(QWidget):
     def _setup_completion_footer(self, root):
         self.completion_footer = QWidget(self.result_content)
         self.completion_footer.setObjectName('ecommerceCompletionFooter')
-        self.completion_footer.setMinimumHeight(44)
+        self.completion_footer.setMinimumHeight(px(44))
         footer = WrapLayout(self.completion_footer, spacing=px(8))
         footer.addStretch(1)
         self.footer_tasks_button = PushButton(tr('查看任务组'))
@@ -975,7 +995,7 @@ class EcommercePage(QWidget):
         self.footer_new_button.clicked.connect(lambda: self._start_new_creation())
         for button in (self.footer_tasks_button, self.footer_regenerate_button,
                        self.footer_new_button, self.footer_done_button):
-            button.setFixedHeight(32)
+            button.setFixedHeight(px(32))
             footer.addWidget(button)
         root.addWidget(self.completion_footer)
 
@@ -1189,8 +1209,8 @@ class EcommercePage(QWidget):
     def _upload_card(self, root):
         self.product_upload_card = self._single_card('ecommerceProductUploadCard')
         product = QVBoxLayout(self.product_upload_card)
-        product.setContentsMargins(20, 18, 20, 18)
-        product.setSpacing(16)
+        product.setContentsMargins(px(20), px(18), px(20), px(18))
+        product.setSpacing(px(16))
         product.addLayout(self._upload_header(
             tr('产品图'), target='product', required=True,
             hint=tr('上传产品白底图，最多 6 张')))
@@ -1202,8 +1222,8 @@ class EcommercePage(QWidget):
         root.addWidget(self.product_upload_card)
         self.style_upload_card = self._single_card('ecommerceStyleUploadCard')
         style = QVBoxLayout(self.style_upload_card)
-        style.setContentsMargins(20, 18, 20, 18)
-        style.setSpacing(16)
+        style.setContentsMargins(px(20), px(18), px(20), px(18))
+        style.setSpacing(px(16))
         style.addLayout(self._upload_header(
             tr('风格参考图（可选，最多3张）'), target='style', optional=True,
             hint=tr('可选，上传参考图来指定风格')))
@@ -1219,9 +1239,9 @@ class EcommercePage(QWidget):
 
     def _upload_header(self, title, *, target, required=False, optional=False, hint=''):
         layout = QVBoxLayout()
-        layout.setSpacing(4)
+        layout.setSpacing(px(4))
         header = WrapLayout()
-        header.setSpacing(8)
+        header.setSpacing(px(8))
         label = StrongBodyLabel(title)
         self._single_card_titles.append(label)
         header.addWidget(label)
@@ -1253,7 +1273,7 @@ class EcommercePage(QWidget):
 
     def _picker_button(self, text, tooltip):
         button = PushButton(text)
-        button.setFixedHeight(28)
+        button.setFixedHeight(px(28))
         button.setToolTip(tooltip)
         button.setCursor(Qt.PointingHandCursor)
         self._picker_buttons.append(button)
@@ -1702,13 +1722,10 @@ class EcommercePage(QWidget):
         # 样式保留 100% 基线，由 InterfaceScaler 统一缩放，避免叠乘。
         for card in self._single_cards:
             card.setStyleSheet(
-                'QFrame#%s {background: %s; border: 1px solid %s; border-radius: 12px;}'
+                'QFrame#%s {background: %s; border: 1px solid %s; border-radius: %dpx;}'
                 % (card.objectName(), materials.ecommerce_color('single_card'),
-                   materials.ecommerce_color('single_card_border')))
-        self.single_title_label.setStyleSheet(
-            'font-size: 20px; font-weight: 700; color: %s;' % materials.palette()['text1'])
-        self.single_subtitle_label.setStyleSheet(
-            'font-size: 12px; color: %s;' % materials.palette()['text2'])
+                   materials.ecommerce_color('single_card_border'), px(12)))
+        # 页头字号由 PageHeader 统一（title 18 / caption 12），此处不再覆盖。
         for label in self._single_card_titles:
             label.setStyleSheet('font-size: 13px; font-weight: 600; color: %s;'
                                % materials.palette()['text1'])
@@ -2431,6 +2448,9 @@ class EcommercePage(QWidget):
     def retranslate_ui(self):
         self.platform_selector.retranslate_ui()
         """语言切换：重翻本页静态控件与子组件/动态状态（幂等，异常兜底）。"""
+        self.single_page_header.set_title(tr('电商图制作'))
+        self.single_page_header.set_caption(tr('上传产品图，AI 自动生成电商轮播图与详情图'))
+        self.empty_action_button.setText(tr('点击上传产品图'))
         for label, source in (
                 (self.single_title_label, '电商图制作'),
                 (self.single_subtitle_label, '上传产品图，AI 自动生成电商轮播图与详情图'),

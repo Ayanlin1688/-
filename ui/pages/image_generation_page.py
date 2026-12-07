@@ -10,8 +10,8 @@ import re
 import threading
 from pathlib import Path
 
-from PyQt5.QtCore import QCoreApplication, QEvent, Qt, QSignalBlocker, QThread, pyqtSignal, QRectF, QSize
-from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPixmap
+from PyQt5.QtCore import QCoreApplication, QEvent, Qt, QSignalBlocker, QThread, pyqtSignal, QRectF, QSize, QPointF
+from PyQt5.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QDialog, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
     QListWidgetItem, QPlainTextEdit, QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout,
@@ -116,6 +116,15 @@ DEFAULT_QUICK_PROMPTS = (
 )
 RATIOS = ('9:16', '1:1', '16:9', '3:2', '2:3', '4:3', '3:4', '5:4')
 TIERS = ('1K', '2K', '4K')
+
+
+def _paint_surface_highlight(painter, rect):
+    """surface.card: 1px top highlight, matched to the workspace card material."""
+    glow = QColor(255, 255, 255, 175 if materials.is_light() else 48)
+    painter.setPen(QPen(glow, 1))
+    inset = px(14)
+    painter.drawLine(QPointF(rect.left() + inset, rect.top() + 1),
+                     QPointF(rect.right() - inset, rect.top() + 1))
 
 
 class _CountStepper(QWidget):
@@ -294,6 +303,13 @@ class _Card(QFrame):
             'QFrame#imageGenerationCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
             % (color, border, px(16)))
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        _paint_surface_highlight(painter, self.rect())
+        painter.end()
+
 
 class _CtaCard(QFrame):
     def __init__(self, parent=None):
@@ -311,6 +327,7 @@ class _CtaCard(QFrame):
         gradient.setColorAt(0, QColor(materials.ecommerce_color('image_generation_cta_start')))
         gradient.setColorAt(1, QColor(materials.ecommerce_color('image_generation_cta_end')))
         painter.fillPath(path, gradient)
+        _paint_surface_highlight(painter, QRectF(self.rect()))
         painter.end()
         super().paintEvent(event)
 
@@ -493,15 +510,15 @@ class ImageGenerationPage(QWidget):
         root.setContentsMargins(px(32), px(16), px(32), px(20))
         root.setSpacing(px(16))
         header = QHBoxLayout()
-        title_box = QVBoxLayout(); title_box.setSpacing(px(4))
-        self.title_label = TitleLabel(tr('图片生成'), self)
-        self.title_label.setProperty('studioTitleSize', 20)
-        self.caption_label = QLabel(tr('使用 AI 生成高质量图片内容'), self)
+        from ..shell.page_header import PageHeader
+        self.page_header = PageHeader(title=tr('图片生成'),
+                                      caption=tr('使用 AI 生成高质量图片内容'))
+        self.title_label = self.page_header.title_label
+        self.caption_label = self.page_header.caption_label
+        self.imageGenerationCaption = self.caption_label
         self.caption_label.setObjectName('imageGenerationCaption')
-        self.caption_label.setWordWrap(True)
         self.caption_label.setMinimumWidth(0)
-        title_box.addWidget(self.title_label); title_box.addWidget(self.caption_label)
-        header.addLayout(title_box, 1)
+        header.addWidget(self.page_header, 1)
         root.addLayout(header)
 
         body = QBoxLayout(QBoxLayout.LeftToRight); body.setSpacing(px(24))
@@ -1112,7 +1129,7 @@ class ImageGenerationPage(QWidget):
             button.setIconSize(QSize(px(16), px(16)))
 
     def retranslate_ui(self):
-        self.title_label.setText(tr('图片生成')); self.caption_label.setText(tr('使用 AI 生成高质量图片内容'))
+        self.title_label.setText(tr('图片生成')); self.page_header.set_caption(tr('使用 AI 生成高质量图片内容'))
         self.prompt_edit.setPlaceholderText(tr('请描述你想生成的图片内容...'))
         self.clear_prompt_button.setText(tr('清除')); self.used_images_button.setText(tr('已用图片')); self.gallery_button.setText(tr('画廊选图')); self.clear_images_button.setText(tr('清空'))
         self.model_section_title.setText(tr('模型')); self.model_label.setText(tr('模型 *')); self.version_label.setText(tr('模型版本 *')); self.ratio_label.setText(tr('宽高比')); self.tier_label.setText(tr('分辨率')); self.count_label.setText(tr('生成次数'))

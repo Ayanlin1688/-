@@ -18,7 +18,7 @@ from PyQt5.QtWidgets import (
     QRadioButton, QButtonGroup, QToolButton, QVBoxLayout, QWidget,
 )
 from PyQt5.QtGui import QColor, QFont, QIcon, QPixmap
-from qfluentwidgets import ComboBox, FluentIcon as FIF, LineEdit, PrimaryPushButton, PushButton
+from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, LineEdit, PrimaryPushButton, PushButton
 
 from core.ecommerce.analysis import analyze_stream
 from core.i18n import register_retranslate, tr
@@ -330,23 +330,21 @@ class MediaReversePage(QWidget):
 
         header_row = QHBoxLayout()
         header_row.setSpacing(px(12))
-        title_col = QVBoxLayout()
-        title_col.setContentsMargins(0, 0, 0, 0)
-        title_col.setSpacing(px(4))
-        self.title_label = QLabel(self)
-        self.title_label.setObjectName('mediaReverseTitle')
-        title_col.addWidget(self.title_label)
-        self.subtitle = QLabel(self)
-        self.subtitle.setObjectName('mediaReverseSubtitle')
-        self.subtitle.setWordWrap(True)
-        title_col.addWidget(self.subtitle)
-        header_row.addLayout(title_col, 1)
+        from ..shell.page_header import PageHeader
+        self.page_header = PageHeader(
+            title=tr('图片/视频反推'),
+            caption=tr('上传图片或视频，AI 自动拆解视觉维度并生成可用提示词'))
+        self.title_label = self.page_header.title_label
+        self.subtitle = self.page_header.caption_label
+        self.mediaReverseTitle = self.title_label
+        self.mediaReverseSubtitle = self.subtitle
+        header_row.addWidget(self.page_header, 1)
         body.addLayout(header_row)
 
         columns = QHBoxLayout()
         columns.setSpacing(px(16))
 
-        self.history_rail = GlassSurface(self, radius=16)
+        self.history_rail = GlassSurface(self, radius=16, refraction=False)
         self.history_rail.setObjectName('mediaReverseHistoryCard')
         self.history_rail.setMinimumWidth(px(268))
         self.history_rail.setMaximumWidth(px(308))
@@ -368,12 +366,31 @@ class MediaReversePage(QWidget):
         self.history_list.setSpacing(px(3))
         self.history_list.itemClicked.connect(self._show_history)
         left.addWidget(self.history_list, 1)
+        self.history_empty = QWidget(self.history_rail)
+        self.history_empty.setObjectName('mediaReverseHistoryEmpty')
+        empty_layout = QVBoxLayout(self.history_empty)
+        empty_layout.setContentsMargins(px(6), px(18), px(6), px(18))
+        empty_layout.setSpacing(px(8))
+        empty_icon = IconWidget(FIF.HISTORY, self.history_empty)
+        empty_icon.setFixedSize(px(34), px(34))
+        empty_layout.addWidget(empty_icon, 0, Qt.AlignHCenter)
+        self.history_empty_title = QLabel(tr('历史记录'), self.history_empty)
+        self.history_empty_title.setObjectName('mediaReverseHistoryEmptyTitle')
+        self.history_empty_title.setAlignment(Qt.AlignCenter)
+        empty_layout.addWidget(self.history_empty_title)
+        self.history_empty_hint = QLabel(self.page_header.caption_label.text(), self.history_empty)
+        self.history_empty_hint.setObjectName('mediaReverseHistoryEmptyHint')
+        self.history_empty_hint.setAlignment(Qt.AlignCenter)
+        self.history_empty_hint.setWordWrap(True)
+        empty_layout.addWidget(self.history_empty_hint)
+        left.addWidget(self.history_empty, 1)
+        self.history_empty.hide()
         columns.addWidget(self.history_rail, 0)
 
         right = QVBoxLayout()
         right.setSpacing(px(14))
 
-        self.toolbar_card = GlassSurface(self, radius=16)
+        self.toolbar_card = GlassSurface(self, radius=16, refraction=False)
         self.toolbar_card.setObjectName('mediaReverseToolbarCard')
         toolbar_layout = QVBoxLayout(self.toolbar_card)
         toolbar_layout.setContentsMargins(px(16), px(14), px(16), px(14))
@@ -516,7 +533,7 @@ class MediaReversePage(QWidget):
         result_columns = QHBoxLayout()
         result_columns.setSpacing(px(14))
 
-        self.analysis_card = GlassSurface(self, radius=16)
+        self.analysis_card = GlassSurface(self, radius=16, refraction=False)
         self.analysis_card.setObjectName('mediaReverseEditorCard')
         analysis_box = QVBoxLayout(self.analysis_card)
         analysis_box.setContentsMargins(0, 0, 0, 0)
@@ -540,7 +557,7 @@ class MediaReversePage(QWidget):
         self.analysis_edit.setMinimumHeight(px(360))
         analysis_box.addWidget(self.analysis_edit, 1)
 
-        self.prompt_card = GlassSurface(self, radius=16)
+        self.prompt_card = GlassSurface(self, radius=16, refraction=False)
         self.prompt_card.setObjectName('mediaReverseEditorCard')
         prompt_box = QVBoxLayout(self.prompt_card)
         prompt_box.setContentsMargins(0, 0, 0, 0)
@@ -833,6 +850,8 @@ class MediaReversePage(QWidget):
     def _refresh_history(self):
         self.history_list.clear()
         rows = list(reversed(self._history[-50:]))
+        self.history_list.setVisible(bool(rows))
+        self.history_empty.setVisible(not rows)
         current_date = None
         mode_labels = {'video': tr('视频反推'), 'image': tr('图片反推')}
         pal = materials.palette()
@@ -1013,7 +1032,9 @@ class MediaReversePage(QWidget):
 
     def retranslate_ui(self):
         self.title_label.setText(tr('图片/视频反推'))
-        self.subtitle.setText(tr('上传图片或视频，AI 自动拆解视觉维度并生成可用提示词'))
+        self.page_header.set_caption(tr('上传图片或视频，AI 自动拆解视觉维度并生成可用提示词'))
+        self.history_empty_title.setText(tr('历史记录'))
+        self.history_empty_hint.setText(self.page_header.caption_label.text())
         self.mode_combo.setItemText(0, tr('视频反推'))
         self.mode_combo.setItemText(1, tr('图片反推'))
         self.mode_video_button.setText(tr('视频反推'))

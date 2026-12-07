@@ -11,8 +11,8 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-from PyQt5.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, QSignalBlocker, QThread, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPixmap
+from PyQt5.QtCore import QCoreApplication, QEvent, QRect, QSize, Qt, QSignalBlocker, QThread, QTimer, pyqtSignal, QPointF
+from PyQt5.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QBoxLayout, QCheckBox, QDialog, QFileDialog, QFrame, QGridLayout,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPlainTextEdit,
@@ -36,7 +36,7 @@ try:
                                     QMediaPlayer, QVideoFrame, QVideoSurfaceFormat)
 except ImportError:  # pragma: no cover - optional multimedia backend
     QMediaContent = QMediaPlayer = QAbstractVideoSurface = None
-from qfluentwidgets import ComboBox, InfoBar, InfoBarPosition, LineEdit, PrimaryPushButton, PushButton, StrongBodyLabel, TitleLabel, ToolButton, setCustomStyleSheet, FluentIcon as FIF
+from qfluentwidgets import ComboBox, IconWidget, InfoBar, InfoBarPosition, LineEdit, PrimaryPushButton, PushButton, StrongBodyLabel, TitleLabel, ToolButton, setCustomStyleSheet, FluentIcon as FIF
 
 from core.i18n import register_retranslate, tr
 from core.line_routing import resolve_line
@@ -512,6 +512,15 @@ class _CountStepper(QWidget):
         self.setFixedHeight(px(34)); self.minus_button.setFixedSize(px(28), px(28)); self.plus_button.setFixedSize(px(28), px(28)); self.value_label.setFixedSize(px(72), px(34))
 
 
+def _paint_surface_highlight(painter, rect):
+    """surface.card: 1px top highlight, matched to the workspace card material."""
+    glow = QColor(255, 255, 255, 175 if materials.is_light() else 48)
+    painter.setPen(QPen(glow, 1))
+    inset = px(14)
+    painter.drawLine(QPointF(rect.left() + inset, rect.top() + 1),
+                     QPointF(rect.right() - inset, rect.top() + 1))
+
+
 class _VideoCard(QFrame):
     def __init__(self, object_name='videoCreationCard', parent=None):
         super().__init__(parent); self.setObjectName(object_name); self.refresh_colors()
@@ -520,6 +529,13 @@ class _VideoCard(QFrame):
         self.setStyleSheet(
             'QFrame#%s {background:%s; border:1px solid %s; border-radius:%dpx;}'
             % (self.objectName(), _color('video_creation_surface'), _color('video_creation_border'), px(16)))
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        _paint_surface_highlight(painter, self.rect())
+        painter.end()
 
 
 class _ReferenceImageDropZone(QFrame):
@@ -820,7 +836,16 @@ class VideoCreationPage(QWidget):
         self.body_content.installEventFilter(self)
         self.body_scroll.viewport().installEventFilter(self)
         root.setContentsMargins(px(26), px(16), px(26), px(20)); root.setSpacing(px(16))
-        header = self.header_layout = QBoxLayout(QBoxLayout.LeftToRight); title_box = QVBoxLayout(); title_box.setSpacing(px(4)); self.title_label = TitleLabel(tr('视频创作'), self); self.title_label.setProperty('studioTitleSize', 20); self.caption_label = QLabel(tr('把想法写成画面，从这里开始。'), self); self.caption_label.setWordWrap(True); self.caption_label.setObjectName('videoCreationCaption'); title_box.addWidget(self.title_label); title_box.addWidget(self.caption_label); header.addLayout(title_box, 1)
+        header = self.header_layout = QBoxLayout(QBoxLayout.LeftToRight)
+        from ..shell.page_header import PageHeader
+        self.page_header = PageHeader(title=tr('视频创作'),
+                                      caption=tr('把想法写成画面，从这里开始。'))
+        self.title_label = self.page_header.title_label
+        self.caption_label = self.page_header.caption_label
+        self.videoCreationCaption = self.caption_label
+        self.caption_label.setObjectName('videoCreationCaption')
+        self.caption_label.setMinimumWidth(0)
+        header.addWidget(self.page_header, 1)
         self.workspace_link = PushButton(FIF.DOCUMENT, tr('AI 视频工作台'), self); self.workspace_link.setObjectName('videoWorkspaceLink'); self.workspace_link.clicked.connect(self.navigate_workspace.emit); header.addWidget(self.workspace_link); root.addLayout(header)
         self.body_layout = QBoxLayout(QBoxLayout.LeftToRight); self.body_layout.setSpacing(px(24));
         self.left_column = QWidget(self); self.left_column.setMinimumWidth(0); self.left_column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); left = QVBoxLayout(self.left_column); left.setContentsMargins(0, 0, 0, 0); left.setSpacing(px(12)); left.addWidget(self._build_settings_card(), 1); self.body_layout.addWidget(self.left_column, 0)
@@ -927,6 +952,9 @@ class VideoCreationPage(QWidget):
         empty_layout.setContentsMargins(0, 0, 0, 0)
         empty_layout.setSpacing(px(10))
         empty_layout.addStretch(1)
+        empty_icon = IconWidget(FIF.VIDEO, self.preview_empty_page)
+        empty_icon.setFixedSize(px(38), px(38))
+        empty_layout.addWidget(empty_icon, 0, Qt.AlignHCenter)
         self.preview_empty_play = QToolButton(self.preview_empty_page)
         self.preview_empty_play.setObjectName('videoEmptyPlayButton')
         self.preview_empty_play.setIcon(FIF.PLAY.icon())
@@ -943,6 +971,7 @@ class VideoCreationPage(QWidget):
         self.preview_empty.setAlignment(Qt.AlignCenter)
         self.preview_empty.setWordWrap(True)
         empty_layout.addWidget(self.preview_empty, 0, Qt.AlignHCenter)
+        empty_layout.addSpacing(px(48))
         empty_layout.addStretch(1)
         self.preview_empty_page.setStyleSheet(
             'QToolButton#videoEmptyPlayButton { background:%s; color:%s; border:0; border-radius:%dpx; '
@@ -2092,7 +2121,7 @@ class VideoCreationPage(QWidget):
             add.setStyleSheet('QFrame#videoReferenceImageAddTile {background:%s; border:1px dashed %s; border-radius:%dpx;} QLabel {color:%s;}'
                              % (surface, border, px(8), _color('video_creation_muted')))
     def retranslate_ui(self):
-        self.title_label.setText(tr('视频创作')); self.caption_label.setText(tr('把想法写成画面，从这里开始。')); self.workspace_link.setText(tr('AI 视频工作台')); self.settings_title.setText(tr('创作设置')); self.settings_caption.setText(tr('选择模型，描述你的画面')); self.model_label.setText(tr('视频模型')); self.api_label.setText(tr('API 连接')); self.api_status.setText(self._api_status_text()); self._style_api_status(); self.mode_label.setText(tr('生成模式')); self.text_mode_button.setText(tr('文生视频')); self.reference_mode_button.setText(tr('参考素材')); self.prompt_label.setText(tr('画面描述')); self.prompt_edit.setPlaceholderText(tr('描述你要生成的视频画面（例如：光束掠过湿润的赛博朋克街道，镜头平稳推进，雨水从黑色风衣滴落...）')); self.parameters_title.setText(tr('生成参数')); self.model_parameters_title.setText(tr('模型专属参数')); self.parameters_toggle.setToolTip(tr('收起') if self.parameters_toggle.isChecked() else tr('展开')); self.info_bar.setText(tr('视频生成后会自动保存到本地，可在任务历史中查看。')); self.reference_image_drop_zone.label.setText(tr('点击或拖入参考图片')); self.reference_hint.setText(tr('参考素材按图片、视频、音频顺序提交，可在画面描述中引用。视频单个最多200MB，超过48MB会自动压缩后上传。')); self._sync_reference_labels(rebuild=False); self._update_duration_range_label(); self._duration_changed(self.duration_spin.value()); self._count_changed(self.count_spin.value()); self._update_form_state()
+        self.title_label.setText(tr('视频创作')); self.page_header.set_caption(tr('把想法写成画面，从这里开始。')); self.workspace_link.setText(tr('AI 视频工作台')); self.settings_title.setText(tr('创作设置')); self.settings_caption.setText(tr('选择模型，描述你的画面')); self.model_label.setText(tr('视频模型')); self.api_label.setText(tr('API 连接')); self.api_status.setText(self._api_status_text()); self._style_api_status(); self.mode_label.setText(tr('生成模式')); self.text_mode_button.setText(tr('文生视频')); self.reference_mode_button.setText(tr('参考素材')); self.prompt_label.setText(tr('画面描述')); self.prompt_edit.setPlaceholderText(tr('描述你要生成的视频画面（例如：光束掠过湿润的赛博朋克街道，镜头平稳推进，雨水从黑色风衣滴落...）')); self.parameters_title.setText(tr('生成参数')); self.model_parameters_title.setText(tr('模型专属参数')); self.parameters_toggle.setToolTip(tr('收起') if self.parameters_toggle.isChecked() else tr('展开')); self.info_bar.setText(tr('视频生成后会自动保存到本地，可在任务历史中查看。')); self.reference_image_drop_zone.label.setText(tr('点击或拖入参考图片')); self.reference_hint.setText(tr('参考素材按图片、视频、音频顺序提交，可在画面描述中引用。视频单个最多200MB，超过48MB会自动压缩后上传。')); self._sync_reference_labels(rebuild=False); self._update_duration_range_label(); self._duration_changed(self.duration_spin.value()); self._count_changed(self.count_spin.value()); self._update_form_state()
         for row in self.history_list.findChildren(_HistoryRow):
             row.retranslate_ui()
         self.retry_upload_button.setText(tr('重试上传'))

@@ -134,11 +134,14 @@ class HistoryPage(QWidget):
         self._all_records = []
         self.jobs = BackgroundJobs(self)
         root = scrollable_body(self); root.setContentsMargins(26, 16, 26, 20); root.setSpacing(16)
-        header = WrapLayout(); title_box = QVBoxLayout(); title_box.addWidget(TitleLabel(tr('任务历史')))
-        caption = CaptionLabel(tr('查看生成记录 · 重新下载会沿用 task_id，不重复提交'))
-        caption.setWordWrap(True)
-        title_box.addWidget(caption)
-        header.addLayout(title_box); header.addStretch(1)
+        header = WrapLayout()
+        from ..shell.page_header import PageHeader
+        self.page_header = PageHeader(
+            title=tr('任务历史'),
+            caption=tr('查看生成记录 · 重新下载会沿用 task_id，不重复提交'))
+        self.title_label = self.page_header.title_label
+        self.caption_label = self.page_header.caption_label
+        header.addWidget(self.page_header, 1); header.addStretch(1)
         self.search_edit = LineEdit()
         self.search_edit.setPlaceholderText(tr('搜索任务名 / 产品 / 模型'))
         self.search_edit.setFixedHeight(px(34))
@@ -677,6 +680,8 @@ class HistoryPage(QWidget):
 
     def retranslate_ui(self):
         """语言切换后重翻历史页（标题/按钮/表头/筛选/空态），并按当前语言重建数据行。"""
+        self.title_label.setText(tr('任务历史'))
+        self.page_header.set_caption(tr('查看生成记录 · 重新下载会沿用 task_id，不重复提交'))
         retranslate_tree(self)
         from core.version import APP_VERSION
         try:

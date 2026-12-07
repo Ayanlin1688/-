@@ -9,8 +9,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, Qt, QThread, QTimer, QUrl, pyqtSignal
-from PyQt5.QtGui import QColor, QDesktopServices, QImageReader, QPixmap
+from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, QPointF, Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt5.QtGui import QColor, QDesktopServices, QImageReader, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
@@ -39,6 +39,17 @@ from .video_creation_page import QMediaContent, QMediaPlayer, _VideoPreviewWidge
 _ORPHAN_WORKERS = set()
 _SHUTDOWN_HOOK_CONNECTED = False
 _POLL_STATES = {'queued', 'processing', 'saving', 'uncertain'}
+
+
+def _paint_surface_highlight(painter, rect):
+    """surface.card: 1px top highlight, matched to the workspace card material."""
+    glow = QColor(255, 255, 255, 175 if materials.is_light() else 48)
+    painter.setPen(QPen(glow, 1))
+    inset = px(14)
+    painter.drawLine(QPointF(rect.left() + inset, rect.top() + 1),
+                     QPointF(rect.right() - inset, rect.top() + 1))
+
+
 _STATUS_TEXT = {
     'draft': '草稿', 'uploading': '上传素材中', 'submitting': '正在提交',
     'queued': '排队中', 'processing': '生成中', 'saving': '保存结果中',
@@ -499,6 +510,13 @@ class _ProjectCard(QFrame):
         self._project_id = project['id']
         self._page = page
 
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        _paint_surface_highlight(painter, self.rect())
+        painter.end()
+
     def enterEvent(self, event):
         self._card_shadow.setBlurRadius(px(26))
         self._card_shadow.setOffset(0, px(8))
@@ -583,12 +601,13 @@ class ReplicaPage(QWidget):
         body.setSpacing(px(16))
         self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.body_scroll.viewport().installEventFilter(self)
-        self.title_label = QLabel(tr('爆款复刻'), self)
-        self.title_label.setObjectName('replicaTitle')
-        body.addWidget(self.title_label)
-        self.caption_label = QLabel(tr('导入参考视频和商品图片，选择模型生成复刻视频'), self)
-        self.caption_label.setWordWrap(True)
-        body.addWidget(self.caption_label)
+        from ..shell.page_header import PageHeader
+        self.page_header = PageHeader(title=tr('爆款复刻'),
+                                      caption=tr('导入参考视频和商品图片，选择模型生成复刻视频'))
+        self.title_label = self.page_header.title_label
+        self.caption_label = self.page_header.caption_label
+        self.replicaTitle = self.page_header.title_label
+        body.addWidget(self.page_header)
         self.message_label = QLabel(self)
         self.message_label.setObjectName('replicaMessage')
         self.message_label.setWordWrap(True)
@@ -719,7 +738,8 @@ class ReplicaPage(QWidget):
         layout.addWidget(list_wrapper)
         self.stack.addWidget(self.list_page)
 
-    def _empty_state(self, icon, title, subtitle, parent, zone=False):
+    def _empty_state(self, icon, title, subtitle, parent, zone=False,
+                     action_icon=None, action_slot=None, action_object_name=None):
         frame = _DropZone(parent) if zone else QFrame(parent)
         frame.setObjectName('replicaEmptyState')
         frame.setMinimumWidth(0)
@@ -742,6 +762,14 @@ class ReplicaPage(QWidget):
         frame.subtitle_label.setWordWrap(True)
         layout.addWidget(frame.title_label)
         layout.addWidget(frame.subtitle_label)
+        frame.action_button = None
+        if action_slot is not None:
+            button = PushButton(action_icon or FIF.ADD, '', frame)
+            button.setObjectName(action_object_name or 'replicaEmptyAction')
+            button.setMinimumHeight(px(28))
+            button.clicked.connect(action_slot)
+            layout.addWidget(button, 0, Qt.AlignHCenter)
+            frame.action_button = button
         return frame
 
     def _update_material_empty_states(self):
@@ -858,7 +886,9 @@ class ReplicaPage(QWidget):
         self.video_drop.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         video = QVBoxLayout(self.video_drop)
         video.setContentsMargins(0, 0, 0, 0)
-        self.video_empty = self._empty_state(FIF.VIDEO, '参考视频', '导入爆款原视频', self.video_drop)
+        self.video_empty = self._empty_state(FIF.VIDEO, '参考视频', '导入爆款原视频', self.video_drop,
+                                             action_icon=FIF.ADD, action_slot=self._choose_video,
+                                             action_object_name='replicaVideoEmptyAction')
         video.addWidget(self.video_empty)
         self.reference_preview = _AspectPreview('选择或拖入一个参考视频', self.video_drop)
         video.addWidget(self.reference_preview)
@@ -896,7 +926,9 @@ class ReplicaPage(QWidget):
         self.images_layout = WrapLayout(self.images_host, spacing=px(10), card_width=150, max_columns=3)
         self._images_height = ContentHeight(self.images_host)
         self.images_host.files_dropped.connect(self.add_product_images)
-        self.images_empty = self._empty_state(FIF.PHOTO, '商品图片', '导入需要替换的商品', self.materials_card, zone=True)
+        self.images_empty = self._empty_state(FIF.PHOTO, '商品图片', '导入需要替换的商品', self.materials_card, zone=True,
+                                              action_icon=FIF.ADD, action_slot=self._choose_images,
+                                              action_object_name='replicaImagesEmptyAction')
         self.images_empty.files_dropped.connect(self.add_product_images)
         image_panel_layout.addWidget(self.images_empty)
         image_panel_layout.addWidget(self.images_host)
@@ -1000,7 +1032,9 @@ class ReplicaPage(QWidget):
         self.result_preview = _AspectPreview(
             '生成结果会显示在这里\n提交后可在此预览视频', self.result_card)
         self.result_preview.setStyleSheet('QFrame#replicaPreview {border-style:dashed;}')
-        self.result_empty = self._empty_state(FIF.PLAY, '生成结果会显示在这里', '提交后可在此预览视频', self.result_card)
+        self.result_empty = self._empty_state(FIF.PLAY, '生成结果会显示在这里', '提交后可在此预览视频', self.result_card,
+                                              action_icon=FIF.PLAY, action_slot=self.submit_generation,
+                                              action_object_name='replicaResultEmptyAction')
         result.addWidget(self.result_empty)
         self.result_preview.hide()
         result.addWidget(self.result_preview)
@@ -1088,6 +1122,13 @@ class ReplicaPage(QWidget):
         outer.addLayout(self.editor_columns)
         outer.addWidget(self.parameters_card)
         self.stack.addWidget(self.editor_page)
+        for empty, source in (
+            (self.video_empty, self.choose_video_button),
+            (self.images_empty, self.add_images_button),
+            (self.result_empty, self.generate_button),
+        ):
+            if empty.action_button is not None:
+                empty.action_button.setText(source.text())
 
     def _parameter_host(self, label):
         host = QWidget(self.parameters_card)
@@ -1927,7 +1968,7 @@ class ReplicaPage(QWidget):
 
     def retranslate_ui(self):
         self.title_label.setText(tr('爆款复刻'))
-        self.caption_label.setText(tr('上传参考视频与商品图，用你的要求制作复刻视频。'))
+        self.page_header.set_caption(tr('上传参考视频与商品图，用你的要求制作复刻视频。'))
         self.search_edit.setPlaceholderText(tr('搜索项目'))
         self.refresh_button.setText(tr('刷新'))
         self.new_button.setText(tr('新建复刻项目'))
@@ -1950,6 +1991,13 @@ class ReplicaPage(QWidget):
         self.video_url_button.setText(tr('导入'))
         self.images_url_button.setText(tr('导入'))
         self.generate_button.setText(tr('开始复刻'))
+        for empty, source in (
+            (self.video_empty, self.choose_video_button),
+            (self.images_empty, self.add_images_button),
+            (self.result_empty, self.generate_button),
+        ):
+            if empty.action_button is not None:
+                empty.action_button.setText(source.text())
         self.materials_title.setText(tr('参考素材'))
         self.prompt_title.setText(tr('复刻要求'))
         self.result_title.setText(tr('生成预览'))
