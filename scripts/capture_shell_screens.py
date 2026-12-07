@@ -1,4 +1,4 @@
-"""采集整壳 UI 的真实 offscreen 截图：双档尺寸 × 明暗双主题 × 6 个页面。
+"""采集整壳 UI 的真实 offscreen 截图：四档尺寸 × 明暗双主题 × 缩放 × 侧栏双态 × 6 个页面。
 
 独立于历史 capture_screenshots.py：按 (主题, 尺寸, 页面) 三重循环，
 输出 screenshots/shell/shell_<page>_<W>x<H>_<theme>.png，并自校验 PNG IHDR
@@ -10,7 +10,10 @@
 可选 --pages workspace,replica,mediaReverse,videoCreation,imageGeneration,settings,history
 可选 --scale 1.25/1.5：在创建 MainWindow 前设置界面缩放（写入合成 fixture 的 appearance.ui_scale）
 可选 --sidebar collapsed/expanded：只拍侧栏双态对比图（自动禁用响应式自动收起并固定宽度）
-可选 --sizes 1024x700,1680x1050 / --themes light,dark：筛选输出档位
+可选 --sizes 1000x680,1024x700,1280x800,1680x1050 / --themes light,dark：筛选输出档位
+
+F1 完整矩阵 = 4 档尺寸 × 2 主题 × 2 侧栏态 × 3 缩放（100%/125%/150%）。
+低缩放（100%）不产生后缀，125%/150% 追加 _s125/_s150，侧栏态追加 _sidebar_collapsed/expanded。
 """
 from __future__ import annotations
 
@@ -40,7 +43,7 @@ from ui.tokens import interface_scale
 from core.config_manager import ConfigManager
 from scripts.screenshot_fixture import make_fixture
 
-SIZES = [(1024, 700), (1680, 1050)]
+SIZES = [(1000, 680), (1024, 700), (1280, 800), (1680, 1050)]
 THEMES = ("light", "dark")
 PAGE_NAMES = {
     "workspace": "workspacePage",
@@ -67,6 +70,33 @@ def png_size(path: Path):
     if head[:8] != b"\x89PNG\r\n\x1a\n":
         return None
     return struct.unpack(">II", head[16:24])
+
+
+def ensure_current(window, widget, timeout_ms: int = 800) -> bool:
+    """等待栈页真正切到位（防动画/时序导致的错页截图）。"""
+    stack = getattr(window, "stackedWidget", None)
+    if not isinstance(stack, QStackedWidget):
+        return True
+    elapsed = 0
+    step = 40
+    while elapsed <= timeout_ms:
+        if stack.currentWidget() is widget:
+            return True
+        wait(step)
+        elapsed += step
+    return stack.currentWidget() is widget
+
+
+def grab_retry(window, path: Path, width: int, height: int, attempts: int = 3):
+    """截图并校验 IHDR；失败时加长等待重试，返回 (实际尺寸, 尝试次数)。"""
+    actual = None
+    for attempt in range(1, attempts + 1):
+        window.grab().save(str(path), "PNG")
+        actual = png_size(path)
+        if actual == (width, height):
+            return actual, attempt
+        wait(120 + 100 * attempt)
+    return actual, attempts
 
 
 def switch_page(window, widget):
@@ -159,6 +189,7 @@ def main() -> int:
 
     produced = []
     skipped = []
+    retried = []
     try:
         for theme in themes:
             apply_ui_mode(theme)
@@ -192,16 +223,20 @@ def main() -> int:
                         skipped.append(f"{theme}/{width}x{height}/{page_key}: 未找到页面 {object_name}")
                         continue
                     switch_page(window, widget)
+                    if not ensure_current(window, widget):
+                        skipped.append(f"{theme}/{width}x{height}/{page_key}: 切换未到位")
+                        continue
                     if page_key == "settings" and args.settings_pane:
                         try:
                             window.settings_page._switch_page(args.settings_pane)
                         except Exception as exc:
                             skipped.append(f"{args.settings_pane}: 设置分组切换失败 {exc}")
-                    wait(90)
+                    wait(110)
                     name = f"shell_{page_key}_{width}x{height}_{theme}{suffix}.png"
                     path = OUT / name
-                    window.grab().save(str(path), "PNG")
-                    actual = png_size(path)
+                    actual, attempts = grab_retry(window, path, width, height)
+                    if attempts > 1:
+                        retried.append(f"{name}: 第 {attempts} 次重试后到位")
                     if actual != (width, height):
                         skipped.append(f"{name}: 实际像素 {actual}，请求 {width}x{height}")
                     produced.append((name, actual, path.stat().st_size))
@@ -211,13 +246,15 @@ def main() -> int:
         window.close()
         temp.cleanup()
 
-    print(f"截图完成：{len(produced)} 张，跳过 {len(skipped)} 项")
+    print(f"截图完成：{len(produced)} 张，跳过 {len(skipped)} 项，重试后到位 {len(retried)} 项")
     for name, actual, size_bytes in produced:
         dims = f"{actual[0]}x{actual[1]}" if actual else "尺寸校验失败"
         print(f"  {name}: {dims}，{size_bytes} 字节")
+    for note in retried:
+        print("  [重试]", note)
     for reason in skipped:
         print("  [跳过]", reason)
-    return 0
+    return 0 if not skipped else 1
 
 
 def materials_accent() -> str:

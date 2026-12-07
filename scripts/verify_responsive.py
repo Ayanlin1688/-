@@ -1,4 +1,4 @@
-"""Step D 响应式实测：四档尺寸 × 三档缩放，输出可贴的 PASS/FAIL 原文。
+"""Step D 响应式实测：四档尺寸 × 三档缩放 × P1 组件几何，输出可贴的 PASS/FAIL 原文。
 
 运行：
   QT_QPA_PLATFORM=offscreen "C:/Users/Administrator/AppData/Local/Programs/Python/Python312/python.exe" -X utf8 scripts/verify_responsive.py
@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import tempfile
 from pathlib import Path
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from PyQt5 import sip
-from PyQt5.QtCore import QEventLoop, QPoint, QRect, QTimer
+from PyQt5.QtCore import QEventLoop, QPoint, QRect, Qt, QTimer
 from PyQt5.QtGui import QColor, QPalette
 from PyQt5.QtWidgets import (QAbstractButton, QAbstractScrollArea, QAbstractSlider,
                              QAbstractSpinBox, QApplication, QComboBox, QLabel,
@@ -29,10 +30,11 @@ from scripts.screenshot_fixture import make_fixture
 from ui import materials, tokens
 from ui.components.glass_surface import GlassActionBar, GlassSurface
 from ui.main_window import MainWindow
-from ui.tokens import logical_width
+from ui.tokens import logical_width, px
 
 SIZES = ((1000, 680), (1024, 700), (1280, 800), (1680, 1050))
 SCALES = (("100%", "1.0"), ("125%", "1.25"), ("150%", "1.5"))
+_THIN_QSS = re.compile(r"QScrollBar:vertical\{[^}]*?width:([0-9.]+)px")
 NARROW_LOGICAL_WIDTH = 1160
 TOL = 2
 REPORT = ROOT / "scripts" / "responsive_report.txt"
@@ -316,6 +318,189 @@ def check_contrast(window: QWidget, tag: str) -> None:
            f"主题={materials.THEME_ID}；Qt QPalette=({qt_fg}/{qt_bg})")
 
 
+def _scrollbar_width(owner: QWidget, bar):
+    """返回竖向滚动条 QSS 宽度（已按当前界面缩放），无声明时 None。"""
+    if bar is None:
+        return None
+    for text in (bar.styleSheet(), owner.styleSheet()):
+        match = _THIN_QSS.search(text.replace(" ", ""))
+        if match:
+            return float(match.group(1))
+    return None
+
+
+def _thin_scrollbar(owner: QWidget, bar) -> bool:
+    """6px 细则滚动条：QSS 宽度按当前界面缩放换算（允许 0.5px 舍入）。"""
+    width = _scrollbar_width(owner, bar)
+    if width is None:
+        return False
+    return abs(width - 6 * tokens.interface_scale()) <= 0.5
+
+
+def check_list_geometry(window: QWidget, tag: str) -> None:
+    """P1 统一列表：38px 行高 / 6px 竖向滚动条 / 无横向滚动条。"""
+    from ui.components.ecommerce_task_list import EcommerceTaskList
+    from ui.pages.history_page import HISTORY_ROW_HEIGHT
+    from ui.widgets.workspace_task_table import WorkspaceTaskTable
+
+    bad: list[str] = []
+    measured: list[str] = []
+    expected_row = px(HISTORY_ROW_HEIGHT)
+    history_page = getattr(window, "history_page", None)
+    table = getattr(history_page, "table", None)
+    if table is None:
+        bad.append("缺少 history_page.table")
+    else:
+        default_row = table.verticalHeader().defaultSectionSize()
+        measured.append(f"历史表行高={default_row}/{expected_row}")
+        if default_row != expected_row:
+            bad.append(f"历史表默认行高 {default_row} != {expected_row}")
+        rows = table.rowCount()
+        if rows:
+            off = [table.rowHeight(i) for i in range(rows) if table.rowHeight(i) != expected_row]
+            if off:
+                bad.append(f"历史表 {len(off)}/{rows} 行高不符：{[*off[:3]]}")
+            else:
+                measured.append(f"实测 {rows} 行全部 ={expected_row}")
+        if table.horizontalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
+            bad.append("历史表仍允许横向滚动条")
+        if not _thin_scrollbar(table, table.verticalScrollBar()):
+            bad.append(f"历史表竖向滚动条非 px(6)={px(6)}")
+        else:
+            measured.append(f"历史表滚动条QSS={_scrollbar_width(table, table.verticalScrollBar())}px")
+
+    for panel in window.findChildren(WorkspaceTaskTable):
+        for attr in ("list", "table_scroll"):
+            scroll = getattr(panel, attr, None)
+            if scroll is None:
+                continue
+            measured.append(f"workspace.{attr} 滚动条QSS="
+                            f"{_scrollbar_width(scroll, scroll.verticalScrollBar())}px")
+            if scroll.horizontalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
+                bad.append(f"workspace.{attr} 仍允许横向滚动条")
+            if not _thin_scrollbar(scroll, scroll.verticalScrollBar()):
+                bad.append(f"workspace.{attr} 竖向滚动条非 px(6)")
+    for index, panel in enumerate(window.findChildren(EcommerceTaskList)):
+        scroll = getattr(panel, "rows_scroll", None)
+        if scroll is None:
+            bad.append(f"电商任务列表#{index} 缺少 rows_scroll")
+            continue
+        measured.append(f"电商任务列表#{index} 滚动条QSS="
+                        f"{_scrollbar_width(scroll, scroll.verticalScrollBar())}px")
+        if scroll.horizontalScrollBarPolicy() != Qt.ScrollBarAlwaysOff:
+            bad.append(f"电商任务列表#{index} 仍允许横向滚动条")
+        if not _thin_scrollbar(scroll, scroll.verticalScrollBar()):
+            bad.append(f"电商任务列表#{index} 竖向滚动条非 px(6)")
+    record(tag, "08_P1列表几何", not bad,
+           f"行高基准 px(38)={expected_row}，细滚动条 px(6)={px(6)}，缩放={tokens.interface_scale():g}；"
+           f"{'；'.join(measured) or '无表格' }；问题={bad or '无'}")
+
+
+def check_empty_states(window: QWidget, tag: str) -> None:
+    """P1 空态四件套：图标 / 标题 / 说明 / 主操作齐全且不溢出所在页。"""
+    from ui.components.empty_state import EmptyStateWidget
+
+    stack = getattr(window, "stackedWidget", None)
+    pages = [stack.widget(i) for i in range(stack.count())] if stack is not None else [window]
+    bad: list[str] = []
+    checked = 0
+    min_action = px(28)
+    for page in pages:
+        if page is None or page.objectName() == "settingsPage":
+            continue  # 设置页是表单页，明确不配空态
+        for empty in page.findChildren(EmptyStateWidget):
+            checked += 1
+            problems: list[str] = []
+            if empty.icon_widget.width() <= 0 or empty.icon_widget.height() <= 0:
+                problems.append("图标零尺寸")
+            if not empty.title_label.text().strip():
+                problems.append("标题为空")
+            if not empty.caption_label.text().strip():
+                problems.append("说明为空")
+            if not empty.action_button.text().strip():
+                problems.append("动作为空")
+            if empty.action_button.minimumHeight() < min_action:
+                problems.append(f"动作高{empty.action_button.minimumHeight()}<{min_action}")
+            if page.isVisible():
+                required = empty.minimumSizeHint().width()
+                if required > page.width() + TOL:
+                    problems.append(f"最小宽{required}>{page.width()}")
+            if problems:
+                bad.append(f"{page.objectName()}::{','.join(problems)}")
+    ok = not bad and checked >= 6
+    if checked < 6:
+        bad.append(f"空态数量不足：{checked}<6")
+    record(tag, "09_空态四件套", ok,
+           f"空态 {checked} 个（设置页不参与），动作最小高≥px(28)={min_action}；问题={bad or '无'}")
+
+
+def check_sidebar_geometry(window: QWidget, tag: str) -> None:
+    """侧栏调宽手柄与折叠态浮出菜单几何：贴边、不越屏、宽度按 token 缩放。"""
+    sidebar = getattr(window, "_shell_sidebar", None)
+    if sidebar is None:
+        record(tag, "10_侧栏手柄/浮出几何", False, "缺少 window._shell_sidebar")
+        return
+    window._apply_responsive_window()
+    wait(320)
+    narrow = logical_width(window.width()) < NARROW_LOGICAL_WIDTH
+    bad: list[str] = []
+    detail: list[str] = []
+    handle = getattr(sidebar, "_resize_handle", None)
+    edge = px(4)
+    if handle is None:
+        bad.append("缺少 _resize_handle")
+    elif narrow:
+        if handle.isVisible():
+            bad.append("收起态仍显示调宽手柄")
+        detail.append(f"收起态手柄 hidden={handle.isHidden()}")
+    else:
+        geo = handle.geometry()
+        detail.append(f"展开态手柄 x={geo.x()} w={geo.width()} h={geo.height()} / 侧栏 {sidebar.width()}x{sidebar.height()}")
+        if not handle.isVisible():
+            bad.append("展开态手柄不可见")
+        if abs(geo.x() - (sidebar.width() - edge)) > TOL or abs(geo.width() - edge) > TOL \
+                or abs(geo.height() - sidebar.height()) > TOL:
+            bad.append(f"手柄几何 {geo.getRect()} 未贴右侧 px(4) 边")
+
+    triggers = [item for item in getattr(sidebar, "_group_triggers", {}).items()
+                if item[1] is not None and item[1].isVisible()]
+    if narrow and triggers:
+        title, trigger = triggers[0]
+        flyout = None
+        try:
+            flyout = sidebar._open_group_flyout(title)
+            wait(160)
+            if flyout is None:
+                bad.append("折叠态浮出菜单未创建")
+            else:
+                geo = flyout.geometry()
+                screen = QApplication.desktop().screenGeometry(trigger)
+                anchor = trigger.mapToGlobal(QPoint(trigger.width(), 0))
+                expected_w = px(200)
+                detail.append(f"浮出「{title}」pos={geo.x()},{geo.y()} size={geo.width()}x{geo.height()} "
+                              f"锚点={anchor.x()} 屏={screen.width()}x{screen.height()}")
+                if not flyout.isVisible():
+                    bad.append("浮出菜单不可见")
+                if abs(geo.width() - expected_w) > TOL:
+                    bad.append(f"浮出宽度 {geo.width()} != px(200)={expected_w}")
+                if geo.left() < screen.left() - TOL or geo.top() < screen.top() - TOL \
+                        or geo.right() > screen.right() + TOL or geo.bottom() > screen.bottom() + TOL:
+                    bad.append(f"浮出菜单越出屏幕 {geo.getRect()}")
+                if geo.right() < anchor.x() - TOL:
+                    bad.append(f"浮出菜单未接在触发器右侧（right={geo.right()} < anchor={anchor.x()}）")
+        except Exception as exc:  # noqa: BLE001 - 浮出是 Qt.Popup，失败要如实计入
+            bad.append(f"浮出菜单异常：{exc}")
+        finally:
+            try:
+                sidebar._close_flyout(immediate=True)
+            except Exception:
+                pass
+            wait(80)
+    elif not narrow:
+        detail.append("展开态无折叠触发器，浮出菜单不适用")
+    record(tag, "10_侧栏手柄/浮出几何", not bad, f"{'；'.join(detail)}；问题={bad or '无'}")
+
+
 def stop_timers(window: MainWindow) -> None:
     for name in ("schedule_timer", "_auto_scale_resize", "_close_timer"):
         timer = getattr(window, name, None)
@@ -381,6 +566,9 @@ def run_scale(app: QApplication, label: str, value: str) -> None:
             check_settings_stack(window, tag)
             check_hit_areas(window, tag)
             check_contrast(window, tag)
+            check_list_geometry(window, tag)
+            check_empty_states(window, tag)
+            check_sidebar_geometry(window, tag)
     finally:
         if window is not None:
             stop_timers(window)
@@ -393,7 +581,8 @@ def run_scale(app: QApplication, label: str, value: str) -> None:
 def main() -> int:
     app = QApplication.instance() or QApplication([])
     setTheme(Theme.LIGHT, save=False)
-    say("Step D 响应式实测：1000x680 / 1024x700 / 1280x800 / 1680x1050 × 100% / 125% / 150%")
+    say("Step D 响应式实测：1000x680 / 1024x700 / 1280x800 / 1680x1050 × 100% / 125% / 150% × 10 项检查"
+        "（含 P1 列表 38px 行高 / 6px 滚动条 / 空态四件套 / 侧栏手柄与浮出几何）")
     try:
         for label, value in SCALES:
             run_scale(app, label, value)

@@ -189,6 +189,8 @@ class ShellFlyoutTrigger(QToolButton):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setToolButtonStyle(Qt.ToolButtonTextOnly)
         self.setFixedHeight(px(SHELL_WIDTH['group_header']))
+        # G14 热区：折叠态浮出入口不得低于 28px（100% 缩放下实测仅 25px 宽）。
+        self.setMinimumWidth(px(28))
 
     def enterEvent(self, event):
         self.entered.emit()

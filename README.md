@@ -2,6 +2,8 @@
 
 Yanlin Smart-Creation Matrix 是一款 Windows 桌面批量视频生成工具，使用 Python 3.12、PyQt5 和 QFluentWidgets。支持持久化防重复提交、H3/V2提示词转换、模型识别、动态模型目录、多参考图自动匹配、模型池与并发、产品批处理、定时执行和私人 GitHub 仓库同步。
 
+当前版本：**v3.8.0**（版本号唯一来源为 `core/version.py` 的 `APP_VERSION`）。
+
 ## 安装与启动
 
 安装 Python 3.12 和 Git for Windows。私人仓库需要先通过 Git Credential Manager 或 `gh auth login` 登录有访问权限的 GitHub 账号。
