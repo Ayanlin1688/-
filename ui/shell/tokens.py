@@ -50,6 +50,10 @@ SHELL_MOTION = {
     'hover': 120,         # 悬停提亮（OutCubic）
     'press': 100,         # 按压反馈（OutCubic）
     'page': 180,          # 页面淡变（OutCubic）
+    'accordion': 180,     # 手风琴子项高度 / 透明度 / 箭头旋转（OutCubic）
+    'flyout': 140,        # 折叠态浮层进出（透明度 + 轻微位移）
+    'grace': 120,         # 触发器 ↔ 浮层鼠标移动宽限
+    'reorder': 120,       # 拖拽让位动画
     'reduced': 0,         # 减弱动效：位移归零
     'easing': 'OutCubic',
 }

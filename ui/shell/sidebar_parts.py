@@ -1,0 +1,439 @@
+"""E1 侧栏交互零件：手风琴分组、浮出菜单、调宽手柄与拖拽占位。
+
+所有颜色来自 ``ui.materials.palette()``；所有动画在 ``reduced_motion()``
+为真时直接落到终态。度量只取 shell token / ui.tokens.px，不散落硬编码。
+"""
+from __future__ import annotations
+
+from PyQt5.QtCore import (
+    Qt, QRect, QSize, QPoint, QEasingCurve, QPropertyAnimation, pyqtProperty, pyqtSignal, QTimer,
+)
+from PyQt5.QtGui import QColor, QPainter, QPen, QFont
+from PyQt5.QtWidgets import (
+    QWidget, QFrame, QToolButton, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
+    QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
+)
+
+from core.i18n import tr
+from .. import materials
+from ..motion import reduced_motion
+from ..tokens import px
+from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH
+
+
+class ShellGroupArrow(QWidget):
+    """分组箭头：旋转角与展开态严格一致，可中断。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setFixedSize(px(16), px(16))
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._rotation = 0.0
+        self._anim = QPropertyAnimation(self, b'rotation', self)
+        self._anim.setDuration(SHELL_MOTION['accordion'])
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+
+    @pyqtProperty(float)
+    def rotation(self):
+        return self._rotation
+
+    @rotation.setter
+    def rotation(self, value):
+        self._rotation = float(value)
+        self.update()
+
+    def set_expanded(self, expanded: bool, animate: bool = True):
+        target = 90.0 if expanded else 0.0
+        self._anim.stop()
+        if reduced_motion() or not animate:
+            self.rotation = target
+            return
+        self._anim.setStartValue(self._rotation)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def paintEvent(self, event):
+        th = materials.palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor(th['text2']), max(1, px(1))))
+        painter.setBrush(Qt.NoBrush)
+        painter.translate(self.width() / 2.0, self.height() / 2.0)
+        painter.rotate(self._rotation)
+        arm = px(3)
+        painter.drawLine(-arm, -arm, arm, 0)
+        painter.drawLine(arm, 0, -arm, arm)
+
+
+class ShellGroupHeader(QWidget):
+    """可点击的分组标题：命中即切换所属分组。"""
+
+    def __init__(self, title: str, on_clicked=None, parent=None):
+        super().__init__(parent)
+        self._title = title
+        self._on_clicked = on_clicked
+        self.setObjectName('shellNavGroup_' + title)
+        self.setProperty('shellGroup', True)
+        self.setFixedHeight(px(SHELL_WIDTH['group_header']))
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName(title)
+        self.setToolTip(title)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(px(SHELL_SPACE['sm']), 0, px(SHELL_SPACE['xs']), 0)
+        lay.setSpacing(0)
+        text = QLabel(title, self)
+        text.setObjectName('shellNavGroupLabel')
+        font = QFont(text.font())
+        font.setPixelSize(px(SHELL_FONT['overline'][0]))
+        font.setBold(True)
+        text.setFont(font)
+        self._arrow = ShellGroupArrow(self)
+        lay.addWidget(text, 1)
+        lay.addWidget(self._arrow, 0)
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.LeftButton and callable(self._on_clicked):
+            self._on_clicked()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
+            if callable(self._on_clicked):
+                self._on_clicked()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def set_expanded(self, expanded: bool, animate: bool = True):
+        self._arrow.set_expanded(expanded, animate=animate)
+
+    def refresh_theme(self):
+        self._arrow.update()
+        self.update()
+
+    @property
+    def arrow_rotation(self):
+        return self._arrow.rotation
+
+
+class ShellGroupStack(QWidget):
+    """分组子项容器：高度 + 裁剪 + 透明度连续动画，可中断。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('shellGroupStack')
+        self.setAcceptDrops(True)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(px(SHELL_SPACE['xxs']))
+        lay.setAlignment(Qt.AlignTop)
+        self._reveal = 1.0
+        self._full_height = 0
+        self._effect = QGraphicsOpacityEffect(self)
+        self.setGraphicsEffect(self._effect)
+        self._anim = QPropertyAnimation(self, b'reveal', self)
+        self._anim.setDuration(SHELL_MOTION['accordion'])
+        self._anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.setMinimumHeight(0)
+
+    @pyqtProperty(float)
+    def reveal(self):
+        return self._reveal
+
+    @reveal.setter
+    def reveal(self, value):
+        self._reveal = max(0.0, min(1.0, float(value)))
+        self._effect.setOpacity(self._reveal)
+        self.setFixedHeight(self._target_height())
+        self.updateGeometry()
+
+    def _target_height(self):
+        return max(0, round(self._full_height * self._reveal))
+
+    def refresh_content_height(self):
+        height = max(0, self.layout().sizeHint().height())
+        self._full_height = height
+        self.setFixedHeight(self._target_height())
+        self.updateGeometry()
+
+    def set_revealed(self, expanded: bool, animate: bool = True):
+        target = 1.0 if expanded else 0.0
+        self._anim.stop()
+        if reduced_motion() or not animate:
+            self.reveal = target
+            return
+        self._anim.setStartValue(self._reveal)
+        self._anim.setEndValue(target)
+        self._anim.start()
+
+    def sizeHint(self):
+        return QSize(0, self._target_height())
+
+    def minimumSizeHint(self):
+        return QSize(0, self._target_height())
+
+
+class ShellFlyoutTrigger(QToolButton):
+    """折叠态分组浮出入口：带 enter/leave 宽限信号。"""
+
+    entered = pyqtSignal()
+    left = pyqtSignal()
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setText('⋯')
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.setFixedHeight(px(SHELL_WIDTH['group_header']))
+
+    def enterEvent(self, event):
+        self.entered.emit()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.left.emit()
+        super().leaveEvent(event)
+
+
+class ShellFlyout(QFrame):
+    """折叠态浮出菜单：Qt.Popup，锚定触发图标右侧，避开视口边缘。"""
+
+    def __init__(self, trigger, entries, on_select, owner=None, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(Qt.Popup | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setObjectName('shellFlyout')
+        self._trigger = trigger
+        self._owner = owner
+        self._closing = False
+        self._anchor = QPoint()
+        self._grace = QTimer(self)
+        self._grace.setSingleShot(True)
+        self._grace.timeout.connect(self._on_grace_timeout)
+        self._fade = QPropertyAnimation(self, b'windowOpacity', self)
+        self._fade.setDuration(SHELL_MOTION['flyout'])
+        self._fade.setEasingCurve(QEasingCurve.OutCubic)
+        self._slide = QPropertyAnimation(self, b'pos', self)
+        self._slide.setDuration(SHELL_MOTION['flyout'])
+        self._slide.setEasingCurve(QEasingCurve.OutCubic)
+        self._entry_buttons = []
+        self.setFixedWidth(px(200))
+        self.setFocusPolicy(Qt.StrongFocus)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(px(SHELL_SPACE['xs']), px(SHELL_SPACE['xs']),
+                               px(SHELL_SPACE['xs']), px(SHELL_SPACE['xs']))
+        lay.setSpacing(px(SHELL_SPACE['xxs']))
+        for key, text, icon in entries:
+            button = QToolButton(self)
+            button.setObjectName('shellFlyoutItem_' + key)
+            button.setText(text)
+            button.setToolTip(text)
+            button.setAccessibleName(text)
+            if icon is not None:
+                button.setIcon(icon.icon() if hasattr(icon, 'icon') else icon)
+            button.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            button.setFocusPolicy(Qt.StrongFocus)
+            button.clicked.connect(lambda _checked=False, k=key: self._select(k, on_select))
+            self._entry_buttons.append(button)
+            lay.addWidget(button)
+
+    def _select(self, key, on_select):
+        self.close_flyout(immediate=True)
+        if callable(on_select):
+            on_select(key)
+
+    def anchor_position(self) -> QPoint:
+        """锚点 = 触发器右边缘；越界时翻到左侧，并夹在屏幕可见区。"""
+        origin = self._trigger.mapToGlobal(QPoint(self._trigger.width(), 0))
+        screen = QApplication.desktop().screenGeometry(self._trigger)
+        if origin.x() + self.width() > screen.right():
+            left = self._trigger.mapToGlobal(QPoint(0, 0)).x() - self.width()
+            origin.setX(max(screen.left(), left))
+        origin.setX(max(screen.left(), min(origin.x(), screen.right() - self.width())))
+        origin.setY(max(screen.top(), min(origin.y(), screen.bottom() - self.height())))
+        self._anchor = QPoint(origin)
+        return QPoint(origin)
+
+    def show_at_anchor(self):
+        target = self.anchor_position()
+        self.move(target)
+        self.show()
+        self._fade.stop()
+        if reduced_motion():
+            self.setWindowOpacity(1.0)
+            return
+        self.setWindowOpacity(0.0)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.start()
+        self._slide.stop()
+        self._slide.setStartValue(target + QPoint(0, px(4)))
+        self._slide.setEndValue(target)
+        self._slide.start()
+
+    def cancel_close(self):
+        self._grace.stop()
+
+    def schedule_close(self):
+        if self._closing:
+            return
+        self._grace.start(SHELL_MOTION['grace'])
+
+    def _on_grace_timeout(self):
+        self.close_flyout()
+
+    def close_flyout(self, immediate: bool = False):
+        if self._closing:
+            return
+        self._grace.stop()
+        self._closing = True
+        if immediate or reduced_motion():
+            self.close()
+            return
+        self._fade.stop()
+        self._fade.setStartValue(self.windowOpacity())
+        self._fade.setEndValue(0.0)
+        try:
+            self._fade.finished.disconnect()
+        except TypeError:
+            pass
+        self._fade.finished.connect(self.close)
+        self._fade.start()
+
+    def closeEvent(self, event):
+        self._grace.stop()
+        self._fade.stop()
+        self._slide.stop()
+        owner = self._owner
+        if owner is not None:
+            try:
+                owner._on_flyout_closed(self)
+            except (RuntimeError, AttributeError):
+                pass
+        super().closeEvent(event)
+
+    def enterEvent(self, event):
+        if self._owner is not None:
+            self._owner._cancel_flyout_close()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        if self._owner is not None:
+            self._owner._schedule_flyout_close()
+        super().leaveEvent(event)
+
+    def focusOutEvent(self, event):
+        if self._owner is not None:
+            self._owner._schedule_flyout_close()
+        super().focusOutEvent(event)
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Escape:
+            self.close_flyout(immediate=True)
+            if self._trigger is not None:
+                self._trigger.setFocus()
+            event.accept()
+            return
+        if event.key() in (Qt.Key_Up, Qt.Key_Down):
+            step = -1 if event.key() == Qt.Key_Up else 1
+            buttons = self._entry_buttons
+            current = buttons.index(self.focusWidget()) if self.focusWidget() in buttons else -1
+            target = max(0, min(len(buttons) - 1, current + step)) if buttons else -1
+            if target >= 0:
+                buttons[target].setFocus()
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        th = materials.palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        surface = th['surface']
+        color = QColor(int(surface[0]), int(surface[1]), int(surface[2]),
+                       max(220, int(surface[3])))
+        border = th['border_elev']
+        painter.setPen(QPen(QColor(border[0], border[1], border[2], border[3]),
+                            max(1, px(1))))
+        painter.setBrush(color)
+        radius = px(SHELL_RADIUS['subnav'])
+        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), radius, radius)
+
+
+class ShellResizeHandle(QWidget):
+    """展开态右边缘手柄：SplitHCursor + 键盘方向键 + clamp 写回配置。"""
+
+    def __init__(self, sidebar):
+        super().__init__(sidebar)
+        self.setObjectName('shellResizeHandle')
+        self.setAccessibleName(tr('调整侧栏宽度'))
+        self.setCursor(Qt.SplitHCursor)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setFixedWidth(px(4))
+        self._dragging = False
+        self._start_x = 0
+        self._start_width = 0
+        self.hide()
+
+    def mousePressEvent(self, event):
+        self._dragging = True
+        self._start_x = event.globalPos().x()
+        self._start_width = self.parentWidget().width()
+        self.setFocus()
+        event.accept()
+
+    def mouseMoveEvent(self, event):
+        if not self._dragging:
+            return
+        delta = event.globalPos().x() - self._start_x
+        self.parentWidget().apply_nav_width_px(self._start_width + delta, persist=False)
+        event.accept()
+
+    def mouseReleaseEvent(self, event):
+        if not self._dragging:
+            return
+        self._dragging = False
+        self.parentWidget().persist_nav_width()
+        event.accept()
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Left, Qt.Key_Right):
+            sidebar = self.parentWidget()
+            step = px(16) if event.key() == Qt.Key_Right else -px(16)
+            sidebar.apply_nav_width_px(sidebar.width() + step, persist=True)
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def paintEvent(self, event):
+        th = materials.palette()
+        border = th['border']
+        painter = QPainter(self)
+        painter.setPen(QPen(QColor(border[0], border[1], border[2], border[3]),
+                            max(1, px(1))))
+        painter.drawLine(self.width() // 2, 0, self.width() // 2, self.height())
+
+
+class ShellDragPlaceholder(QWidget):
+    """拖拽原位占位：虚线框取调色板强调色，不使用硬编码色值。"""
+
+    def __init__(self, height: int, parent=None):
+        super().__init__(parent)
+        self.setObjectName('shellDragPlaceholder')
+        self.setFixedHeight(max(0, height))
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, event):
+        th = materials.palette()
+        ar, ag, ab = th['accent_rgb']
+        pen = QPen(QColor(ar, ag, ab, 150), max(1, px(1)), Qt.DashLine)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(pen)
+        painter.setBrush(Qt.NoBrush)
+        radius = px(SHELL_RADIUS['control'])
+        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), radius, radius)

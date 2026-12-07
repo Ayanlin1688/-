@@ -257,7 +257,7 @@ class MainWindow(FluentWindow):
         self.user_avatar.clicked.connect(self.show_about)
         self.user_avatar.setToolTip(tr('当前用户 · 版本信息'))
 
-        self._shell_sidebar = ShellSideBar(self)
+        self._shell_sidebar = ShellSideBar(self, config_manager=self.config_manager)
         self._shell_titlebar = ShellTitleBar(APP_NAME, self)
         self._shell_host = ShellContentHost(self.stackedWidget, self)
         # W2：标题归属内容区头部行——ShellTitleBar 嵌入卡片之上的 24px 边距内，
@@ -1417,7 +1417,14 @@ class MainWindow(FluentWindow):
             for route, text, icon_name in routes:
                 page = pages[route]
                 self._shell_routes[route] = page
-                self._shell_sidebar.add_item(route, tr(text), self._shell_icon(icon_name))
+                self._shell_sidebar.add_item(route, tr(text), self._shell_icon(icon_name),
+                                             group=group_widget)
+        # E1-06：偏好顺序只改侧栏视觉顺序，_shell_routes / switchTo 完全不动。
+        try:
+            self._shell_sidebar.restore_order(
+                self.config_manager.config.get('appearance', {}).get('nav_order'))
+        except Exception:
+            pass
         # R1/G17：旧 navigationInterface 彻底不再 addItem；关于迁移到新侧栏
         # 底部非关键区，不参与路由选择，只负责打开关于对话框。
         self._about_item = self._shell_sidebar.add_bottom_item(

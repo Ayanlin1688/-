@@ -11,15 +11,24 @@
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, QRect, QSize, QEasingCurve, QPropertyAnimation, pyqtProperty, pyqtSignal, QTimer
-from PyQt5.QtGui import QColor, QPainter, QFont, QPen, QFontMetrics
-from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QSizePolicy
+from PyQt5.QtCore import Qt, QRect, QRectF, QSize, QPoint, QEasingCurve, QPropertyAnimation, pyqtProperty, pyqtSignal, QTimer, QEvent, QMimeData
+from PyQt5.QtGui import QColor, QPainter, QFont, QPen, QFontMetrics, QMouseEvent, QDrag, QCursor
+from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QSizePolicy, QGraphicsDropShadowEffect, QApplication
 
 from .. import materials, tokens as ui_tokens
 from ..motion import reduced_motion
 from ..tokens import px
 from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH
 from .brand import ShellBrandRow
+from .sidebar_parts import (
+    ShellGroupHeader, ShellGroupStack, ShellFlyout, ShellFlyoutTrigger,
+    ShellResizeHandle, ShellDragPlaceholder,
+)
+
+NAV_MIME = 'application/x-lin-nav-key'
+FIXED_NAV_KEYS = frozenset({'workspacePage', 'settingsPage', 'workspace', 'settings'})
+NAV_WIDTH_MIN = 200
+NAV_WIDTH_MAX = 320
 
 
 class ShellNavItem(QToolButton):
@@ -28,7 +37,12 @@ class ShellNavItem(QToolButton):
     自绘三态（R09/R14）：hover 提亮 / press 下沉 / 选中字重 600 + 焦点环（G14）。
     不调用 ``super().paintEvent``——QFluentWidgets 全局 QSS 会把 QToolButton
     画成带边框的方块；这里需要的是无边框、透明底、胶囊之上的行为。
+
+    E1-06：按住 300ms 触发拖拽（普通点击路由不变）；可见 grip 只是绘制提示，
+    不额外占用行右边缘的点击热区。
     """
+
+    dragRequested = pyqtSignal(object)
 
     def __init__(self, key: str, text: str, icon=None, expanded: bool = True, parent=None):
         super().__init__(parent)
@@ -54,6 +68,14 @@ class ShellNavItem(QToolButton):
         self._selected = False
         self._hover_level = 0.0
         self._press_level = 0.0
+        self._group_title = None
+        self._draggable = key not in FIXED_NAV_KEYS
+        self._drag_origin = QPoint()
+        self._drag_timer = QTimer(self)
+        self._drag_timer.setSingleShot(True)
+        self._drag_timer.setInterval(300)
+        self._drag_timer.timeout.connect(self._on_drag_timeout)
+        self.keyMoveRequested = None
         self._hover_anim = QPropertyAnimation(self, b'hoverLevel', self)
         self._hover_anim.setDuration(SHELL_MOTION['hover'])
         self._hover_anim.setEasingCurve(QEasingCurve.OutCubic)
@@ -100,11 +122,33 @@ class ShellNavItem(QToolButton):
 
     def mousePressEvent(self, event):
         self._animate_level(self._press_anim, 'pressLevel', 1.0)
+        if event.button() == Qt.LeftButton and self._draggable:
+            self._drag_origin = QPoint(event.pos())
+            self._drag_timer.start()
         super().mousePressEvent(event)
 
+    def mouseMoveEvent(self, event):
+        if (self._drag_timer.isActive()
+                and (event.pos() - self._drag_origin).manhattanLength() > px(8)):
+            self._drag_timer.stop()
+        super().mouseMoveEvent(event)
+
     def mouseReleaseEvent(self, event):
+        self._drag_timer.stop()
         self._animate_level(self._press_anim, 'pressLevel', 0.0)
         super().mouseReleaseEvent(event)
+
+    def _on_drag_timeout(self):
+        self.dragRequested.emit(self)
+
+    def keyPressEvent(self, event):
+        if (event.modifiers() & Qt.ControlModifier
+                and event.key() in (Qt.Key_Up, Qt.Key_Down)):
+            if callable(self.keyMoveRequested):
+                self.keyMoveRequested(self, -1 if event.key() == Qt.Key_Up else 1)
+            event.accept()
+            return
+        super().keyPressEvent(event)
 
     # ---- 状态与绘制 ----
     def _apply_font(self):
@@ -165,6 +209,16 @@ class ShellNavItem(QToolButton):
             text_rect = QRect(text_x, 0, max(0, self.width() - text_x - margin), self.height())
             painter.drawText(text_rect, Qt.AlignVCenter | Qt.AlignLeft,
                              fm.elidedText(self._text, Qt.ElideRight, text_rect.width()))
+            # 拖拽手柄：hover 时绘制 3 点 grip，纯视觉不抢整行点击热区。
+            if self._draggable and self._hover_level > 0.2:
+                gx = self.width() - px(SHELL_SPACE['xs'])
+                gy = self.height() / 2.0
+                grip = QColor(th['text3'])
+                grip.setAlphaF(min(1.0, self._hover_level))
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(grip)
+                for offset in (-px(3), 0, px(3)):
+                    painter.drawEllipse(QRectF(gx + offset - px(1), gy - px(1), px(2), px(2)))
         else:
             if not icon.isNull():
                 side = px(SHELL_WIDTH['nav_row']) - px(SHELL_SPACE['sm']) * 2
@@ -270,14 +324,31 @@ class ShellSideBar(QWidget):
     routeRequested = pyqtSignal(str)
     toggleRequested = pyqtSignal()
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, config_manager=None):
         super().__init__(parent)
         self.setObjectName('shellSideBar')
         self.setMinimumWidth(px(SHELL_WIDTH['collapsed']))
+        self.setAcceptDrops(True)
         self._expanded = False
         self._items: list[ShellNavItem] = []
         self._bottom_items: list[ShellFooterItem] = []
         self._groups: list[tuple[str, QWidget]] = []
+        self._config_manager = config_manager or getattr(parent, 'config_manager', None)
+        self._local_config: dict = {}
+        self._nav_width = self._read_nav_width()
+        # E1-03：分组标题 / 子项容器 / 展开态；E1-04：折叠态浮出入口。
+        self._group_items: dict[str, list[ShellNavItem]] = {}
+        self._group_stacks: dict[str, ShellGroupStack] = {}
+        self._group_state: dict[str, bool] = {}
+        self._group_triggers: dict[str, ShellFlyoutTrigger] = {}
+        self._flyout = None
+        # E1-05 / E1-06：调宽手柄与拖拽事务。
+        self._resize_handle = None
+        self._drag_item = None
+        self._drag_placeholder = None
+        self._drag_shadow = None
+        self._drag_original_items: list[ShellNavItem] = []
+        self._drag_animations: list[QPropertyAnimation] = []
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -313,35 +384,102 @@ class ShellSideBar(QWidget):
         for anim in (self._width_min_anim, self._width_max_anim):
             anim.setDuration(SHELL_MOTION['sidebar'])
             anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._resize_handle = ShellResizeHandle(self)
+        self._resize_handle.raise_()
+
+    # ---- E1 配置与分组内部工具 ----
+    def _appearance(self) -> dict:
+        manager = self._config_manager
+        if manager is not None:
+            try:
+                return manager.config.setdefault('appearance', {})
+            except (RuntimeError, AttributeError):
+                pass
+        return self._local_config.setdefault('appearance', {})
+
+    def _read_nav_width(self):
+        value = self._appearance().get('nav_width')
+        try:
+            return max(NAV_WIDTH_MIN, min(NAV_WIDTH_MAX, int(value)))
+        except (TypeError, ValueError):
+            return None
+
+    def _write_config(self, key: str, value):
+        manager = self._config_manager
+        if manager is not None:
+            try:
+                manager.update(('appearance', key), value)
+                manager.save_config()
+                return True
+            except (OSError, RuntimeError, AttributeError):
+                pass
+        self._appearance()[key] = value
+        return False
+
+    def _group_title_of_item(self, item) -> str | None:
+        return getattr(item, '_group_title', None)
+
+    def _group_for_key(self, key: str) -> str | None:
+        item = next((it for it in self._items if it._key == key), None)
+        return self._group_title_of_item(item) if item is not None else None
+
+    def _sync_group_heights(self):
+        for title, stack in self._group_stacks.items():
+            try:
+                stack.refresh_content_height()
+            except RuntimeError:
+                continue
 
     # ---- 构建 ----
     def add_group(self, title: str):
-        """分组标题：展开态显示，折叠态隐藏。"""
-        label = QWidget(self._rows)
-        label.setObjectName('shellNavGroup_' + title)
-        label.setProperty('shellGroup', True)
-        lay = QHBoxLayout(label)
-        lay.setContentsMargins(px(SHELL_SPACE['sm']), 0, px(SHELL_SPACE['xs']), 0)
-        lay.setSpacing(0)
-        from PyQt5.QtWidgets import QLabel
-        text = QLabel(title, label)
-        text.setObjectName('shellNavGroupLabel')
-        font = QFont(text.font())
-        font.setPixelSize(px(SHELL_FONT['overline'][0]))
-        font.setBold(True)
-        text.setFont(font)
-        lay.addWidget(text, 1)
-        label.setFixedHeight(px(SHELL_WIDTH['group_header']))
-        label.setVisible(self._expanded)
+        """分组标题 + 可动画子项容器；返回标题句柄供 add_item(group=...) 归属。"""
+        trigger = ShellFlyoutTrigger(self._rows)
+        trigger.setObjectName('shellFlyoutTrigger_' + title)
+        trigger.setAccessibleName(title)
+        trigger.clicked.connect(lambda _checked=False, t=title: self._open_group_flyout(t))
+        trigger.entered.connect(lambda t=title: self._cancel_flyout_close(t))
+        trigger.left.connect(lambda t=title: self._schedule_flyout_close(t))
+        trigger.setVisible(not self._expanded)
+
+        label = ShellGroupHeader(title, on_clicked=lambda t=title: self.toggle_group(t),
+                                 parent=self._rows)
+        stack = ShellGroupStack(self._rows)
+        self._rows_layout.addWidget(trigger)
         self._rows_layout.addWidget(label)
+        self._rows_layout.addWidget(stack)
         self._groups.append((title, label))
+        self._group_items[title] = []
+        self._group_stacks[title] = stack
+        self._group_state[title] = True
+        self._group_triggers[title] = trigger
+        label.setVisible(self._expanded)
+        label.set_expanded(True, animate=False)
         return label
 
-    def add_item(self, key: str, text: str, icon=None) -> ShellNavItem:
+    def add_item(self, key: str, text: str, icon=None, group=None) -> ShellNavItem:
+        """新增导航项。
+
+        ``group`` 可传 ``add_group`` 返回的标题句柄或标题字符串；不传时保持
+        旧的直接行布局，不参与手风琴（既有调用零改动）。
+        """
+        title = None
+        if group is not None:
+            title = next((t for t, widget in self._groups if widget is group), None)
+            if title is None and isinstance(group, str):
+                title = group if group in self._group_items else None
         item = ShellNavItem(key, text, icon, expanded=self._expanded, parent=self._rows)
+        item._group_title = title
+        item.dragRequested.connect(self._begin_drag)
+        item.keyMoveRequested = lambda target, step: self._move_item_by_key(target._key, step)
         item.clicked.connect(lambda _checked=False, k=key: self._on_item_clicked(k))
         self._items.append(item)
-        self._rows_layout.addWidget(item)
+        if title is not None:
+            self._group_items[title].append(item)
+            stack = self._group_stacks[title]
+            stack.layout().addWidget(item)
+            self._sync_group_heights()
+        else:
+            self._rows_layout.addWidget(item)
         return item
 
     def add_bottom_item(self, key: str, text: str, icon=None, on_clicked=None) -> ShellFooterItem:
@@ -358,9 +496,320 @@ class ShellSideBar(QWidget):
         self.set_current(key)
         self.routeRequested.emit(key)
 
+    # ---- E1-03 手风琴 ----
+    def group_expanded(self, title: str) -> bool:
+        return bool(self._group_state.get(title, True))
+
+    def toggle_group(self, title: str) -> bool:
+        """点击标题切换展开态；单组展开，但始终保留当前路由所在分组。"""
+        if title not in self._group_state:
+            return False
+        target = not self.group_expanded(title)
+        self._set_group_expanded(title, target, animate=True)
+        if target:
+            current_group = self._group_for_key(self._current_key)
+            for other in tuple(self._group_state):
+                if other != title and other != current_group:
+                    self._set_group_expanded(other, False, animate=True)
+        return target
+
+    def _set_group_expanded(self, title: str, expanded: bool, animate: bool = True):
+        if title not in self._group_state:
+            return
+        self._group_state[title] = bool(expanded)
+        stack = self._group_stacks[title]
+        header = dict(self._groups).get(title)
+        stack.set_revealed(expanded, animate=animate)
+        if header is not None and hasattr(header, 'set_expanded'):
+            header.set_expanded(expanded, animate=animate)
+        if reduced_motion() or not animate:
+            self._sync_group_heights()
+            self._sync_capsule(animate=False)
+        else:
+            QTimer.singleShot(SHELL_MOTION['accordion'] + 20, self._sync_group_heights)
+            QTimer.singleShot(SHELL_MOTION['accordion'] + 20,
+                              lambda: self._sync_capsule(animate=False))
+
+    def _ensure_group_for_key(self, key: str):
+        """当前路由所属分组永远可见，避免收起后找不到当前页。"""
+        title = self._group_for_key(key)
+        if title and not self.group_expanded(title):
+            self._set_group_expanded(title, True, animate=True)
+
+    # ---- E1-04 浮出菜单 ----
+    def _open_group_flyout(self, title: str, trigger=None):
+        if self._expanded or title not in self._group_items:
+            return None
+        trigger = trigger or self._group_triggers.get(title)
+        entries = self._group_items[title]
+        if trigger is None or not entries:
+            return None
+        self._close_flyout(immediate=True)
+        flyout = ShellFlyout(
+            trigger,
+            [(it._key, it._text, it.icon()) for it in entries],
+            lambda key: self._on_item_clicked(key),
+            owner=self,
+        )
+        self._flyout = flyout
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
+        flyout.destroyed.connect(self._on_flyout_destroyed)
+        flyout.show_at_anchor()
+        trigger.setFocus()
+        return flyout
+
+    def _cancel_flyout_close(self, title: str | None = None):
+        flyout = self._flyout
+        if flyout is None:
+            return
+        if title is not None and self._group_triggers.get(title) is not flyout._trigger:
+            return
+        try:
+            flyout.cancel_close()
+        except RuntimeError:
+            self._flyout = None
+
+    def _schedule_flyout_close(self, title: str | None = None):
+        flyout = self._flyout
+        if flyout is None:
+            return
+        if title is not None and self._group_triggers.get(title) is not flyout._trigger:
+            return
+        try:
+            flyout.schedule_close()
+        except RuntimeError:
+            self._flyout = None
+
+    def _close_flyout(self, immediate: bool = False):
+        flyout = self._flyout
+        if flyout is None:
+            return
+        self._flyout = None
+        try:
+            flyout.close_flyout(immediate=immediate)
+        except RuntimeError:
+            pass
+        app = QApplication.instance()
+        if app is not None:
+            try:
+                app.removeEventFilter(self)
+            except RuntimeError:
+                pass
+        if not immediate and flyout._trigger is not None:
+            flyout._trigger.setFocus()
+
+    def _on_flyout_closed(self, flyout):
+        if self._flyout is flyout:
+            self._flyout = None
+        app = QApplication.instance()
+        if app is not None:
+            try:
+                app.removeEventFilter(self)
+            except RuntimeError:
+                pass
+
+    def _on_flyout_destroyed(self):
+        self._flyout = None
+
+    # ---- E1-05 可调宽度 ----
+    def apply_nav_width_px(self, target_px: int, persist: bool = True):
+        if not self._expanded:
+            return
+        logical = round(ui_tokens.logical_width(target_px))
+        logical = max(NAV_WIDTH_MIN, min(NAV_WIDTH_MAX, logical))
+        self._nav_width = logical
+        self._width_min_anim.stop()
+        self._width_max_anim.stop()
+        self.setFixedWidth(px(logical))
+        self.updateGeometry()
+        parent = self.parentWidget()
+        if parent is not None and parent.layout() is not None:
+            parent.layout().activate()
+        self._sync_capsule(animate=False)
+        if persist:
+            self._write_config('nav_width', logical)
+
+    def persist_nav_width(self):
+        if self._nav_width is not None:
+            self._write_config('nav_width', self._nav_width)
+
+    # ---- E1-06 拖拽排序 ----
+    def _begin_drag(self, item: ShellNavItem):
+        if self._drag_item is not None or not getattr(item, '_draggable', True):
+            return None
+        layout = item.parentWidget().layout()
+        index = layout.indexOf(item)
+        if index < 0:
+            return None
+        pixmap = item.grab()
+        placeholder = ShellDragPlaceholder(item.height(), item.parentWidget())
+        self._drag_original_items = list(self._items)
+        layout.removeWidget(item)
+        layout.insertWidget(index, placeholder)
+        item.hide()
+        th = materials.palette()
+        ar, ag, ab = th['accent_rgb']
+        shadow = QGraphicsDropShadowEffect(item)
+        shadow.setBlurRadius(px(12))
+        shadow.setColor(QColor(ar, ag, ab, 120))
+        shadow.setOffset(0, px(2))
+        item.setGraphicsEffect(shadow)
+        mime = QMimeData()
+        mime.setData(NAV_MIME, item._key.encode('utf-8'))
+        drag = QDrag(item)
+        drag.setMimeData(mime)
+        drag.setPixmap(pixmap)
+        drag.setHotSpot(QPoint(item.width() // 2, item.height() // 2))
+        self._drag_item = item
+        self._drag_placeholder = placeholder
+        self._drag_shadow = shadow
+        return drag
+
+    def _clear_drag_animations(self):
+        for anim in self._drag_animations:
+            try:
+                anim.stop()
+            except RuntimeError:
+                pass
+        self._drag_animations = []
+
+    def _placeholder_target(self):
+        placeholder = self._drag_placeholder
+        if placeholder is None:
+            return None
+        layout = placeholder.parentWidget().layout()
+        index = layout.indexOf(placeholder)
+        for pos in range(index + 1, layout.count()):
+            widget = layout.itemAt(pos).widget()
+            if isinstance(widget, ShellNavItem) and widget is not self._drag_item:
+                return widget
+        return None
+
+    def _move_placeholder(self, global_pos: QPoint):
+        item = self._drag_item
+        placeholder = self._drag_placeholder
+        if item is None or placeholder is None:
+            return
+        layout = placeholder.parentWidget().layout()
+        siblings = [layout.itemAt(i).widget() for i in range(layout.count())]
+        siblings = [w for w in siblings
+                    if isinstance(w, ShellNavItem) and w is not item]
+        centers = [(w.mapToGlobal(QPoint(0, w.height() // 2)).y(), w) for w in siblings]
+        target = next((w for y, w in centers if global_pos.y() < y), None)
+        target_index = layout.indexOf(target) if target is not None else layout.count()
+        if target_index == layout.indexOf(placeholder):
+            return
+        before = {id(w): w.pos() for w in siblings}
+        self._clear_drag_animations()
+        layout.removeWidget(placeholder)
+        layout.insertWidget(target_index, placeholder)
+        layout.activate()
+        if reduced_motion():
+            return
+        for widget in siblings:
+            old = before.get(id(widget))
+            new = widget.pos()
+            if old is None or old == new:
+                continue
+            widget.move(old)
+            anim = QPropertyAnimation(widget, b'pos', widget)
+            anim.setDuration(SHELL_MOTION['reorder'])
+            anim.setEasingCurve(QEasingCurve.OutCubic)
+            anim.setStartValue(old)
+            anim.setEndValue(new)
+            anim.start()
+            self._drag_animations.append(anim)
+
+    def _commit_drag(self, accepted: bool):
+        item = self._drag_item
+        placeholder = self._drag_placeholder
+        if item is None or placeholder is None:
+            return
+        layout = placeholder.parentWidget().layout()
+        index = layout.indexOf(placeholder)
+        target = self._placeholder_target()
+        target_key = target._key if target is not None else None
+        target_group = self._group_title_of_item(target) if target is not None else None
+        if (accepted and target_key and target_key != item._key
+                and target_group == self._group_title_of_item(item)):
+            new_items = [it for it in self._items if it is not item]
+            insert_at = next((i for i, it in enumerate(new_items)
+                              if it._key == target_key), len(new_items))
+            new_items.insert(insert_at, item)
+            self._items = new_items
+        else:
+            self._items = list(self._drag_original_items)
+        layout.removeWidget(placeholder)
+        layout.insertWidget(index, item)
+        item.show()
+        item.setGraphicsEffect(None)
+        placeholder.deleteLater()
+        self._clear_drag_animations()
+        self._drag_item = None
+        self._drag_placeholder = None
+        self._drag_shadow = None
+        self._sync_group_heights()
+        self._sync_capsule(animate=False)
+        self._write_config('nav_order', [it._key for it in self._items])
+
+    def _move_item_by_key(self, key: str, step: int):
+        """Ctrl+↑/↓ 键盘替代：固定项不可越过，成功写回 nav_order。"""
+        item = next((it for it in self._items if it._key == key), None)
+        if item is None or not getattr(item, '_draggable', True):
+            return False
+        group = self._group_title_of_item(item)
+        peers = [it for it in self._items if self._group_title_of_item(it) == group]
+        index = peers.index(item)
+        cursor = index + step
+        other = None
+        while 0 <= cursor < len(peers):
+            candidate = peers[cursor]
+            if not getattr(candidate, '_draggable', True):
+                return False
+            other = candidate
+            break
+        if other is None:
+            return False
+        layout = item.parentWidget().layout()
+        item_index = layout.indexOf(item)
+        other_index = layout.indexOf(other)
+        layout.removeWidget(item)
+        layout.insertWidget(other_index if step < 0 else other_index + 1, item)
+        self._items.remove(item)
+        at = next((i for i, it in enumerate(self._items) if it is other), len(self._items))
+        self._items.insert(at if step < 0 else at + 1, item)
+        self._sync_group_heights()
+        self._sync_capsule(animate=False)
+        self._write_config('nav_order', [it._key for it in self._items])
+        return True
+
+    def restore_order(self, order):
+        """启动时按 appearance.nav_order 回读，只调整视觉顺序，不动路由表。"""
+        if not isinstance(order, list):
+            return False
+        by_key = {it._key: it for it in self._items}
+        ordered = [by_key[key] for key in order if key in by_key]
+        ordered += [it for it in self._items if it not in ordered]
+        if [it._key for it in ordered] == [it._key for it in self._items]:
+            return False
+        self._items = ordered
+        for title, stack in self._group_stacks.items():
+            group_items = [it for it in ordered if self._group_title_of_item(it) == title]
+            layout = stack.layout()
+            for item in group_items:
+                layout.removeWidget(item)
+            for item in group_items:
+                layout.addWidget(item)
+        self._sync_group_heights()
+        self._sync_capsule(animate=False)
+        return True
+
     # ---- 状态 ----
     def set_current(self, key: str, animate: bool = True):
         self._current_key = key
+        self._ensure_group_for_key(key)
         for item in self._items:
             item.setChecked(item._key == key)
         QTimer.singleShot(0, lambda: self._sync_capsule(animate=animate))
@@ -381,6 +830,11 @@ class ShellSideBar(QWidget):
             item.set_expanded(self._expanded)
         for _title, label in self._groups:
             label.setVisible(self._expanded)
+        for title, trigger in self._group_triggers.items():
+            trigger.setVisible(not self._expanded)
+        if self._resize_handle is not None:
+            self._resize_handle.setVisible(self._expanded)
+            self._resize_handle.raise_()
         if getattr(self, '_brand', None) is not None:
             self._brand.set_expanded(self._expanded)
         target = self.width_hint()
@@ -407,6 +861,9 @@ class ShellSideBar(QWidget):
         # ui.tokens.set_interface_scale 会把 NAV_EXPAND_WIDTH/NAV_COLLAPSED_WIDTH
         # 更新为已缩放值；这里直接读模块属性，避免 SHELL_WIDTH 在 import 时固化
         # 基准值后，125%/150% 缩放联动失效。
+        # E1-05：展开态若用户拖过手柄（或配置里有 nav_width），按 px() 语义接管。
+        if self._expanded and getattr(self, '_nav_width', None):
+            return px(self._nav_width)
         return int(ui_tokens.NAV_EXPAND_WIDTH if self._expanded else ui_tokens.NAV_COLLAPSED_WIDTH)
 
     def sizeHint(self):
@@ -452,6 +909,47 @@ class ShellSideBar(QWidget):
         super().resizeEvent(event)
         # 宽度变化（窗口缩放 / 双态切换）时指示器立即跟随新几何，避免错位。
         self._sync_capsule(animate=False)
+        if self._resize_handle is not None:
+            self._resize_handle.setGeometry(self.width() - px(4), 0, px(4), self.height())
+            self._resize_handle.raise_()
+
+    def eventFilter(self, obj, event):
+        flyout = getattr(self, '_flyout', None)
+        if flyout is not None and event.type() in (QEvent.MouseButtonPress,
+                                                   QEvent.ApplicationDeactivate):
+            try:
+                if event.type() == QEvent.ApplicationDeactivate:
+                    self._close_flyout(immediate=True)
+                elif (not flyout.isAncestorOf(obj)
+                      and obj is not flyout._trigger
+                      and not flyout._trigger.isAncestorOf(obj)):
+                    self._close_flyout(immediate=True)
+            except RuntimeError:
+                self._flyout = None
+        return super().eventFilter(obj, event)
+
+    def dragEnterEvent(self, event):
+        if self._drag_item is not None and event.mimeData().hasFormat(NAV_MIME):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dragMoveEvent(self, event):
+        if self._drag_item is None or not event.mimeData().hasFormat(NAV_MIME):
+            event.ignore()
+            return
+        self._move_placeholder(QCursor.pos())
+        event.acceptProposedAction()
+
+    def dropEvent(self, event):
+        data = event.mimeData().data(NAV_MIME)
+        key = bytes(data).decode('utf-8', 'ignore') if data else ''
+        accepted = (self._drag_item is not None and key == self._drag_item._key)
+        self._commit_drag(accepted)
+        event.acceptProposedAction() if accepted else event.ignore()
+
+    def dragLeaveEvent(self, event):
+        event.ignore()
 
     def refresh_theme(self):
         self._capsule.update()
@@ -459,6 +957,12 @@ class ShellSideBar(QWidget):
             item.refresh_theme()
         for item in self._bottom_items:
             item.refresh_theme()
+        for _title, header in self._groups:
+            if hasattr(header, 'refresh_theme'):
+                header.refresh_theme()
+            else:
+                header.style().polish(header)
+                header.update()
         if getattr(self, '_brand', None) is not None:
             self._brand.refresh_theme()
         self.style().polish(self)
