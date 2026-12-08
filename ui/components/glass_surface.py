@@ -169,11 +169,11 @@ class GlassSurface(QFrame):
         """玻璃态取主题 surface 半透明；glass=False 走不透明兜底（alpha=255）。"""
         if self._floating:
             return materials.floating_fill()
-        th = materials.palette()
         light = materials.is_light()
-        rgb = tuple(th.get('surface', (17, 26, 49, 224))[:3])
         if not materials.glass_enabled():
-            # R10 不透明兜底：颜色仍取当前主题 surface 的 RGB，仅把 alpha 提到 255。
+            # R10 不透明兜底：alpha 提到 255，但 RGB 必须取「实底」而不是 tint。
+            # 5 套玻璃皮肤的 surface 是白色 @8–13%，直接用会让整片内容区发白。
+            rgb = materials.opaque_surface_rgb()
             return QColor(rgb[0], rgb[1], rgb[2], 255)
         return QColor(255, 255, 255, 217) if light else QColor(17, 26, 49, 184)
 

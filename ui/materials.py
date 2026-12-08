@@ -418,6 +418,22 @@ def surface_fill(hover=0):
     return QColor(r, g, b, min(255, base + round(THEME['surface_add'] * hover)))
 
 
+def opaque_surface_rgb():
+    """不透明兜底（glass=False）可用的「surface 实底」RGB。
+
+    ``THEME['surface']`` 在 5 套玻璃皮肤（midnight / graphite / nebula / abyss /
+    dusk）里只是白色叠层 tint，alpha 仅 8–13：直接把它当不透明填充色，深色皮肤
+    的整片内容区会变成近白（实测 midnight 为 #FAFAFF），而 text1 仍是 #F2F3F8，
+    正文直接看不见。alpha ≥ 200 的实底皮肤（dark/mist/light…）语义正确，原样返回，
+    保证这两档像素零变化；tint 皮肤改走与 ``_card_bg_rgb()`` 同一口径的合成色
+    （bg2 上叠 surface），得回真正的深色底色。
+    """
+    surf = THEME['surface']
+    if surf[3] >= 200:
+        return tuple(int(v) for v in surf[:3])
+    return _card_bg_rgb()
+
+
 def surface_border(hover=0, elevated=False):
     if elevated and not LIGHT_MODE:
         return QColor(*THEME['border_elev'])

@@ -308,7 +308,10 @@ class SettingsSubNav(QWidget):
                             float(rect.height()), radius, radius)
         alpha = 255 if not materials.glass_enabled() else int(
             surface[3] * (0.55 if materials.is_light() else 0.72))
-        painter.fillPath(path, QColor(surface[0], surface[1], surface[2], alpha))
+        # glass=False 的 255 必须配「实底」RGB：tint 皮肤（surface 是白色 @8–13%）
+        # 直接用会让侧栏整块发白，与内容区同源缺陷。
+        rgb = materials.opaque_surface_rgb() if alpha >= 255 else surface[:3]
+        painter.fillPath(path, QColor(rgb[0], rgb[1], rgb[2], alpha))
         painter.setPen(QPen(QColor(border[0], border[1], border[2], border[3]), 1))
         painter.setBrush(Qt.NoBrush)
         painter.drawPath(path)
