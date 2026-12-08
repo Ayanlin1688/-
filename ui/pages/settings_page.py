@@ -640,7 +640,12 @@ class SettingsPage(QWidget):
         accent_card = OverviewCard()
         accent_card.body.addWidget(section_heading(
             tr('强调色'), tr('一键切换主色，按钮与状态同步更新'), accent_card))
-        orb_row = WrapLayout(spacing=px(12), card_width=52, max_columns=4, stretch_cards=False)
+        # 用 QHBoxLayout 而不是 WrapLayout：WrapLayout 对非拉伸行会把列宽放宽到
+        # card_width+20 去填满整行、并让整行居中；球是 setFixedSize，多出来的宽度
+        # 就变成 32px 间隙、四球整体浮在卡片中间。这里要的是左对齐 + 精确 12px。
+        orb_row = QHBoxLayout()
+        orb_row.setContentsMargins(0, 0, 0, 0)
+        orb_row.setSpacing(px(12))
         self.accent_orbs = {}
         for theme_id, label in (
                 ('light', tr('经典蓝')),
@@ -651,6 +656,8 @@ class SettingsPage(QWidget):
             orb.clicked.connect(self._set_accent_theme)
             self.accent_orbs[theme_id] = orb
             orb_row.addWidget(orb)
+        orb_row.addStretch(1)
+        self.accent_orb_row = orb_row
         accent_card.body.addLayout(orb_row)
         layout.addWidget(accent_card)
 

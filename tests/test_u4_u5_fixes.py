@@ -26,7 +26,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtCore import QPoint, QSize
 from PyQt5.QtGui import QColor, QImage, QIcon, QPainter
-from PyQt5.QtWidgets import QApplication
+from PyQt5.QtWidgets import QApplication, QHBoxLayout
 
 from core.config_manager import ConfigManager
 from core.i18n import set_language, tr
@@ -171,6 +171,55 @@ class SettingsOverviewTests(_QtCase):
             gaps.append(lower.geometry().top() - upper.geometry().bottom() - 1)
         for gap in gaps:
             self.assertGreaterEqual(gap, px(24) - 2, '卡片间距不足 24px：%d' % gap)
+
+    def test_u4_1_accent_orbs_left_aligned_with_12px_gap(self):
+        """四球行必须左对齐 + 球间精确 12px（不能像 WrapLayout 那样居中并拉散）。"""
+        settings = self.settings
+        row = settings.accent_orb_row
+        self.assertIsInstance(row, QHBoxLayout, '强调色行必须是 QHBoxLayout')
+        self.assertEqual(row.spacing(), px(12), '球间布局间距必须是 12px')
+        self.assertEqual(row.contentsMargins().left(), 0)
+        orbs = [settings.accent_orbs[key]
+                for key in ('light', 'midnight', 'nebula', 'abyss')]
+        card = orbs[0].parentWidget()
+        margin = card.body.contentsMargins().left()
+
+        def gaps():
+            return [orbs[index + 1].mapTo(card, QPoint(0, 0)).x()
+                    - (orbs[index].mapTo(card, QPoint(0, 0)).x() + orbs[index].width())
+                    for index in range(3)]
+
+        # 首球贴卡片内容左边距 = 左对齐（改前是被整行居中，起点在卡宽一半附近）。
+        self.assertEqual(
+            orbs[0].mapTo(card, QPoint(0, 0)).x(), margin,
+            '首球未贴卡片内容左边距（左对齐）：实际 x=%d / 期望 %d'
+            % (orbs[0].mapTo(card, QPoint(0, 0)).x(), margin))
+        for orb in orbs:
+            self.assertEqual(orb.size(), QSize(px(52), px(74)), '球尺寸被布局拉伸了')
+        for gap in gaps():
+            self.assertLessEqual(abs(gap - px(12)), 1,
+                                 '球间实测间隙必须是 12±1：%s' % gaps())
+        # 左对齐的判据：末球右侧必须留空白，而不是把整行铺满。
+        used = (orbs[-1].mapTo(card, QPoint(0, 0)).x() + orbs[-1].width()) - margin
+        available = card.width() - margin * 2
+        self.assertGreaterEqual(
+            available - used, px(20),
+            '四球行未左对齐（右侧没有剩余空白）：可用 %d / 占用 %d' % (available, used))
+
+        # 窄窗 1000 宽：不裁切、间距不变（4×52 + 3×12 = 244，远小于卡宽）。
+        self.window.resize(1000, 680)
+        flush_layout(self.app, self.window)
+        settings.show_center()
+        flush_layout(self.app, self.settings)
+        self.assertGreater(card.width(), px(244) + margin * 2,
+                           '1000 宽下强调色卡容不下四球：卡宽 %d' % card.width())
+        for gap in gaps():
+            self.assertLessEqual(abs(gap - px(12)), 1,
+                                 '窄窗下球间间隙变形：%s' % gaps())
+        right = orbs[-1].mapTo(card, QPoint(0, 0)).x() + orbs[-1].width()
+        self.assertLessEqual(
+            right, card.width() - card.body.contentsMargins().right() + 1,
+            '窄窗下末球被卡片右边界裁切：右沿 %d / 卡宽 %d' % (right, card.width()))
 
     def test_u4_1_titles_and_captions_are_visible_pixels_in_both_themes(self):
         """V11 核心判据：深色下标题/说明必须真的画出可读像素（容差 ≤ 26）。"""
