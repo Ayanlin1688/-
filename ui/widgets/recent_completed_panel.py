@@ -112,8 +112,6 @@ class RecentCompletedPanel(QWidget):
                                      task.get('finished_at', '').replace('T', ' '), self.log_callback, path)
             item.setSizeHint(row.sizeHint())
             self.list.setItemWidget(item, row)
-        from ..theme import style_controls
-        style_controls(self.list)
 
     def retranslate_ui(self):
         """语言切换后重建最近完成区文案；已完成记录行保持不变。"""

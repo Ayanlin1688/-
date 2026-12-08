@@ -17,7 +17,7 @@ from ..motion import reduced_motion
 from ..components.custom_widgets import make_card
 from ..widgets.workspace_surface import label
 from ..widgets.status_dot import Dot, dot_icon
-from ..theme import SettingSurface, style_controls
+from ..theme import SettingSurface
 from .. import materials
 from core.background import BackgroundJobs
 from core.api_client import ApiClient
@@ -935,10 +935,6 @@ class SettingsPage(QWidget):
             self.root = self._make_page(key)
             self._build_station_page(station)
             self.root.addStretch(1)
-            try:
-                style_controls(self._pages[key][1])
-            except Exception:
-                pass
         self.root = previous_root
         target = current if current in self._page_order else 'stations'
         self._switch_page(target, highlight=True); 
@@ -2475,7 +2471,6 @@ class SettingsPage(QWidget):
         remove.clicked.connect(lambda checked=False, model_row=row, model_kind=kind:
                                self._remove_model_row(model_row, model_kind))
         if persist:
-            style_controls(row)
             self._persist_models(kind=kind)
             self._fit_pool_models_card(kind)
 

@@ -54,7 +54,6 @@ from ..components.image_lightbox import ImageLightbox
 from ..components.empty_state import EmptyStateWidget
 from ..components.model_selector import catalog_snapshot
 from ..responsive import CoalescedCall, scrollable_body
-from ..theme import style_controls, style_page
 from ..tokens import logical_width, px
 
 
@@ -203,8 +202,6 @@ class _ReferenceVideoDialog(QDialog):
         self.player.error.connect(self._failed)
         self._path = str(path)
         self._fallback_opened = False
-        style_page(self)
-        style_controls(self)
 
     def play(self):
         self.show()
@@ -822,7 +819,7 @@ class VideoCreationPage(QWidget):
         self._layout_call = CoalescedCall(self, self._fit_columns, 80)
         self._preview_layout_call = CoalescedCall(self, self._update_preview_geometry, 80)
         self._build_ui(); self._load_config_defaults(); self._refresh_models(getattr(self, '_configured_model', '')); self._update_form_state()
-        style_page(self); style_controls(self); register_retranslate(self)
+        register_retranslate(self)
         materials.register_theme_callback(self.refresh_colors)
         self.refresh_colors()
 

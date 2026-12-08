@@ -31,7 +31,6 @@ from ..components.empty_state import EmptyStateWidget
 from ..components.image_upload_grid import ImageUploadGrid
 from ..components.model_selector import catalog_snapshot
 from ..responsive import CoalescedCall, WrapLayout, scrollable_body
-from ..theme import style_controls, style_page
 from ..tokens import logical_width, px
 
 _ORPHAN_WORKERS = set()
@@ -460,7 +459,6 @@ class _CustomPromptDialog(QDialog):
         actions.addWidget(self.cancel_button)
         actions.addWidget(self.save_button)
         root.addLayout(actions)
-        style_controls(self)
         register_retranslate(self)
 
     def _delete_selected(self):
@@ -509,8 +507,6 @@ class ImageGenerationPage(QWidget):
         self._load_config_defaults()
         self._refresh_models()
         self._update_prompt_state()
-        style_page(self)
-        style_controls(self)
         register_retranslate(self)
         materials.register_theme_callback(self.refresh_colors)
         self.refresh_colors()

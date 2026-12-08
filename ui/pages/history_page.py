@@ -813,8 +813,6 @@ class HistoryPage(QWidget):
                 self.table.setItem(row, column, item)
             self.table.setCellWidget(row, len(values) + 1, self._build_actions(task))
         self._filter(self.filter_box.currentText())
-        from ..theme import style_controls
-        style_controls(self.table)
 
     @staticmethod
     def _is_ecommerce(task):

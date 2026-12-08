@@ -31,7 +31,6 @@ from qfluentwidgets import (
 from core.i18n import tr
 from .. import materials
 from ..responsive import WrapLayout
-from ..theme import style_controls
 from ..tokens import logical_width, px
 from . import image_async
 from .empty_state import EmptyStateWidget
@@ -1077,7 +1076,6 @@ class EcommerceTaskList(QWidget):
         self.bottom_bar.setVisible(False)
         root.addWidget(self.bottom_bar)
 
-        style_controls(self)
         _style_danger_primary(self.delete_selected_button)
         self._retranslate_tabs()
         self._render()
@@ -1467,7 +1465,6 @@ class EcommerceTaskList(QWidget):
         actions.addWidget(cancel_button)
         actions.addWidget(confirm_button)
         dialog.body_layout.addLayout(actions)
-        style_controls(dialog)
         _style_danger_primary(confirm_button)
         first.setStyleSheet('color:%s; background:transparent;' % colors['text1'])
         second.setStyleSheet('color:%s; background:transparent;' % colors['text2'])

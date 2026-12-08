@@ -14,7 +14,6 @@ from core.i18n import tr
 from .. import materials
 from ..file_actions import open_local
 from ..responsive import WrapLayout
-from ..theme import style_controls
 from ..tokens import px
 
 
@@ -159,7 +158,6 @@ class EcommerceResultCard(CardWidget):
         self.folder_button.clicked.connect(self._open_folder)
         self.regenerate_button.setParent(self)
         self.folder_button.setParent(self)
-        style_controls(self)
         self.update_record(record)
 
     @staticmethod
@@ -524,7 +522,6 @@ class EcommerceResultPanel(QWidget):
         layout.addLayout(actions)
         self.grid = _ResultGrid(spacing=px(12), card_width=90, max_columns=12)
         layout.addLayout(self.grid)
-        style_controls(self)
         self._refresh_selection()
         self.refresh_colors()
 

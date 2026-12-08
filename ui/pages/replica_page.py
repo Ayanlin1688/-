@@ -32,7 +32,6 @@ from ..components.empty_state import EmptyStateWidget
 from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import ModelComboBox, catalog_snapshot
 from ..responsive import CoalescedCall, ContentHeight, WrapLayout, scrollable_body
-from ..theme import style_controls, style_page
 from ..tokens import logical_width, px
 from .video_creation_page import QMediaContent, QMediaPlayer, _VideoPreviewWidget
 
@@ -507,7 +506,6 @@ class _ProjectCard(QFrame):
         self.prompt_summary.setProperty('studioManagedScale', True)
         self.setMinimumHeight(px(210))
         self.setMaximumHeight(px(240))
-        style_controls(self)
         self._project_id = project['id']
         self._page = page
 
@@ -1585,7 +1583,6 @@ class ReplicaPage(QWidget):
             self._image_widgets.append(frame)
         self.product_label.setText(tr('商品图（{count}/6），按顺序引用为 @图片N').format(count=len(self.product_images)))
         self.add_images_button.setEnabled(self._can_edit_inputs() and len(self.product_images) < 6)
-        style_controls(self.images_host)
         self._update_material_empty_states()
         self._update_editable()
         self._images_height.update.schedule()
@@ -1849,8 +1846,6 @@ class ReplicaPage(QWidget):
                 self.update()
 
     def refresh_appearance(self):
-        style_page(self)
-        style_controls(self)
         colors = materials.palette()
         dark = not bool(colors.get('light'))
         surface = materials.rgba(colors['surface'])

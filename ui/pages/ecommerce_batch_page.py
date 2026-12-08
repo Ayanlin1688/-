@@ -56,7 +56,6 @@ from ..components.platform_multi_select import PlatformMultiSelect
 from ..components.model_selector import ModelPickComboBox, catalog_snapshot
 from ..components.studio_dialog import safe_delete_dialog
 from ..responsive import CoalescedCall, WrapLayout
-from ..theme import style_controls
 from ..tokens import px
 
 __all__ = ['EcommerceBatchPage', 'EcommerceBatchRow', 'RatioChipGroup', 'RowImageCell']
@@ -713,6 +712,9 @@ class EcommerceBatchRow(QFrame):
 
         self.status_badge = CaptionLabel(tr('待完善'), self)
         self.status_badge.setObjectName('batchRowStatus')
+        # U9：状态徽章自带药丸样式（底色 + 描边 + 11px），由本页 refresh_colors 维护，
+        # 皮肤只打幂等标记、不覆盖其字号与配色。
+        self.status_badge.setProperty('studioSkinSkip', True)
         self.status_badge.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         status_layout = QVBoxLayout()
         status_layout.setContentsMargins(0, 0, 0, 0)
@@ -760,7 +762,6 @@ class EcommerceBatchRow(QFrame):
             self.name_edit.setText(str(product_name))
         if product_info:
             self.info_edit.setPlainText(str(product_info))
-        style_controls(self)
         self.apply_scale()
         self.refresh_state()
 
@@ -1092,7 +1093,6 @@ class EcommerceBatchPage(QWidget):
         self.thinking_enabled = bool(defaults.get('thinking', False))
         self._build_ui(defaults)
         materials.register_theme_callback(self.refresh_colors)
-        style_controls(self)
         self._refresh_colors()
         self._update_input_states()
         self._apply_metrics()

@@ -27,7 +27,6 @@ from core.api_errors import classify_connection_error
 from core.i18n import tr
 from .. import materials
 from ..responsive import WrapLayout
-from ..theme import style_controls
 from ..tokens import px
 from .studio_dialog import StudioDialog
 
@@ -410,7 +409,6 @@ class _PickerDialogBase(StudioDialog):
         actions.addWidget(self.cancel_button)
         actions.addWidget(self.confirm_button)
         self.body_layout.addLayout(actions)
-        style_controls(self)
         try:
             from core.i18n import register_retranslate
             register_retranslate(self)

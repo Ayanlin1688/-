@@ -11,7 +11,6 @@ from qfluentwidgets import (
     StrongBodyLabel, TransparentToolButton, FluentIcon as FIF, Theme,
     PlainTextEdit, SegmentedWidget,
 )
-from ..theme import style_controls, style_page
 from .model_selector import ModelComboBox, catalog_snapshot
 from core.prompt_detector import annotate_tasks
 from core.prompt_converter import convert_for_model
@@ -116,8 +115,6 @@ class MatchDialog(StudioDialog):
         self.picture_list.model().rowsMoved.connect(self._remember)
         self.model_combo.currentTextChanged.connect(self._model_changed)
         self.prompt_list.setCurrentRow(0)
-        style_page(self, opaque_window=False)
-        style_controls(self)
 
     def retranslate_ui(self):
         """语言切换时（弹窗仍打开）重翻标题、静态文案并刷新动态预览。"""

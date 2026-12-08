@@ -50,7 +50,6 @@ from ..components.studio_dialog import StudioDialog, safe_delete_dialog
 from .ecommerce_batch_page import EcommerceBatchPage
 from ..file_actions import open_local
 from ..responsive import CoalescedCall, WrapLayout
-from ..theme import style_controls, style_page
 from ..tokens import logical_width, px
 from ..widgets.status_dot import Dot
 
@@ -576,8 +575,6 @@ class EcommercePage(QWidget):
         result_root.addWidget(self.result_panel)
         self._setup_completion_footer(result_root)
         result_root.addStretch(1)
-        style_controls(self)
-        style_page(self)
         materials.register_theme_callback(self._refresh_colors)
         self._refresh_colors()
         self._refresh_conflicts()

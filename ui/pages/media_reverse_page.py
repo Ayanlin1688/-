@@ -29,7 +29,6 @@ from .. import materials
 from ..components.glass_surface import GlassSurface
 from ..components.empty_state import EmptyStateWidget
 from ..responsive import WrapLayout, scrollable_body
-from ..theme import style_controls, style_page
 from ..tokens import px
 
 _SYSTEM = (
@@ -928,8 +927,6 @@ class MediaReversePage(QWidget):
         probe.start()
 
     def refresh_appearance(self):
-        style_page(self)
-        style_controls(self)
         pal = materials.palette()
         light = bool(pal.get('light'))
         ar, ag, ab = pal['accent_rgb']
