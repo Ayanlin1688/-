@@ -185,7 +185,8 @@ class Stage5PreviewTests(unittest.TestCase):
         prompt_path.write_text(H3_PROMPT, encoding='utf-8')
         dialog = self._dialog(prompt_path)
         try:
-            dialog.resize(900, 650)
+            # U7-a：对话框标题头 42→48，补 6px 使内容区仍满足 picture_list ≥80。
+            dialog.resize(900, 656)
             self.app.processEvents()
             self.assertGreaterEqual(dialog.picture_list.height(), 80)
             self.assertGreaterEqual(dialog.prompt_preview.height(), 130)
