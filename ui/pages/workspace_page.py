@@ -154,6 +154,8 @@ class WorkspacePage(QWidget):
         # PageHeader 内部用 workspace_surface.label() 创建，保留 lightColor/darkColor
         # 颜色语义契约（test_theme_consistency）；字号 22→18 走 SHELL_FONT['title']。
         from ..shell.page_header import PageHeader
+        # U1-2：页头文字色走 PageHeader 的双色对；这里的 title_color 是历史
+        # 约定（近白标题，test_theme_consistency 锁定其 light/dark 映射）。
         self.page_header = PageHeader(title=tr('工作台'), caption=tr('集中管理生成任务、素材目录与运行状态'),
                                       title_color='#F4F5F7')
         self.title_label = self.page_header.title_label

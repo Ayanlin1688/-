@@ -253,6 +253,10 @@ class MainWindow(FluentWindow):
         from .components.brand_widgets import BrandLogo, UserAvatar
         self.brand_logo = BrandLogo(self)
         self.brand_logo.clicked.connect(lambda: self.switchTo(self.workspace_page))
+        # U1-1：窗口层旧品牌 logo 与 ShellBrandRow 重复，对象保留为隐藏业务入口
+        # （品牌回工作台），不删除、不改路由——几何 (0,0,64,68) 会压在品牌行
+        # LIN logo 上并越出窗口圆角外沿，明暗主题都可见。
+        self.brand_logo.hide()
         self.user_avatar = UserAvatar(self)
         # R2-1：旧头像几何 (0,0,64,56) 会压在 ShellBrandRow 的 LIN logo 上；
         # 对象保留为隐藏的可点击业务入口（关于弹窗），不删除，不迁路由。

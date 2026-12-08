@@ -2058,7 +2058,8 @@ class VideoCreationPage(QWidget):
             for row in rows:
                 row.refresh_colors()
         for card in self.findChildren(_VideoCard): card.refresh_colors()
-        self.caption_label.setStyleSheet('color:%s;' % _color('video_creation_muted'))
+        # U1-2：页头 caption 的色值由 PageHeader.refresh_theme() 按 palette text2
+        # 统一维护（此处旧写法是固定 muted 色，切主题不跟随）。
         self.status_badge.setFixedHeight(px(24))
         self.body_content.setStyleSheet(
             'QToolButton {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'

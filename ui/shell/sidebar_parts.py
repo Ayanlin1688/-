@@ -197,12 +197,19 @@ class ShellFlyoutTrigger(QToolButton):
         # G14 热区：折叠态浮出入口不得低于 28px（100% 缩放下实测仅 25px 宽）。
         self.setMinimumWidth(px(28))
         self.setIconSize(QSize(px(18), px(18)))
+        # U1-3：Fluent 默认给 QToolButton 铺白底，深色下图标又是近白的 text1，
+        # 合成一个白色实心方块。去底 + 去边框，只留图标本身。
+        self.setAutoRaise(True)
+        self.setStyleSheet('QToolButton{background:transparent;border:0;}')
         self.refresh_icon()
         materials.register_theme_callback(self.refresh_icon)
 
     def refresh_icon(self):
-        """图标颜色取当前 palette，主题切换即时同步；不使用硬编码色值。"""
-        color = materials.palette()['text1']
+        """图标颜色取当前 palette，主题切换即时同步；不使用硬编码色值。
+
+        U1-3：用 text2 而不是 text1——深色主题 text1 近白，与浅色底板对比不足。
+        """
+        color = materials.palette()['text2']
         self.setIcon(FIF.MENU.icon(color=color))
 
     def set_group_title(self, title: str):

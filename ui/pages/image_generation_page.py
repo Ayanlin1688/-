@@ -1127,7 +1127,9 @@ class ImageGenerationPage(QWidget):
         self.cta_card.update()
         self.reference_drop_strip.refresh_colors()
         self.reference_grid.refresh_colors()
-        for label in (self.caption_label, self.quick_caption, self.reference_note):
+        # U1-2：页头 caption 的色值由 PageHeader.refresh_theme() 统一按 palette
+        # text2 维护，页面级固定色会覆盖它（深色下不可见），故不在此重刷。
+        for label in (self.quick_caption, self.reference_note):
             label.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('image_generation_hint'))
         self.cta_hint.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('navigation_selected_text'))
         self._refresh_submit_style()
