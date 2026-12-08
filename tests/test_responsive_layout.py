@@ -78,7 +78,11 @@ class ResponsiveLayoutTests(unittest.TestCase):
             occupied.append(rect)
 
     def assert_reachable(self, area, widget):
-        area.ensureWidgetVisible(widget, 0, 0)
+        # Qt 的 ensureWidgetVisible 把目标控件「中心贴视口底边」：U7-c 行高
+        # 32→38 后最后一行中心正好落在底边外 1px（实测 value=773 / center=733
+        # / viewport 733）。给 4px 垂直余量即可稳过，用户手动滚到底（max）时
+        # 该行 center=325 本来就完整可见，产品侧无缺陷。
+        area.ensureWidgetVisible(widget, 0, px(4))
         # Fluent scroll areas may animate ensureWidgetVisible; poll briefly.
         for _ in range(20):
             QTest.qWait(30)
