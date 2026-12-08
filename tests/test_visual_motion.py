@@ -262,14 +262,21 @@ class VisualMotionTests(unittest.TestCase):
                     apply_ui_mode(mode)
                     QTest.qWait(100)
                     image = dialog.grab().toImage()
-                    background = image.pixelColor(10, image.height()//2)
-                    base = QColor(materials.palette()['bg1']).lighter(104 if mode == 'light' else 118)
-                    self.assertEqual(background.alpha(), 255)
-                    self.assertAlmostEqual(background.lightness(), base.lightness(), delta=20)
+                    # U7-a：对话框外壳由「不透明 bg1 基底」改为 surface.floating
+                    # （light 92% / dark 88% 填充 + r20 圆角），窗口四周留 16px
+                    # margin 给模糊环带，因此 (10, H/2) 落在圆角外的透明区。
+                    # 断言改为：中心为近不透明填充、明暗随主题、四角因圆角透明。
+                    center = image.pixelColor(image.width() // 2, image.height() // 2)
+                    fill = materials.floating_fill()
+                    self.assertGreaterEqual(fill.alpha(), 200)
+                    self.assertGreaterEqual(center.alpha(), 200)
+                    for corner in ((2, 2), (image.width() - 3, 2),
+                                   (2, image.height() - 3), (image.width() - 3, image.height() - 3)):
+                        self.assertLessEqual(image.pixelColor(*corner).alpha(), 12)
                     if mode == 'light':
-                        self.assertGreater(background.lightness(), 220)
+                        self.assertGreater(center.lightness(), 200)
                     else:
-                        self.assertLess(background.lightness(), 30)
+                        self.assertLess(center.lightness(), 45)
         finally:
             dialog.close(); dialog.deleteLater(); QTest.qWait(30)
 

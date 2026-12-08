@@ -104,7 +104,8 @@ class AuditP1SmokeTests(unittest.TestCase):
             self.assertTrue(log.clear_button.toolTip())
             for button in (log.export_button, log.clear_button):
                 self.assertEqual(button.width(), px(28))
-                self.assertEqual(button.height(), px(24))
+                # U8：图标键热区 28×24 → 28×28（≥28 触达目标）。
+                self.assertEqual(button.height(), px(28))
                 self.assertTrue(button.isEnabled())
                 self.assertTrue(button.visibleRegion().contains(button.rect()))
         finally:
