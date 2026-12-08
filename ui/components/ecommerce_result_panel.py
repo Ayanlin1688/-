@@ -230,7 +230,11 @@ class EcommerceResultCard(CardWidget):
         bar = px(22)
         self.thumbnail.setGeometry(2, 2, max(1, width - 4), max(1, height - 4))
         self.badge_label.hide()
-        self.badge_label.setGeometry(px(4), px(3), px(34), px(22))
+        # U7-c 徽章统一 20 高：宽度按文字自适应，最小 20（改前为 34×22 定尺）
+        self.badge_label.setFixedHeight(px(20))
+        self.badge_label.setMinimumWidth(px(20))
+        self.badge_label.setGeometry(
+            px(4), px(3), max(px(20), self.badge_label.sizeHint().width()), px(20))
         self.status_label.setGeometry(1, max(0, height - bar - 1), max(1, width - 2), bar)
         self.status_label.setAlignment(Qt.AlignCenter)
         self.size_label.setGeometry(px(4), max(0, height - bar * 2), max(1, width - px(8)), bar)
@@ -260,6 +264,17 @@ class EcommerceResultCard(CardWidget):
         self._place_content()
         self._render_thumbnail()
         super().leaveEvent(event)
+
+    # U7-c 数据面板底统一 surface.card：数据卡（缩略图格）跟随主题 token，
+    # 不再沿用库内 white@13/21/8 的固定微染（多主题下与页面底不同族）。
+    def _normalBackgroundColor(self):
+        return materials.surface_fill()
+
+    def _hoverBackgroundColor(self):
+        return materials.surface_fill(1)
+
+    def _pressedBackgroundColor(self):
+        return materials.surface_fill(2)
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -430,7 +445,9 @@ class EcommerceResultCard(CardWidget):
         status_color = colors['success'] if status == 'succeeded' else (
             colors['error'] if status == 'failed' else colors['accent'])
         self.badge_label.setStyleSheet('color: %s;' % colors['text1'])
-        self.status_label.setStyleSheet('color:%s;background:%s;border-radius:%dpx;' % (status_color, materials.ecommerce_color('single_card'), px(4)))
+        # U7-c 面板底色统一：状态胶囊底改走 surface.card token（原 ecommerce 'single_card'）
+        self.status_label.setStyleSheet('color:%s;background:%s;border-radius:%dpx;' % (
+            status_color, materials.rgba(tuple(materials.surface_fill().getRgb())), px(4)))
         self.setStyleSheet('EcommerceResultCard {border:2px solid %s;border-radius:%dpx;}' % (status_color, px(8)))
         self.size_label.setStyleSheet('color: %s;' % colors['text2'])
         self.error_label.setStyleSheet('color: %s;' % colors['error'])

@@ -14,6 +14,7 @@ from core.i18n import tr
 from core.task_manager import STATUS_TEXT, ACTIVE
 from ..components.custom_widgets import ProgressBar, PushButton
 from ..materials import MONITOR, register_theme_callback, is_light
+from ..tokens import px
 from .workspace_surface import BreathingDot, label, style_button, BLUE
 from ..responsive import WrapLayout
 
@@ -100,7 +101,8 @@ class TaskMonitorBar(QFrame):
         self.details_button = style_button(PushButton(FIF.INFO, tr('详情')))
         self.resolve_button = style_button(PushButton(FIF.INFO, tr('处理待确认')))
         for button in (self.skip_button, self.details_button, self.resolve_button):
-            button.setFixedHeight(30)
+            # U7-c 数据行高 38（条内操作行；热区仍 ≥28，U8 口径不变）
+            button.setFixedHeight(px(38))
         self.skip_button.setEnabled(False)
         self.skip_button.setToolTip(tr('当前没有可跳过的运行中任务'))
         self.skip_button.clicked.connect(self.skip_clicked)
@@ -119,20 +121,25 @@ class TaskMonitorBar(QFrame):
             light = is_light()
         except Exception:
             light = False
-        from ..materials import palette
+        from ..materials import palette, rgba, surface_fill
         from ..tokens import RADIUS
         th = palette()
         ar, ag, ab = th['accent_rgb']
+        ir, ig, ib = th['ink']
         r_box = RADIUS['container']
         r_ctrl = RADIUS['control']
-        if light:
-            self.setStyleSheet(
-                f'#taskMonitorBar{{background:rgba({ar},{ag},{ab},.07); border:1px solid rgba({ar},{ag},{ab},.22); border-radius:{r_box}px;}}'
-                f'QLabel#monitorChip{{background:rgba(15,26,52,.05); border:1px solid rgba(15,26,52,.12); border-radius:{r_ctrl}px; padding:2px 8px;}}')
-        else:
-            self.setStyleSheet(
-                f'#taskMonitorBar{{background:rgba({ar},{ag},{ab},.10); border:1px solid rgba({ar},{ag},{ab},.30); border-radius:{r_box}px;}}'
-                f'QLabel#monitorChip{{background:rgba(255,255,255,.05); border:1px solid rgba(255,255,255,.16); border-radius:{r_ctrl}px; padding:2px 8px;}}')
+        # U7-c 面板底色统一：监看带是「次级条」不是卡片，取 surface.card 的 subtle 档
+        # （alpha = max(24, surface_alpha//3)，与 U2 分段按钮同口径；零硬编码色值）。
+        fill = surface_fill()
+        subtle = rgba((fill.red(), fill.green(), fill.blue()), max(24, fill.alpha() // 3))
+        hover = '0.22' if light else '0.30'
+        chip_fill = rgba((ir, ig, ib), '0.05')
+        chip_line = rgba((ir, ig, ib), '0.12' if light else '0.16')
+        self.setStyleSheet(
+            f'#taskMonitorBar{{background:{subtle}; border:1px solid rgba({ar},{ag},{ab},{hover}); '
+            f'border-radius:{r_box}px;}}'
+            f'QLabel#monitorChip{{background:{chip_fill}; border:1px solid {chip_line}; '
+            f'border-radius:{r_ctrl}px; padding:2px 8px;}}')
 
     def _refresh_style(self):
         try:

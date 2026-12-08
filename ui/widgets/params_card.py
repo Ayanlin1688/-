@@ -9,7 +9,7 @@ from ..components.model_options import apply_model_options
 from ..components.model_selector import ModelComboBox, catalog_snapshot
 from core.model_parameters import MODELS, H3, h3_size, model_options
 from core.i18n import tr
-from ..tokens import MOTION
+from ..tokens import MOTION, px
 from ..motion import reduced_motion
 from ..responsive import WrapLayout
 
@@ -50,7 +50,8 @@ class ParamsCard(QWidget):
             control.setMinimumWidth(150)
             control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             if not isinstance(control, SwitchButton):
-                control.setFixedHeight(32)
+                # U7-c 数据行高 38（参数行控件，改前 32）
+                control.setFixedHeight(px(38))
             field = QWidget(); field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             field_layout = QVBoxLayout(field); field_layout.setContentsMargins(0, 0, 0, 0); field_layout.setSpacing(6)
             caption = CaptionLabel(tr(key))
@@ -74,13 +75,16 @@ class ParamsCard(QWidget):
         self.retries = SpinBox(); self.retries.setRange(0, 20); self.retries.setValue(workspace["max_retries"])
         self.threshold = SpinBox(); self.threshold.setRange(1, 100); self.threshold.setValue(workspace["skip_threshold"])
         self.seed = LineEdit(); self.seed.setText(workspace["seed"]); self.seed.setPlaceholderText(tr("留空则随机"))
+        # U7-c 数据行高 38（随机种子输入行，与其余参数行同口径）
+        self.seed.setFixedHeight(px(38))
         self._advanced_captions = []
         advanced_fields = [("生成音频", self.audio), ("轮询间隔（秒）", self.poll), ("最大重试次数", self.retries), ("模型连续失败阈值", self.threshold)]
         for key, control in advanced_fields:
             control.setMinimumWidth(150)
             control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             if not isinstance(control, SwitchButton):
-                control.setFixedHeight(32)
+                # U7-c 数据行高 38（参数行控件，改前 32）
+                control.setFixedHeight(px(38))
             field = QWidget(); field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             field_layout = QVBoxLayout(field); field_layout.setContentsMargins(0, 0, 0, 0); field_layout.setSpacing(6)
             caption = CaptionLabel(tr(key))

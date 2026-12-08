@@ -168,14 +168,17 @@ class _SubmissionCell(QFrame):
         self._layout.addWidget(self.thumbnail, 1)
         self.status_label = _label(parent=self)
         self.status_label.setAlignment(Qt.AlignCenter)
-        self.status_label.setMinimumHeight(px(58))
+        # U7-c 数据行高 38（单行状态文案；改前 58 为双倍行高）
+        self.status_label.setMinimumHeight(px(38))
         self._layout.addWidget(self.status_label, 1)
         self.retry_button = PushButton(self)
         self.retry_button.setFixedHeight(px(24))
         self.retry_button.clicked.connect(self._retry)
         self._layout.addWidget(self.retry_button, 0, Qt.AlignCenter)
         self.badge_label = _label(11, parent=self)
-        self.badge_label.setFixedHeight(px(16))
+        # U7-c 徽章统一 20 高 / 最小 20 宽（改前 16 高）
+        self.badge_label.setFixedHeight(px(20))
+        self.badge_label.setMinimumWidth(px(20))
         self.badge_label.setAlignment(Qt.AlignCenter)
         self._layout.addWidget(self.badge_label)
         self.update_record(record, index)
@@ -243,10 +246,12 @@ class _SubmissionCell(QFrame):
     def refresh_interface_scale(self):
         self._layout.setContentsMargins(px(8), px(8), px(8), px(8))
         self._layout.setSpacing(px(4))
-        self.status_label.setMinimumHeight(px(58))
+        # U7-c 数据行高 38 / 徽章统一 20 高
+        self.status_label.setMinimumHeight(px(38))
         self.thumbnail.setMinimumHeight(px(72))
         self.retry_button.setFixedHeight(px(24))
-        self.badge_label.setFixedHeight(px(16))
+        self.badge_label.setFixedHeight(px(20))
+        self.badge_label.setMinimumWidth(px(20))
         for label, size in ((self.number_label, 12), (self.status_label, 12),
                             (self.thumbnail, 12), (self.badge_label, 11)):
             font = label.font()
@@ -282,7 +287,8 @@ class EcommerceSubmissionView(QFrame):
         self.progress_label = _label(parent=self)
         self.progress_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.cancel_button = PushButton(self)
-        self.cancel_button.setFixedHeight(px(40))
+        # U7-c 头部操作行高 38（热区仍 ≥28，U8 口径不变）
+        self.cancel_button.setFixedHeight(px(38))
         self.cancel_button.setStyleSheet('border-radius:%dpx;' % px(8))
         self.cancel_button.clicked.connect(self.cancel_requested)
         header.addWidget(self.title_label)
@@ -581,10 +587,12 @@ class EcommerceSubmissionView(QFrame):
                 cell.retranslate_ui()
 
     def refresh_colors(self):
+        # U7-c 面板底色统一：容器底/描边改走 surface.card（surface_fill / surface_border），
+        # 原 ecommerce 'single_card' 在默认 dark/light 下 RGB 相同，多主题下才跟随调色板。
         self.setStyleSheet('QFrame#ecommerceSubmissionView { background:%s; '
                           'border:1px solid %s; border-radius:%dpx; }' % (
-                              materials.ecommerce_color('single_card'),
-                              materials.ecommerce_color('single_card_border'), px(12)))
+                              materials.rgba(tuple(materials.surface_fill().getRgb())),
+                              materials.rgba(tuple(materials.surface_border().getRgb())), px(12)))
         self.title_label.setStyleSheet('color:%s; background:transparent;' % materials.text_color(1))
         self.progress_label.setStyleSheet('color:%s; background:transparent;' % materials.text_color(2))
         for cell in self.cells.values():
@@ -596,7 +604,8 @@ class EcommerceSubmissionView(QFrame):
         self._layout.setContentsMargins(px(20), px(20), px(20), px(20))
         self._layout.setSpacing(px(16))
         self.grid_layout.setSpacing(px(10))
-        self.cancel_button.setFixedHeight(px(40))
+        # U7-c 头部操作行高 38
+        self.cancel_button.setFixedHeight(px(38))
         self.cancel_button.setStyleSheet('border-radius:%dpx;' % px(8))
         for label, size in ((self.title_label, 13), (self.progress_label, 12)):
             font = label.font()

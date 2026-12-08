@@ -289,8 +289,9 @@ class EcommerceAnalysisView(QFrame):
         self.reasoning_placeholder.setVisible(not bool(text))
         # Keep the section at its content height; a preferred child otherwise lets
         # the outer card stretch the reasoning area into a large blank block.
-        self._fit_editor_height(self.reasoning_edit, 36, 150, text)
-        self.reasoning_body.setMaximumHeight(px(150 if text else 36))
+        # U7-c 数据行高 38：单行思考行/提示占位行原来 36
+        self._fit_editor_height(self.reasoning_edit, 38, 150, text)
+        self.reasoning_body.setMaximumHeight(px(150 if text else 38))
         self._render_reasoning_placeholder()
         self._scroll_reasoning_to_bottom()
         QTimer.singleShot(0, self._scroll_reasoning_to_bottom)
@@ -326,8 +327,9 @@ class EcommerceAnalysisView(QFrame):
 
     def _fit_visible_editors(self):
         reasoning = '\n'.join(self._reasoning_chunks)[-MAX_REASONING_TEXT:]
-        self._fit_editor_height(self.reasoning_edit, 36, 150, reasoning)
-        self.reasoning_body.setMaximumHeight(px(150 if reasoning else 36))
+        # U7-c 数据行高 38（与状态行同口径）
+        self._fit_editor_height(self.reasoning_edit, 38, 150, reasoning)
+        self.reasoning_body.setMaximumHeight(px(150 if reasoning else 38))
         self._fit_editor_height(self.prompt_edit, 48, 220)
         self._fit_editor_height(self.raw_edit, 48, 180)
 
@@ -411,12 +413,13 @@ class EcommerceAnalysisView(QFrame):
         self.status_layout.setSpacing(px(3))
         self.status_header.setSpacing(px(8))
         self.status_dot.setFixedSize(px(10), px(10))
-        self.reasoning_placeholder.setMinimumHeight(px(36))
+        # U7-c 数据行高 38（思考占位行 / 思考编辑区单行最小高）
+        self.reasoning_placeholder.setMinimumHeight(px(38))
         self.status_card.setMaximumHeight(px(320))
-        self.reasoning_body.setMaximumHeight(px(150 if self._reasoning_chunks else 36))
-        self.reasoning_edit.setMinimumHeight(px(36))
+        self.reasoning_body.setMaximumHeight(px(150 if self._reasoning_chunks else 38))
+        self.reasoning_edit.setMinimumHeight(px(38))
         self.prompt_edit.setMinimumHeight(px(48))
-        self.reasoning_edit.setMinimumHeight(px(36))
+        self.reasoning_edit.setMinimumHeight(px(38))
         self.raw_edit.setMinimumHeight(px(48))
         self._fit_visible_editors()
         for widget in (self.reasoning_title, self.prompt_title, self.reasoning_placeholder,
@@ -429,7 +432,8 @@ class EcommerceAnalysisView(QFrame):
             font.setPixelSize(px(13 if widget in (self.reasoning_title, self.prompt_title,
                                                   self.raw_title, self.status_label) else 12))
             widget.setFont(font)
-        self.retry_button.setFixedHeight(px(30))
+        # U7-c 操作行高 38（热区仍 ≥28，U8 口径不变）
+        self.retry_button.setFixedHeight(px(38))
         for toggle in (self.reasoning_toggle, self.prompt_toggle, self.raw_toggle):
             toggle.setFixedSize(px(28), px(28))
         self.prompt_expand_button.setMinimumHeight(px(28))
@@ -441,10 +445,11 @@ class EcommerceAnalysisView(QFrame):
         QTimer.singleShot(0, self._fit_visible_editors)
 
     def refresh_colors(self):
+        # U7-c 面板底色统一：容器底/描边改走 surface.card token（原 ecommerce 'single_card'）
         self.setStyleSheet(
             'QFrame#ecommerceAnalysisView {background: %s; border: 1px solid %s; border-radius: %dpx;}'
-            % (materials.ecommerce_color('single_card'),
-               materials.ecommerce_color('single_card_border'), px(12)))
+            % (materials.rgba(tuple(materials.surface_fill().getRgb())),
+               materials.rgba(tuple(materials.surface_border().getRgb())), px(12)))
         for label in (self.reasoning_title, self.prompt_title, self.raw_title):
             label.setStyleSheet('background: transparent; color: %s;' % materials.text_color(1))
         self.reasoning_placeholder.setStyleSheet('background: transparent; color: %s;' % materials.text_color(3))

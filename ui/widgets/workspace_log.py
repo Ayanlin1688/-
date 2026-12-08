@@ -155,26 +155,20 @@ class WorkspaceLog(LogDrawer):
 
     def _apply_mode_style(self):
         try:
-            from ..materials import is_light, palette, rgba
+            from ..materials import palette, rgba, surface_border, surface_fill
             from ..tokens import RADIUS
             th = palette()
             r_box = RADIUS['container']
-            border = rgba(th['border'])
-            if is_light():
-                surface = th['surface']
-                alpha = (surface[3] / 255.0) if isinstance(surface, (tuple, list)) and len(surface) == 4 else 0.66
-                self.setStyleSheet(
-                    f'#workspaceLog {{background:rgba(255,255,255,{alpha:.2f}); border:1px solid {border}; '
-                    f'border-top-left-radius:{r_box}px; border-top-right-radius:{r_box}px;}}'
-                )
-                self.browser.setStyleSheet(f'TextBrowser {{background:transparent; border:0; color:{th["text1"]}; font-family:"Cascadia Mono","Consolas"; font-size:13px;}}')
-            else:
-                c = QColor(th['bg2'])
-                self.setStyleSheet(
-                    f'#workspaceLog {{background:rgba({c.red()},{c.green()},{c.blue()},0.55); border:1px solid {border}; '
-                    f'border-top-left-radius:{r_box}px; border-top-right-radius:{r_box}px;}}'
-                )
-                self.browser.setStyleSheet(f'TextBrowser {{background:transparent; border:0; color:{th["text1"]}; font-family:"Cascadia Mono","Consolas"; font-size:13px;}}')
+            # U7-c 面板底色统一：日志面底合并为 surface.card token
+            # （原 light 分支逐位透传 surface alpha、dark 分支 bg2@55%，两条分支口径不同）。
+            fill = surface_fill()
+            background = rgba(tuple(fill.getRgb()))
+            border = rgba(tuple(surface_border().getRgb()))
+            self.setStyleSheet(
+                f'#workspaceLog {{background:{background}; border:1px solid {border}; '
+                f'border-top-left-radius:{r_box}px; border-top-right-radius:{r_box}px;}}'
+            )
+            self.browser.setStyleSheet(f'TextBrowser {{background:transparent; border:0; color:{th["text1"]}; font-family:"Cascadia Mono","Consolas"; font-size:13px;}}')
             try:
                 self.filter_box._apply()
             except Exception:
