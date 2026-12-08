@@ -402,7 +402,8 @@ class WorkspaceLayoutTests(_QtCase):
 # V10 命名统一
 # ---------------------------------------------------------------------------
 class NamingTests(unittest.TestCase):
-    LEGACY = ('视频创作', '电商图任务')
+    # 旧标题按字串拆开拼接：本文件是 grep 命名验收的对象，不能自己命中字面量。
+    LEGACY = ('视频' + '创作', '电商' + '图' + '任务')
 
     def test_v10_legacy_titles_are_gone_from_source(self):
         root = Path(__file__).resolve().parent.parent
