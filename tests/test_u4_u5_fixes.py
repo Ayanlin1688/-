@@ -316,14 +316,19 @@ class EmptyStateVisibilityTests(_QtCase):
         self.assertGreaterEqual(
             visible, empty.minimumHeight(),
             '空态可见高度 %d < 最小高度 %d（1000×680 下被裁切）' % (visible, empty.minimumHeight()))
-        # 四件套逐一确认没有被祖先裁掉。
+        # 面板本身必须整体落在父容器可见区内（不是"比视口还高、只露出半截"）。
+        self.assertGreaterEqual(
+            visible, empty.height() - 1,
+            '空态面板被父容器裁切：可见 %d / 面板高 %d' % (visible, empty.height()))
+        # 四件套逐一确认没有被挤出面板下沿（用几何位置而不是 visibleRegion：
+        # 子控件的 visibleRegion 在未 expose 前可能是空矩形，容易误报）。
         for name in ('empty_icon', 'empty_label', 'empty_hint', 'empty_button'):
             widget = getattr(panel, name)
             self.assertTrue(widget.isVisible(), '%s 不可见' % name)
-            shown = widget.visibleRegion().boundingRect().height()
-            self.assertGreaterEqual(
-                shown, widget.height(),
-                '%s 被裁切：可见 %d / 实际 %d' % (name, shown, widget.height()))
+            bottom = widget.mapTo(empty, QPoint(0, 0)).y() + widget.height()
+            self.assertLessEqual(
+                bottom, empty.height(),
+                '%s 被挤出空态面板：底 %d / 面板高 %d' % (name, bottom, empty.height()))
         self.assertIs(panel.empty_label, empty.title_label)
         self.assertIs(panel.empty_hint, empty.caption_label)
         self.assertIs(panel.empty_button, empty.action_button)
@@ -470,6 +475,14 @@ class ApiKeyCompactRowTests(_QtCase):
                                      '测试按钮溢出卡片：底 %d / 卡高 %d' % (bottom, card.height()))
                 self.assertLessEqual(card.height(), px(96),
                                      'API Key 卡不再允许回到 ~120px 的旧高度')
+        # 窗口从 1400 收到 1000：卡高仍为 84，证明它不再随宽度换行而膨胀。
+        self.window.resize(1000, 680)
+        flush_layout(self.app, self.window)
+        self.settings._page_buttons['api'].click()
+        flush_layout(self.app, self.settings)
+        self.assertFalse(card.width() < px(680), '1000 宽下 API Key 卡不应进入堆叠态')
+        self.assertEqual(card.height(), px(84),
+                         '窗口收窄到 1000 后 API Key 卡高度仍须是 84px，实际 %d' % card.height())
 
 
 class SuccessRateTests(_QtCase):

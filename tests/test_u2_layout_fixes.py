@@ -385,7 +385,32 @@ class WorkspaceLayoutTests(_QtCase):
         panel = self.page.queue_panel
         panel.empty_panel.setVisible(True)
         flush_layout(self.app, self.page)
-        self.assertGreaterEqual(panel.empty_panel.minimumHeight(), px(230))
+        # U4-3：最小高度 230 → 220（本轮工单值；实测 220 仍不裁切）。
+        self.assertGreaterEqual(panel.empty_panel.minimumHeight(), px(220))
+        # U4-3 加硬①：1000×680 下滚动到空态后，空态面板必须整体落在父容器可见区内
+        # （visibleRegion 高度等于自身高度，说明没被任何祖先裁掉）。
+        self.window.resize(1000, 680)
+        flush_layout(self.app, self.window)
+        scroll = self.page.body_scroll
+        content = scroll.widget()
+        scroll.verticalScrollBar().setValue(
+            panel.empty_panel.mapTo(content, QPoint(0, 0)).y())
+        flush_layout(self.app, self.window)
+        self.app.processEvents()
+        empty = panel.empty_panel
+        visible = empty.visibleRegion().boundingRect().height()
+        self.assertGreaterEqual(
+            visible, empty.height() - 1,
+            '1000×680 下空态面板被父容器裁切：可见 %d / 面板高 %d' % (visible, empty.height()))
+        # U4-3 加硬②：四件套逐件证明没有被挤出面板下沿。
+        for name, widget in (('empty_icon', panel.empty_icon),
+                             ('empty_label', panel.empty_label),
+                             ('empty_hint', panel.empty_hint),
+                             ('empty_button', panel.empty_button)):
+            bottom = widget.mapTo(empty, QPoint(0, 0)).y() + widget.height()
+            self.assertLessEqual(
+                bottom, empty.height(),
+                '%s 被挤出空态面板：底 %d / 面板高 %d' % (name, bottom, empty.height()))
         title = panel.empty_label
         title_bottom = title.mapTo(panel.empty_panel, QPoint(0, 0)).y() + title.height()
         self.assertLessEqual(

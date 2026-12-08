@@ -397,6 +397,10 @@ class WorkspaceTaskTable(TaskQueuePanel):
         self.empty_panel._layout.setContentsMargins(px(20), px(12), px(20), px(12))
         self.empty_panel._layout.setSpacing(px(8))
         self.empty_panel.setMinimumHeight(px(220))
+        # 空态面板不再拉伸填满队列区：内容按自身高度（≈220）成块，剩余空间留在
+        # 卡片下方，这样滚动到空态时整个面板都落在父容器可见区内（visibleRegion
+        # 等于自身高度），不会出现"面板比视口还高、只露出半截图标"的观感。
+        self.empty_panel.setMaximumHeight(px(240))
         # 旧属性别名保留，既有测试与业务引用无需改动。
         self.empty_icon = self.empty_panel.icon_widget
         self.empty_label = self.empty_panel.title_label
@@ -404,6 +408,9 @@ class WorkspaceTaskTable(TaskQueuePanel):
         self.empty_button = self.empty_panel.action_button
         self.empty_panel.setVisible(False)
         root.addWidget(self.empty_panel, 1)
+        # 上限 240 + 顶部对齐：空态成块贴在队列区顶部，剩余高度留白，
+        # 面板高度不再随窗口拉长（滚动到空态时 visibleRegion 等于自身高度）。
+        root.setAlignment(self.empty_panel, Qt.AlignTop)
         # Column geometry should settle within the layout test window while
         # still coalescing a resize burst.  Keep the longer debounce for
         # page-level reflows, but use the lower end of the 60–120 ms range
