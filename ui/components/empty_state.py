@@ -42,9 +42,14 @@ class EmptyStateWidget(QWidget):
         self.caption_label.setAlignment(Qt.AlignCenter)
         self.caption_label.setWordWrap(True)
 
-        self.action_button = PushButton(action, self)
-        self.action_button.setObjectName('emptyStateAction')
-        self.action_button.setMinimumHeight(px(32))
+        if isinstance(action, QWidget):
+            self.action_button = action
+            self.action_button.setParent(self)
+            self.action_button.setMinimumHeight(max(self.action_button.minimumHeight(), px(32)))
+        else:
+            self.action_button = PushButton(action, self)
+            self.action_button.setObjectName('emptyStateAction')
+            self.action_button.setMinimumHeight(px(32))
         if action_slot is not None:
             self.action_button.clicked.connect(action_slot)
         self.clicked = self.action_button.clicked
@@ -79,7 +84,7 @@ class EmptyStateWidget(QWidget):
     def refresh_interface_scale(self):
         if isinstance(self.icon_widget, IconWidget):
             self.icon_widget.setFixedSize(px(self._icon_size), px(self._icon_size))
-        self.action_button.setMinimumHeight(px(32))
+        self.action_button.setMinimumHeight(max(self.action_button.minimumHeight(), px(32)))
 
     def refresh_colors(self):
         colors = materials.palette()

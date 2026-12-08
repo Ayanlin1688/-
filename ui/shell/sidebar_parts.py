@@ -13,6 +13,7 @@ from PyQt5.QtWidgets import (
     QWidget, QFrame, QToolButton, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
     QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
 )
+from qfluentwidgets import FluentIcon as FIF
 
 from core.i18n import tr
 from .. import materials
@@ -184,13 +185,35 @@ class ShellFlyoutTrigger(QToolButton):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setText('⋯')
+        # R2-2：图标入口必须有语义与可见图形，避免折叠态出现无图标空白方框。
+        self.setText('')
+        self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.setAccessibleName(tr('展开分组菜单'))
+        self.setToolTip(tr('展开分组菜单'))
+        self._group_title = ''
         self.setFixedHeight(px(SHELL_WIDTH['group_header']))
         # G14 热区：折叠态浮出入口不得低于 28px（100% 缩放下实测仅 25px 宽）。
         self.setMinimumWidth(px(28))
+        self.setIconSize(QSize(px(18), px(18)))
+        self.refresh_icon()
+        materials.register_theme_callback(self.refresh_icon)
+
+    def refresh_icon(self):
+        """图标颜色取当前 palette，主题切换即时同步；不使用硬编码色值。"""
+        color = materials.palette()['text1']
+        self.setIcon(FIF.MENU.icon(color=color))
+
+    def set_group_title(self, title: str):
+        """分组标题进入无障碍名称，便于屏幕阅读器区分多个浮出入口。"""
+        self._group_title = title or ''
+        self.retranslate_ui()
+
+    def retranslate_ui(self):
+        name = tr('展开分组菜单') + self._group_title
+        self.setAccessibleName(name)
+        self.setToolTip(name)
 
     def enterEvent(self, event):
         self.entered.emit()

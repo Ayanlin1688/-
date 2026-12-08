@@ -13,6 +13,7 @@ from .task_queue_panel import TaskQueuePanel, FILTER_KEYS
 from .workspace_surface import WorkspaceCard, BreathingDot, ReferenceStrip, label, style_button, BLUE, GREEN, RED, YELLOW, MUTED
 from ..motion import Shimmer
 from .. import materials
+from ..components.empty_state import EmptyStateWidget
 from ..tokens import px
 from ..responsive import CoalescedCall, WrapLayout
 
@@ -380,19 +381,26 @@ class WorkspaceTaskTable(TaskQueuePanel):
         self.table_scroll.verticalScrollBar().setStyleSheet(_thin_scrollbar_style())
         self.table_scroll.setWidget(self.surface)
         root.addWidget(self.table_scroll,1)
-        # 空状态：卡片内居中引导（图标 + 主文案 + 提示 + 选择目录按钮）。
-        self.empty_panel=QWidget(); ep=QVBoxLayout(self.empty_panel); ep.setContentsMargins(24,14,24,50); ep.setSpacing(10); ep.setAlignment(Qt.AlignCenter)
-        icon_row=QHBoxLayout(); icon_row.addStretch(1)
-        self.empty_icon=IconWidget(FIF.FOLDER, self.empty_panel); self.empty_icon.setFixedSize(48,48); icon_row.addWidget(self.empty_icon)
-        icon_row.addStretch(1); ep.addLayout(icon_row)
-        self.empty_label=label(tr('暂无任务'),15,'#C7CCD6',True); self.empty_label.setAlignment(Qt.AlignCenter); ep.addWidget(self.empty_label)
-        self.empty_hint=label(tr('选择分镜提示词目录后会自动扫描并匹配参考图'),12); self.empty_hint.setAlignment(Qt.AlignCenter); ep.addWidget(self.empty_hint)
-        button_row=QHBoxLayout(); button_row.addStretch(1)
-        self.empty_button=style_button(PrimaryPushButton(FIF.FOLDER,tr('选择目录')), primary=True); self.empty_button.setFixedHeight(32); self.empty_button.clicked.connect(lambda *_: self.select_prompts_requested.emit()); button_row.addWidget(self.empty_button)
-        button_row.addStretch(1); ep.addLayout(button_row)
+        # 空状态：统一走 EmptyStateWidget（图标 + 主文案 + 提示 + ≥32px 主操作）。
+        empty_action = style_button(PrimaryPushButton(FIF.FOLDER, tr('选择目录')), primary=True)
+        empty_action.setObjectName('workspaceTaskEmptyAction')
+        self.empty_panel = EmptyStateWidget(
+            icon=FIF.FOLDER,
+            title=tr('暂无任务'),
+            caption=tr('选择分镜提示词目录后会自动扫描并匹配参考图'),
+            action=empty_action,
+            parent=self, icon_size=48,
+            action_slot=lambda *_: self.select_prompts_requested.emit())
+        self.empty_panel.setObjectName('workspaceTaskEmptyPanel')
+        self.empty_panel._layout.setContentsMargins(px(24), px(14), px(24), px(50))
+        self.empty_panel._layout.setSpacing(px(10))
+        # 旧属性别名保留，既有测试与业务引用无需改动。
+        self.empty_icon = self.empty_panel.icon_widget
+        self.empty_label = self.empty_panel.title_label
+        self.empty_hint = self.empty_panel.caption_label
+        self.empty_button = self.empty_panel.action_button
         self.empty_panel.setVisible(False)
-        self.empty_hint.setWordWrap(True)
-        root.addWidget(self.empty_panel,1)
+        root.addWidget(self.empty_panel, 1)
         # Column geometry should settle within the layout test window while
         # still coalescing a resize burst.  Keep the longer debounce for
         # page-level reflows, but use the lower end of the 60–120 ms range
@@ -417,9 +425,8 @@ class WorkspaceTaskTable(TaskQueuePanel):
             self.match_button.setText(tr('匹配详情'))
             self.cancel_button.setText(tr('取消全部'))
             self.more_button.setText(tr('更多操作'))
-            self.empty_label.setText(tr('暂无任务'))
-            self.empty_hint.setText(tr('选择分镜提示词目录后会自动扫描并匹配参考图'))
-            self.empty_button.setText(tr('选择目录'))
+            self.empty_panel.set_texts(
+                tr('暂无任务'), tr('选择分镜提示词目录后会自动扫描并匹配参考图'), tr('选择目录'))
             self.count_label.setText(f'{len(self._tasks)} {tr("个任务")}')
             self._update_product_summary(self._tasks)
             for position, task in enumerate(self._tasks):

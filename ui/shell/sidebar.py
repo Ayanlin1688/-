@@ -430,17 +430,21 @@ class ShellSideBar(QWidget):
             except RuntimeError:
                 continue
 
+    def _sync_flyout_triggers(self):
+        """R2-2：仅折叠态且组内 >=2 项时暴露浮出入口。"""
+        for title, trigger in self._group_triggers.items():
+            trigger.setVisible(not self._expanded and len(self._group_items.get(title, ())) >= 2)
+
     # ---- 构建 ----
     def add_group(self, title: str):
         """分组标题 + 可动画子项容器；返回标题句柄供 add_item(group=...) 归属。"""
         trigger = ShellFlyoutTrigger(self._rows)
         trigger.setObjectName('shellFlyoutTrigger_' + title)
-        trigger.setAccessibleName(title)
+        # R2-2：单项目分组不暴露浮出入口；名称保留分组标题以便检索，同时说明用途。
+        trigger.set_group_title(title)
         trigger.clicked.connect(lambda _checked=False, t=title: self._open_group_flyout(t))
         trigger.entered.connect(lambda t=title: self._cancel_flyout_close(t))
         trigger.left.connect(lambda t=title: self._schedule_flyout_close(t))
-        trigger.setVisible(not self._expanded)
-
         label = ShellGroupHeader(title, on_clicked=lambda t=title: self.toggle_group(t),
                                  parent=self._rows)
         stack = ShellGroupStack(self._rows)
@@ -452,6 +456,7 @@ class ShellSideBar(QWidget):
         self._group_stacks[title] = stack
         self._group_state[title] = True
         self._group_triggers[title] = trigger
+        self._sync_flyout_triggers()
         label.setVisible(self._expanded)
         label.set_expanded(True, animate=False)
         return label
@@ -478,6 +483,7 @@ class ShellSideBar(QWidget):
             stack = self._group_stacks[title]
             stack.layout().addWidget(item)
             self._sync_group_heights()
+            self._sync_flyout_triggers()
         else:
             self._rows_layout.addWidget(item)
         return item
@@ -830,8 +836,7 @@ class ShellSideBar(QWidget):
             item.set_expanded(self._expanded)
         for _title, label in self._groups:
             label.setVisible(self._expanded)
-        for title, trigger in self._group_triggers.items():
-            trigger.setVisible(not self._expanded)
+        self._sync_flyout_triggers()
         if self._resize_handle is not None:
             self._resize_handle.setVisible(self._expanded)
             self._resize_handle.raise_()

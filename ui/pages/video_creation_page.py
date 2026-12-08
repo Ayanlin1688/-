@@ -51,6 +51,7 @@ from core.model_parameters import model_options
 from core.video_prompt_limits import prompt_limit_for
 from .. import materials
 from ..components.image_lightbox import ImageLightbox
+from ..components.empty_state import EmptyStateWidget
 from ..components.model_selector import catalog_snapshot
 from ..responsive import CoalescedCall, scrollable_body
 from ..theme import style_controls, style_page
@@ -947,20 +948,9 @@ class VideoCreationPage(QWidget):
         layout = QVBoxLayout(card); layout.setContentsMargins(px(16), px(16), px(16), px(16)); layout.setSpacing(px(10))
         head = QHBoxLayout(); title_box = QVBoxLayout(); self.preview_title = StrongBodyLabel(tr('📄 作品预览'), card); self.preview_title.setObjectName('sectionTitle'); self.preview_caption = QLabel(tr('播放、查看自动保存的生成结果'), card); title_box.addWidget(self.preview_title); title_box.addWidget(self.preview_caption); head.addLayout(title_box, 1); self.status_badge = QLabel('', card); self.status_badge.setObjectName('videoStatusBadge'); head.addWidget(self.status_badge); layout.addLayout(head)
         self.preview_area = QFrame(card); self.preview_area.setObjectName('videoPreviewArea'); self.preview_area.setMinimumSize(0, 0); self.preview_area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed); self.preview_area.setStyleSheet('QFrame#videoPreviewArea { background: %s; border-radius: %dpx; } QFrame#videoPreviewArea QLabel { color: %s; } QFrame#videoPreviewArea QStackedWidget { background: transparent; }' % (_color('video_creation_preview_bg'), px(8), _color('video_creation_preview_text'))); preview_layout = QVBoxLayout(self.preview_area); preview_layout.setContentsMargins(px(16), px(16), px(16), px(16)); self.preview_stack = QStackedWidget(self.preview_area)
-        self.preview_empty_page = QWidget(self.preview_stack)
-        empty_layout = QVBoxLayout(self.preview_empty_page)
-        empty_layout.setContentsMargins(0, 0, 0, 0)
-        empty_layout.setSpacing(px(10))
-        empty_layout.addStretch(1)
-        empty_icon = IconWidget(FIF.VIDEO, self.preview_empty_page)
+        empty_icon = IconWidget(FIF.VIDEO)
         empty_icon.setFixedSize(px(38), px(38))
-        empty_icon.setObjectName('videoEmptyIcon')
-        empty_layout.addWidget(empty_icon, 0, Qt.AlignHCenter)
-        self.preview_empty_title = StrongBodyLabel(tr('下一帧，由你创作'), self.preview_empty_page)
-        self.preview_empty_title.setObjectName('videoEmptyTitle')
-        self.preview_empty_title.setAlignment(Qt.AlignCenter)
-        empty_layout.addWidget(self.preview_empty_title, 0, Qt.AlignHCenter)
-        self.preview_empty_play = QToolButton(self.preview_empty_page)
+        self.preview_empty_play = QToolButton()
         self.preview_empty_play.setObjectName('videoEmptyPlayButton')
         self.preview_empty_play.setIcon(FIF.PLAY.icon())
         self.preview_empty_play.setIconSize(QSize(px(18), px(18)))
@@ -971,13 +961,26 @@ class VideoCreationPage(QWidget):
         self.preview_empty_play.setMinimumWidth(px(148))
         self.preview_empty_play.setCursor(Qt.PointingHandCursor)
         self.preview_empty_play.clicked.connect(self.submit_generation)
-        empty_layout.addWidget(self.preview_empty_play, 0, Qt.AlignHCenter)
-        self.preview_empty = QLabel(tr('选择模型，写下画面描述\n生成的视频将在这里呈现'), self.preview_empty_page)
-        self.preview_empty.setAlignment(Qt.AlignCenter)
-        self.preview_empty.setWordWrap(True)
-        empty_layout.addWidget(self.preview_empty, 0, Qt.AlignHCenter)
-        empty_layout.addSpacing(px(81))
-        empty_layout.addStretch(1)
+        # R2-3：页面本身就是公共 EmptyStateWidget，子控件坐标系保持与旧页面一致。
+        self.preview_empty_page = EmptyStateWidget(
+            icon=empty_icon,
+            title=tr('下一帧，由你创作'),
+            caption=tr('选择模型，写下画面描述\n生成的视频将在这里呈现'),
+            action=self.preview_empty_play, icon_size=38)
+        self.preview_empty_page.setObjectName('videoPreviewEmptyPage')
+        empty_icon.setObjectName('videoEmptyIcon')
+        self.preview_empty_title = self.preview_empty_page.title_label
+        self.preview_empty_title.setObjectName('videoEmptyTitle')
+        self.preview_empty = self.preview_empty_page.caption_label
+        self.preview_empty_play = self.preview_empty_page.action_button
+        empty_layout = self.preview_empty_page._layout
+        empty_layout.setContentsMargins(0, 0, 0, 0)
+        empty_layout.setSpacing(px(10))
+        # 公共默认顺序 icon/title/caption/action；此处沿用旧顺序
+        # icon/title/action/caption，保住 play 与文案的视觉中心。
+        empty_layout.removeWidget(self.preview_empty_play)
+        empty_layout.insertWidget(3, self.preview_empty_play, 0, Qt.AlignHCenter)
+        empty_layout.insertSpacing(5, px(81))
         self.preview_empty_page.setStyleSheet(
             'QToolButton#videoEmptyPlayButton { background:%s; color:%s; border:0; border-radius:%dpx; '
             'font-size:%dpx; font-weight:600; padding:0 %dpx; } '
@@ -2044,6 +2047,7 @@ class VideoCreationPage(QWidget):
         for rows in self._media_rows.values():
             for row in rows:
                 row.refresh_interface_scale()
+        self.preview_empty_page.refresh_interface_scale()
         self._layout_mode = None
         self._fit_columns()
         self._preview_layout_call.schedule()

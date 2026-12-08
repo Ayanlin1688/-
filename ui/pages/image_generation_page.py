@@ -27,6 +27,7 @@ from core.model_catalog import builtin_models, classify_model, normalize_model_i
 from .. import materials
 from ..components.image_lightbox import ImageLightbox
 from ..components.image_pickers import GalleryPickerDialog, UsedImagePickerDialog
+from ..components.empty_state import EmptyStateWidget
 from ..components.image_upload_grid import ImageUploadGrid
 from ..components.model_selector import catalog_snapshot
 from ..responsive import CoalescedCall, WrapLayout, scrollable_body
@@ -347,29 +348,34 @@ class _ReferenceDropStrip(QFrame):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(px(16), px(12), px(16), px(12))
         layout.setSpacing(px(8))
-        self.icon_label = QLabel('⬆', self)
+        # R2-3：四件套统一由 EmptyStateWidget 提供；外层 QFrame 保留虚线拖拽热区。
+        icon_label = QLabel('⬆', self)
+        icon_label.setObjectName('imageReferenceDropIcon')
+        icon_label.setAlignment(Qt.AlignCenter)
+        icon_label.setAttribute(Qt.WA_TransparentForMouseEvents)
+        icon_label.setFixedWidth(px(22))
+        action_button = PushButton(tr('选择图片'), self)
+        action_button.setObjectName('imageReferenceDropAction')
+        action_button.setMinimumHeight(px(32))
+        action_button.clicked.connect(self.clicked.emit)
+        self.empty_state = EmptyStateWidget(
+            icon=icon_label,
+            title=tr('上传参考图片'),
+            caption=tr('点击上传图片 (支持 JPG、PNG、WEBP 格式，最多只能上传8张图片)'),
+            action=action_button, parent=self, orientation=Qt.Horizontal)
+        self.icon_label = self.empty_state.icon_widget
+        self.title_label = self.empty_state.title_label
+        self.text_label = self.empty_state.caption_label
+        self.action_button = self.empty_state.action_button
+        # 保留旧 objectName 与 QSS 口径；公共组件默认值不覆盖调用方语义。
         self.icon_label.setObjectName('imageReferenceDropIcon')
-        self.icon_label.setAlignment(Qt.AlignCenter)
-        self.icon_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.icon_label.setFixedWidth(px(22))
-        self.text_label = QLabel(self)
-        self.text_label.setObjectName('imageReferenceDropText')
-        self.text_label.setAlignment(Qt.AlignCenter)
-        self.text_label.setWordWrap(True)
-        self.text_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.title_label = QLabel(tr('上传参考图片'), self)
         self.title_label.setObjectName('imageReferenceDropTitle')
-        self.title_label.setAlignment(Qt.AlignCenter)
-        self.title_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self.action_button = PushButton(tr('选择图片'), self)
+        self.text_label.setObjectName('imageReferenceDropText')
         self.action_button.setObjectName('imageReferenceDropAction')
-        self.action_button.setMinimumHeight(px(32))
-        self.action_button.clicked.connect(self.clicked.emit)
+        for child in (self.icon_label, self.title_label, self.text_label):
+            child.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         layout.addStretch(1)
-        layout.addWidget(self.icon_label, 0, Qt.AlignVCenter)
-        layout.addWidget(self.title_label, 0, Qt.AlignVCenter)
-        layout.addWidget(self.text_label, 0, Qt.AlignVCenter)
-        layout.addWidget(self.action_button, 0, Qt.AlignVCenter)
+        layout.addWidget(self.empty_state, 0, Qt.AlignVCenter)
         layout.addStretch(1)
         self.retranslate_ui()
         self.refresh_colors()
@@ -393,6 +399,7 @@ class _ReferenceDropStrip(QFrame):
 
     def refresh_interface_scale(self):
         self.setFixedHeight(px(96))
+        self.empty_state.refresh_interface_scale()
         self.refresh_colors()
 
     def retranslate_ui(self):

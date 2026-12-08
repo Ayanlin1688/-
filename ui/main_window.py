@@ -254,6 +254,9 @@ class MainWindow(FluentWindow):
         self.brand_logo = BrandLogo(self)
         self.brand_logo.clicked.connect(lambda: self.switchTo(self.workspace_page))
         self.user_avatar = UserAvatar(self)
+        # R2-1：旧头像几何 (0,0,64,56) 会压在 ShellBrandRow 的 LIN logo 上；
+        # 对象保留为隐藏的可点击业务入口（关于弹窗），不删除，不迁路由。
+        self.user_avatar.hide()
         self.user_avatar.clicked.connect(self.show_about)
         self.user_avatar.setToolTip(tr('当前用户 · 版本信息'))
 
@@ -524,6 +527,11 @@ class MainWindow(FluentWindow):
             try:
                 label.setText(tr(key))
             except Exception:
+                pass
+        for trigger in getattr(sidebar, '_group_triggers', {}).values():
+            try:
+                trigger.retranslate_ui()
+            except RuntimeError:
                 pass
         try:
             self._shell_titlebar.menu_button.setToolTip(tr('展开 / 收起导航'))
