@@ -237,9 +237,11 @@ class EcommerceResultCard(CardWidget):
         self.status_label.setAlignment(Qt.AlignCenter)
         self.size_label.setGeometry(px(4), max(0, height - bar * 2), max(1, width - px(8)), bar)
         self.size_label.hide()
-        self.select_checkbox.setGeometry(max(0, width - px(30)), px(3), px(26), px(26))
+        self.select_checkbox.setGeometry(max(0, width - px(32)), px(3), px(28), px(28))
         for index, button in enumerate((self.regenerate_button, self.folder_button)):
-            button.setFixedSize(px(26), px(24))
+            # U8：热区 ≥28（原 26×24 只在 hover 时可见，探针覆盖不到）。
+            # 58 = 28 + 2 + 28，与下方 move 偏移正好吻合，布局无需改动。
+            button.setFixedSize(px(28), px(28))
             button.move(max(0, width - px(58) + index * px(28)), px(28))
             button.setVisible(self._hover)
         for index, label in enumerate((self.error_label, self.warning_label)):
