@@ -56,7 +56,6 @@ EN_ECOMMERCE = {
     '中转站限制多图，本次仅使用第1张风格图': 'The relay limits multiple images; only the first style reference is used',
     '图片生成': 'Image generation',
     '视频制作': 'Video creation',
-    '视频创作': 'Video creation',
     '把想法写成画面，从这里开始。': 'Turn your ideas into scenes, starting here.',
     'AI 视频工作台': 'AI video workspace',
     '🎬 创作设置': '🎬 Creation settings',
@@ -396,6 +395,8 @@ EN_ECOMMERCE = {
     '新增 5 行': 'Add 5 rows',
     '无法预览该图片': 'Cannot preview this image',
     '暂无任务，点「+ 新建制作」开始': 'No tasks yet. Click "+ New Creation" to start',
+    '从「+ 新建制作」开始，选择产品图后自动生成电商图':
+        'Start with "+ New Creation", pick product photos and the ecommerce images are generated automatically',
     '暂无可选图片': 'No images available',
     '暂无预览图片': 'No preview images',
     '最多 {count} 行，仅复制了 {copied} 行':
@@ -415,7 +416,6 @@ EN_ECOMMERCE = {
     '滚轮缩放 · 拖拽平移 · ←/→ 切换 · Esc 关闭':
         'Scroll to zoom · drag to pan · ←/→ to switch · Esc to close',
     '点击上传产品图': 'Click to upload product photos',
-    '电商图任务': 'Ecommerce Image Tasks',
     '电商图批量制作': 'Ecommerce Image Batch Creation',
     '电商平台': 'Ecommerce platforms',
     '电商平台*': 'Ecommerce platforms*',

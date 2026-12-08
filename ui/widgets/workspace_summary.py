@@ -164,13 +164,15 @@ class WorkspaceSummary(QWidget):
     def _apply_mode_style(self):
         """按主题刷新四张卡的微染 + 进度条语义色（W4）。"""
         try:
-            from ..materials import semantic_colors, is_light
+            from ..materials import ink, semantic_colors, is_light
             self._semantic = {name: rgb for name, rgb in semantic_colors()}
             light = is_light()
             for index, card in enumerate(self.stat_cards):
                 key = self._SEMANTIC_KEYS[index % len(self._SEMANTIC_KEYS)]
                 rgb = self._semantic.get(key)
-                card.set_tint(QColor(rgb[0], rgb[1], rgb[2], 96) if (light and rgb) else None)
+                # V9：深色下四张统计卡原来只靠 1px 描边，几乎与页面底同色；
+                # 补一层 ink 微染（浅色保持原有语义色微染）拉开与底色的亮度差。
+                card.set_tint(QColor(rgb[0], rgb[1], rgb[2], 96) if (light and rgb) else ink(14))
                 bar_color = '#%02x%02x%02x' % rgb if rgb else None
                 if bar_color:
                     self.blocks[index].bar.set_color(bar_color)

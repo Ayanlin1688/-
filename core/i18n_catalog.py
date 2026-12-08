@@ -551,6 +551,8 @@ EN.update({
     # ---- 设置页：API 连接 / 模型同步 / 诊断 ----
     'API 连接': 'API connection',
     '测试连接': 'Test connection',
+    '开': 'On',
+    '关': 'Off',
     '显示或隐藏密钥': 'Show or hide key',
     '分别检查视频、文本和图片 API；上传 Token 未配置时跳过上传测试':
         'Check the video, text and image APIs separately; the upload test is skipped when no upload token is configured',

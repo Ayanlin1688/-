@@ -455,7 +455,7 @@ class FontFallbackTests(unittest.TestCase):
         font = QFont()
         font.setFamilies(resolve_font_families())
         metrics = QFontMetrics(font)
-        for char in '图片生成视频制作爆款复刻电商图任务历史设置':
+        for char in '图片生成视频制作爆款复刻电商图历史设置任务':
             self.assertTrue(metrics.inFont(char), char)
             self.assertGreater(metrics.horizontalAdvance(char), 0)
 

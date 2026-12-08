@@ -73,7 +73,12 @@ def pill(text: str, parent=None, active: bool = False) -> QPushButton:
     c = colors()
     button = QPushButton(text, parent)
     button.setCursor(Qt.PointingHandCursor)
-    button.setMinimumHeight(px(32))
+    # V6：胶囊定高 30px（radius 15 = 全圆角），字号 13px / 行高 20px，
+    # 文字在 30px 内垂直居中，不再被纵向裁切。
+    button.setFixedHeight(px(30))
+    font = button.font()
+    font.setPixelSize(px(13))
+    button.setFont(font)
     button.setObjectName('hiPill')
     button.setProperty('pillActive', bool(active))
     button.setStyleSheet(_pill_qss(active))
@@ -82,14 +87,17 @@ def pill(text: str, parent=None, active: bool = False) -> QPushButton:
 
 def _pill_qss(active: bool) -> str:
     c = colors()
+    # 高度由 pill() 的 setFixedHeight(px(30)) 决定；QSS 里不能再写 min-height，
+    # 否则 Qt 会用 QSS 的最小高度顶掉定高（实测会被压到 22px 并裁切文字）。
     if active:
         return ('#hiPill {background:%s; color:#FFFFFF; border:1px solid %s; '
-                'border-radius:%dpx; padding:0 %dpx; font-weight:600;}'
-                % (c['accent'], c['accent'], px(16), px(14)))
+                'border-radius:%dpx; padding:0 %dpx; font-size:%dpx; font-weight:600;}'
+                % (c['accent'], c['accent'], px(15), px(12), px(13)))
     return ('#hiPill {background:transparent; color:%s; border:1px solid %s; '
-            'border-radius:%dpx; padding:0 %dpx;}'
+            'border-radius:%dpx; padding:0 %dpx; font-size:%dpx;}'
             ' #hiPill:hover {background:%s; color:%s;}'
-            % (c['text2'], c['border'], px(16), px(14), c['accent_rgba'], c['text1']))
+            % (c['text2'], c['border'], px(15), px(12), px(13),
+               c['accent_rgba'], c['text1']))
 
 
 def repaint_pill(button: QPushButton, active: bool) -> None:

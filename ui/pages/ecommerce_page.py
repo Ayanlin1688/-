@@ -322,7 +322,7 @@ class EcommercePage(QWidget):
         self.stack.setObjectName('ecommerceStack')
         shell.addWidget(self.stack)
 
-        # 视图 0：任务列表（参考软件「电商图任务」页，进入电商图默认页）
+        # 视图 0：任务列表（参考软件「电商图制作」页，进入电商图默认页）
         self.task_view = QWidget()
         self.task_view.setObjectName('ecommerceTaskView')
         task_layout = QVBoxLayout(self.task_view)

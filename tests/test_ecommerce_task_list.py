@@ -1,4 +1,4 @@
-"""电商图任务列表组件 offscreen 回归：卡片 / tab / 分页 / 管理模式 / 删除确认。"""
+"""电商图制作列表组件 offscreen 回归：卡片 / tab / 分页 / 管理模式 / 删除确认。"""
 import os
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
@@ -523,7 +523,7 @@ class EcommerceTaskListActionTests(EcommerceTaskListTestBase):
         self.assertEqual(len(new), 1)
 
     def test_header_button_texts(self):
-        self.assertEqual(self.panel.title_label.text(), tr('电商图任务'))
+        self.assertEqual(self.panel.title_label.text(), tr('电商图制作'))
         self.assertEqual(self.panel.manage_button.text(), tr('管理'))
         self.assertEqual(self.panel.batch_create_button.text(), tr('批量制作'))
         self.assertEqual(self.panel.new_create_button.text(), tr('+ 新建制作'))
@@ -831,7 +831,7 @@ class EcommerceTaskListStateTests(EcommerceTaskListTestBase):
         set_language('en-US')
         try:
             self.panel.retranslate_ui()
-            self.assertEqual(self.panel.title_label.text(), tr('电商图任务'))
+            self.assertEqual(self.panel.title_label.text(), tr('电商图制作'))
             self.assertEqual(self.panel.tab_buttons['generating'].name_label.text(),
                              tr('生成中'))
             self.assertEqual(self.panel.manage_button.text(), tr('管理'))

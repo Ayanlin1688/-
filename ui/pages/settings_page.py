@@ -197,6 +197,10 @@ class JsonComboBoxSettingCard(ResponsiveSettingCard, SettingSurface, ComboBoxSet
 class StudioSwitchSettingCard(ResponsiveSettingCard, SettingSurface, SwitchSettingCard):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        # V8：开关文案统一「开 / 关」（走 tr，英文环境回 On / Off）。
+        # 设置页所有开关都经此类构造，一处改动全覆盖。
+        self.switchButton.setOnText(tr('开'))
+        self.switchButton.setOffText(tr('关'))
         self._prepare_responsive_card()
 
 
@@ -1370,7 +1374,26 @@ class SettingsPage(QWidget):
         else:
             edit.textChanged.connect(lambda v: self.config_manager.update(path, v))
         host = QWidget()
-        if path == ('api', 'upload_url'):
+        action_row = None
+        if path == ('api', 'api_key'):
+            # V8：API Key 改两行——第 1 行输入框 + 眼睛 + 保存，第 2 行「测试连接」。
+            # 原来四个控件挤在一个 WrapLayout 里，「测试连接」被宽度换行挤到
+            # 第二行并与输入框错位；改成显式两行后换行行为不再取决于宽度。
+            stack = QVBoxLayout(host)
+            stack.setContentsMargins(0, 0, 0, 0)
+            stack.setSpacing(px(8))
+            input_host = QWidget(host)
+            row = QHBoxLayout(input_host)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(px(8))
+            stack.addWidget(input_host)
+            action_host = QWidget(host)
+            action_row = QHBoxLayout(action_host)
+            action_row.setContentsMargins(0, 0, 0, 0)
+            action_row.setSpacing(px(8))
+            stack.addWidget(action_host)
+            column = None
+        elif path == ('api', 'upload_url'):
             column = QVBoxLayout(host)
             column.setContentsMargins(0, 0, 0, 0)
             column.setSpacing(4)
@@ -1394,8 +1417,10 @@ class SettingsPage(QWidget):
             row.addWidget(save)
             self.test_button = PushButton(FIF.CONNECT, tr('测试连接'))
             self.test_button.setToolTip(tr('检查 API Key 的连接状态'))
+            self.test_button.setMinimumHeight(px(32))
             self.test_button.clicked.connect(self.test_connection)
-            row.addWidget(self.test_button)
+            action_row.addWidget(self.test_button, 0)
+            action_row.addStretch(1)
         if column is not None:
             hint = CaptionLabel('')
             hint.setWordWrap(True)
@@ -2727,6 +2752,9 @@ class SettingsPage(QWidget):
     def retranslate_ui(self):
         """语言切换后重翻设置页全部文案，并刷新动态状态（幂等，可重复调用）。"""
         retranslate_tree(self)
+        # V8：SwitchButton 的 on/off 文本不进 retranslate_tree，这里显式重设，
+        # 保证语言切换后已建开关仍是「开 / 关」（英文环境为 On / Off）。
+        self._retranslate_switches()
         # 下拉设置卡的「配置值 → 显示文案」映射随选项文本同步更新，
         # 否则后续 setValue 仍会用旧语言文本去找选项。
         for card in self.findChildren(JsonComboBoxSettingCard):
@@ -2784,6 +2812,15 @@ class SettingsPage(QWidget):
                     head.setText(tr(src))
         except Exception:
             pass
+
+    def _retranslate_switches(self):
+        """设置页全部开关（SettingCard 内建 switchButton + 概览偏好开关）统一「开 / 关」。"""
+        for switch in self.findChildren(SwitchButton):
+            try:
+                switch.setOnText(tr('开'))
+                switch.setOffText(tr('关'))
+            except RuntimeError:
+                continue
 
     def refresh_task_settings(self, *_):
         for widget, key in ((self.max_retry, 'max_retries'), (self.fail_threshold, 'failure_skip_threshold')):

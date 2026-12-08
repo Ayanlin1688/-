@@ -839,7 +839,7 @@ class VideoCreationPage(QWidget):
         root.setContentsMargins(px(26), px(16), px(26), px(20)); root.setSpacing(px(16))
         header = self.header_layout = QBoxLayout(QBoxLayout.LeftToRight)
         from ..shell.page_header import PageHeader
-        self.page_header = PageHeader(title=tr('视频创作'),
+        self.page_header = PageHeader(title=tr('视频制作'),
                                       caption=tr('把想法写成画面，从这里开始。'))
         self.title_label = self.page_header.title_label
         self.caption_label = self.page_header.caption_label
@@ -882,7 +882,42 @@ class VideoCreationPage(QWidget):
         body.addWidget(self.prompt_limit_hint)
         self.reference_panel = self._build_reference_panel(self.settings_body); body.addWidget(self.reference_panel)
         self.parameters_panel = self._build_parameters_panel(self.settings_body); body.addWidget(self.parameters_panel)
-        self.generate_button = PrimaryPushButton(FIF.PLAY, tr('生成视频 ×1'), self.settings_body); self.generate_button.setObjectName('videoGenerateButton'); self.generate_button.setFixedHeight(px(44)); self.generate_button.clicked.connect(self.submit_generation); body.addWidget(self.generate_button); body.addStretch(1); layout.addWidget(self.settings_body); self._set_mode('text'); return card
+        self.generate_button = PrimaryPushButton(FIF.PLAY, tr('生成视频 ×1'), self.settings_body); self.generate_button.setObjectName('videoGenerateButton'); self.generate_button.setFixedHeight(px(44)); self.generate_button.clicked.connect(self.submit_generation); body.addWidget(self.generate_button); body.addStretch(1); layout.addWidget(self.settings_body); self._style_mode_buttons(); self._set_mode('text'); return card
+
+    def _style_mode_buttons(self):
+        """V5：分段按钮（文生视频 / 参考素材）双色对样式。
+
+        底色取 ``surface.card.subtle``（主题 surface 的低透明度版本），文字取
+        text1，未选中 1px 发丝描边，选中态 2px accent 描边；选中态另叠一层
+        accent 微染，保证双主题下 checked / unchecked 有可测量的底色差
+        （surface.rgb 与卡底同色，纯 subtle 填充在两套主题里都是 no-op）。
+        颜色全部由 ``materials.THEMES`` 生成，不写死色值；切主题由
+        qfluentwidgets 的双色对自动切换。
+        """
+        light_qss = self._mode_button_qss('light')
+        dark_qss = self._mode_button_qss('dark')
+        for button in (self.text_mode_button, self.reference_mode_button):
+            setCustomStyleSheet(button, light_qss, dark_qss)
+
+    def _mode_button_qss(self, theme_id):
+        theme = materials.THEMES[theme_id]
+        surface = theme['surface']
+        subtle = materials.rgba(surface, max(24, surface[3] // 3))
+        accent = QColor(theme['accent'])
+        checked = materials.rgba((accent.red(), accent.green(), accent.blue()), 38)
+        # 选择器必须带 [hasIcon=false]：Fluent 基础样式用同优先级的属性选择器
+        # 写死了 padding:5px 12px 6px 12px，普通 PushButton 选择器会被它压过去。
+        # 高度账：未选中 28 内容 + 1px 上下内边距 + 1px 描边 = 32；
+        # 选中 28 内容 + 0 内边距 + 2px 描边 = 32。两态总高恒等，文字不跳动。
+        return ('PushButton[hasIcon=false] {background:%s; color:%s; border:1px solid %s; '
+                'border-radius:%dpx; min-height:%dpx; padding:%dpx %dpx;}'
+                'PushButton[hasIcon=false]:hover {border-color:%s;}'
+                'PushButton[hasIcon=false]:checked {background:%s; color:%s; '
+                'border:2px solid %s; padding:0 %dpx; font-weight:600;}'
+                'PushButton[hasIcon=false]:checked:hover {border-color:%s;}'
+                % (subtle, theme['text1'], materials.rgba(theme['border']), px(8), px(28), px(1), px(14),
+                   theme['accent'], checked, theme['text1'], theme['accent'], px(13),
+                   theme['accent']))
 
     def _build_reference_panel(self, parent):
         panel = QWidget(parent); layout = QVBoxLayout(panel); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(px(8)); self.reference_images = []; self.reference_videos = []; self.reference_audios = []
@@ -927,10 +962,14 @@ class VideoCreationPage(QWidget):
         panel = QFrame(parent); panel.setObjectName('videoGenerationParameters'); layout = QVBoxLayout(panel); layout.setContentsMargins(px(12), px(10), px(12), px(10)); layout.setSpacing(px(8))
         title_row = QHBoxLayout(); self.parameters_title = StrongBodyLabel(tr('生成参数'), panel); self.parameters_title.setObjectName('sectionTitle'); title_row.addWidget(self.parameters_title); title_row.addStretch(1); self.parameters_toggle = QToolButton(panel); self.parameters_toggle.setObjectName('videoParametersToggle'); self.parameters_toggle.setText('-'); self.parameters_toggle.setToolTip(tr('收起')); self.parameters_toggle.setCheckable(True); self.parameters_toggle.setChecked(True); self.parameters_toggle.setFixedSize(px(28), px(28)); self.parameters_toggle.setCursor(Qt.PointingHandCursor); self.parameters_toggle.clicked.connect(self._toggle_parameters); title_row.addWidget(self.parameters_toggle); layout.addLayout(title_row)
         self.parameters_content = QWidget(panel); content = QVBoxLayout(self.parameters_content); content.setContentsMargins(0, 0, 0, 0); content.setSpacing(px(8))
-        duration_row = QHBoxLayout(); self.duration_label = QLabel(tr('渲染时长'), self.parameters_content); self.duration_label.setObjectName('sectionTitle'); duration_row.addWidget(self.duration_label); self.duration_spin = QSpinBox(self.parameters_content); self.duration_spin.setObjectName('videoDurationSpin'); self.duration_spin.setRange(4, 15); self.duration_spin.setValue(5); self.duration_spin.valueChanged.connect(self._duration_changed); duration_row.addWidget(self.duration_spin); duration_row.addStretch(1); content.addLayout(duration_row)
+        # V4：「渲染时长 [5] 秒（…）」必须同排。SpinBox 定宽，单位标签不换行，
+        # 三者 + 尾部弹簧组成一行，禁止单位被宽度换行挤到下一行。
+        duration_row = QHBoxLayout(); duration_row.setSpacing(px(8)); self.duration_label = QLabel(tr('渲染时长'), self.parameters_content); self.duration_label.setObjectName('sectionTitle'); duration_row.addWidget(self.duration_label); self.duration_spin = QSpinBox(self.parameters_content); self.duration_spin.setObjectName('videoDurationSpin'); self.duration_spin.setRange(4, 15); self.duration_spin.setValue(5); self.duration_spin.setFixedWidth(px(56)); self.duration_spin.valueChanged.connect(self._duration_changed); duration_row.addWidget(self.duration_spin)
         self.duration_range_label = QLabel('', self.parameters_content)
-        self.duration_range_label.setWordWrap(True)
-        content.addWidget(self.duration_range_label)
+        self.duration_range_label.setWordWrap(False)
+        duration_row.addWidget(self.duration_range_label)
+        duration_row.addStretch(1)
+        content.addLayout(duration_row)
         # 快捷按钮只由 _rebuild_duration_buttons 创建。初始化时不要先放一套
         # 默认按钮，否则模型首次刷新时 deleteLater 可能在 Windows 上留下残影。
         duration_shortcuts = self.duration_shortcuts = QGridLayout()
@@ -2052,6 +2091,9 @@ class VideoCreationPage(QWidget):
         self._fit_columns()
         self._preview_layout_call.schedule()
     def refresh_colors(self):
+        # V5：分段按钮的双色对必须最后装（style_controls 的 'push' 规则会覆盖
+        # 先装的样式），主题切换后也要重装一次。
+        self._style_mode_buttons()
         self._style_duration_buttons()
         self._refresh_prompt_feedback(self.prompt_edit, self.prompt_count_label, self.prompt_limit_hint)
         for rows in self._media_rows.values():
@@ -2131,7 +2173,7 @@ class VideoCreationPage(QWidget):
             add.setStyleSheet('QFrame#videoReferenceImageAddTile {background:%s; border:1px dashed %s; border-radius:%dpx;} QLabel {color:%s;}'
                              % (surface, border, px(8), _color('video_creation_muted')))
     def retranslate_ui(self):
-        self.title_label.setText(tr('视频创作')); self.page_header.set_caption(tr('把想法写成画面，从这里开始。')); self.workspace_link.setText(tr('AI 视频工作台')); self.settings_title.setText(tr('创作设置')); self.settings_caption.setText(tr('选择模型，描述你的画面')); self.model_label.setText(tr('视频模型')); self.api_label.setText(tr('API 连接')); self.api_status.setText(self._api_status_text()); self._style_api_status(); self.mode_label.setText(tr('生成模式')); self.text_mode_button.setText(tr('文生视频')); self.reference_mode_button.setText(tr('参考素材')); self.prompt_label.setText(tr('画面描述')); self.prompt_edit.setPlaceholderText(tr('描述你要生成的视频画面（例如：光束掠过湿润的赛博朋克街道，镜头平稳推进，雨水从黑色风衣滴落...）')); self.parameters_title.setText(tr('生成参数')); self.model_parameters_title.setText(tr('模型专属参数')); self.parameters_toggle.setToolTip(tr('收起') if self.parameters_toggle.isChecked() else tr('展开')); self.info_bar.setText(tr('视频生成后会自动保存到本地，可在任务历史中查看。')); self.reference_image_drop_zone.label.setText(tr('点击或拖入参考图片')); self.reference_hint.setText(tr('参考素材按图片、视频、音频顺序提交，可在画面描述中引用。视频单个最多200MB，超过48MB会自动压缩后上传。')); self._sync_reference_labels(rebuild=False); self._update_duration_range_label(); self._duration_changed(self.duration_spin.value()); self._count_changed(self.count_spin.value()); self._update_form_state()
+        self.title_label.setText(tr('视频制作')); self.page_header.set_caption(tr('把想法写成画面，从这里开始。')); self.workspace_link.setText(tr('AI 视频工作台')); self.settings_title.setText(tr('创作设置')); self.settings_caption.setText(tr('选择模型，描述你的画面')); self.model_label.setText(tr('视频模型')); self.api_label.setText(tr('API 连接')); self.api_status.setText(self._api_status_text()); self._style_api_status(); self.mode_label.setText(tr('生成模式')); self.text_mode_button.setText(tr('文生视频')); self.reference_mode_button.setText(tr('参考素材')); self.prompt_label.setText(tr('画面描述')); self.prompt_edit.setPlaceholderText(tr('描述你要生成的视频画面（例如：光束掠过湿润的赛博朋克街道，镜头平稳推进，雨水从黑色风衣滴落...）')); self.parameters_title.setText(tr('生成参数')); self.model_parameters_title.setText(tr('模型专属参数')); self.parameters_toggle.setToolTip(tr('收起') if self.parameters_toggle.isChecked() else tr('展开')); self.info_bar.setText(tr('视频生成后会自动保存到本地，可在任务历史中查看。')); self.reference_image_drop_zone.label.setText(tr('点击或拖入参考图片')); self.reference_hint.setText(tr('参考素材按图片、视频、音频顺序提交，可在画面描述中引用。视频单个最多200MB，超过48MB会自动压缩后上传。')); self._sync_reference_labels(rebuild=False); self._update_duration_range_label(); self._duration_changed(self.duration_spin.value()); self._count_changed(self.count_spin.value()); self._update_form_state()
         for row in self.history_list.findChildren(_HistoryRow):
             row.retranslate_ui()
         self.retry_upload_button.setText(tr('重试上传'))

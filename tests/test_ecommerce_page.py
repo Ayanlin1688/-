@@ -360,7 +360,7 @@ class EcommercePageTests(unittest.TestCase):
         store.upsert_items_many(items)
         return store.get_group(group_id), store.list_items(group_id)
 
-    # —— 任务列表（段2：参考软件「电商图任务」页） ——
+    # —— 任务列表（段2：参考软件「电商图制作」页） ——
     def history_cards(self):
         return list(self.page.task_list.cards.values())
 
@@ -1325,8 +1325,8 @@ class EcommercePageTests(unittest.TestCase):
             self.assertIn('Start', self.page.start_button.text())
             self.assertEqual(self.page.product_grid.add_tile().text_label.text(),
                              tr('点击上传产品图'))
-            self.assertEqual(self.page.task_list.title_label.text(), tr('电商图任务'))
-            self.assertIn('Tasks', self.page.task_list.title_label.text())
+            self.assertEqual(self.page.task_list.title_label.text(), tr('电商图制作'))
+            self.assertIn('Maker', self.page.task_list.title_label.text())
             self.page._show_batch_view()
             self.assertIn('Batch', self.page.batch_page.title_label.text())
             self.page.show_single_creation()
@@ -1342,7 +1342,7 @@ class EcommercePageTests(unittest.TestCase):
             self.app.processEvents()
         self.assertEqual(self.page.stage_label.text(), '等待开始')
         self.assertEqual(self.page.result_panel.title_label.text(), '结果')
-        self.assertNotIn('Tasks', self.page.task_list.title_label.text())
+        self.assertNotIn('Maker', self.page.task_list.title_label.text())
 
     def test_platform_preview_opens_with_group_manifest(self):
         group, items = self.seed_history('preview-group', 'succeeded',

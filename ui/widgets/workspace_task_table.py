@@ -392,8 +392,11 @@ class WorkspaceTaskTable(TaskQueuePanel):
             parent=self, icon_size=48,
             action_slot=lambda *_: self.select_prompts_requested.emit())
         self.empty_panel.setObjectName('workspaceTaskEmptyPanel')
-        self.empty_panel._layout.setContentsMargins(px(24), px(14), px(24), px(50))
+        # V9：空态四件套固定高约 230px，底部再留 50px 内边距会被 splitter
+        # 压扁后裁掉标题末行；收紧下边距并给面板一个最小高度兜底。
+        self.empty_panel._layout.setContentsMargins(px(24), px(14), px(24), px(16))
         self.empty_panel._layout.setSpacing(px(10))
+        self.empty_panel.setMinimumHeight(px(230))
         # 旧属性别名保留，既有测试与业务引用无需改动。
         self.empty_icon = self.empty_panel.icon_widget
         self.empty_label = self.empty_panel.title_label

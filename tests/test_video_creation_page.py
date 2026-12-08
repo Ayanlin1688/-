@@ -715,7 +715,7 @@ class VideoCreationPageTests(unittest.TestCase):
     def test_header_models_and_api_status(self):
         from ui.materials import ecommerce_color
 
-        self.assertEqual(self.page.title_label.text(), '视频创作')
+        self.assertEqual(self.page.title_label.text(), '视频制作')
         self.assertEqual(self.page.caption_label.text(), '把想法写成画面，从这里开始。')
         self.assertGreaterEqual(self.page.model_combo.count(), 2)
         self.assertEqual(self.page.model_combo.currentData(), 'video-v2')

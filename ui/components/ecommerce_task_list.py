@@ -1,6 +1,6 @@
-"""电商图任务列表：卡片 / 筛选 tab / 管理模式批量删除 / 分页。
+"""电商图制作列表：卡片 / 筛选 tab / 管理模式批量删除 / 分页。
 
-1:1 复刻参考软件「电商图任务」页（§5.1 第 10、11 条 + §5.2 历史列表规格），
+1:1 复刻参考软件「电商图制作」页（§5.1 第 10、11 条 + §5.2 历史列表规格），
 用 PyQt5 + QFluentWidgets 重写：不联网、不读数据库，groups 由页面 enrich 后
 传入；所有缺失键按缺省值兜底，页面可以只传最小字段。
 
@@ -34,6 +34,7 @@ from ..responsive import WrapLayout
 from ..theme import style_controls
 from ..tokens import logical_width, px
 from . import image_async
+from .empty_state import EmptyStateWidget
 from .studio_dialog import StudioDialog, safe_delete_dialog
 
 MAX_GROUPS = 50
@@ -979,7 +980,7 @@ class EcommerceTaskList(QWidget):
         titles = QVBoxLayout()
         titles.setContentsMargins(0, 0, 0, 0)
         titles.setSpacing(px(2))
-        self.title_label = StrongBodyLabel(tr('电商图任务'), self)
+        self.title_label = StrongBodyLabel(tr('电商图制作'), self)
         self.subtitle_label = _label(13)
         titles.addWidget(self.title_label)
         titles.addWidget(self.subtitle_label)
@@ -1022,10 +1023,28 @@ class EcommerceTaskList(QWidget):
         self.rows_layout.setSpacing(px(12))
         # 少量卡片也保持自然高度，不把视口剩余高度平均摊进各行。
         self.rows_layout.setAlignment(Qt.AlignTop)
-        self.empty_label = _label(13, wrap=True)
-        self.empty_label.setAlignment(Qt.AlignCenter)
-        self.empty_label.setContentsMargins(0, 28, 0, 28)
-        self.rows_layout.addWidget(self.empty_label)
+        # V7：空态走统一四件套（图标 / 标题 / 说明 / ≥32px 主操作）。
+        # 主操作复用页头「+ 新建制作」的同一个槽，避免两套入口行为分叉。
+        empty_action = PrimaryPushButton(tr('+ 新建制作'))
+        empty_action.setObjectName('ecommerceTaskEmptyAction')
+        empty_action.setMinimumHeight(px(36))
+        self.empty_state = EmptyStateWidget(
+            icon=FIF.PHOTO,
+            title=self._empty_text(),
+            caption=tr('从「+ 新建制作」开始，选择产品图后自动生成电商图'),
+            action=empty_action,
+            parent=self.rows_host,
+            icon_size=40,
+            action_slot=self.new_create_requested.emit)
+        self.empty_state.setObjectName('ecommerceTaskEmptyState')
+        # 标题按整句排版：EmptyStateWidget 的居中标签只拿到 sizeHint 宽度，
+        # 长标题会在「+ 新建制作」中间断行，这里给足单行宽度。
+        self._sync_empty_text_widths()
+        # 旧属性别名保留：既有测试与业务引用逐字断言 empty_label.text()。
+        self.empty_label = self.empty_state.title_label
+        self.empty_caption = self.empty_state.caption_label
+        self.empty_action_button = self.empty_state.action_button
+        self.rows_layout.addWidget(self.empty_state)
         # 卡片区独立滚动：底部批量操作条固定不随列表滚动。
         self.rows_scroll = QScrollArea(self)
         self.rows_scroll.setWidgetResizable(True)
@@ -1167,7 +1186,7 @@ class EcommerceTaskList(QWidget):
         self.title_label.setStyleSheet('color:%s; background:transparent;' % colors['text1'])
         self.subtitle_label.setStyleSheet('color:%s; background:transparent;' % colors['text2'])
         self.notice_label.setStyleSheet('color:%s; background:transparent;' % colors['warning'])
-        self.empty_label.setStyleSheet('color:%s; background:transparent;' % colors['text2'])
+        self.empty_state.refresh_colors()
         self.selected_label.setStyleSheet('color:%s; background:transparent;' % colors['text1'])
         _style_danger_primary(self.delete_selected_button)
         self.bottom_bar.update()
@@ -1180,7 +1199,7 @@ class EcommerceTaskList(QWidget):
     def retranslate_ui(self):
         """原地更新可见文案，保留卡片与异步缩略图。"""
         try:
-            self.title_label.setText(tr('电商图任务'))
+            self.title_label.setText(tr('电商图制作'))
             self.manage_button.setText(tr('管理'))
             self.cancel_button.setText(tr('取消'))
             self.batch_create_button.setText(tr('批量制作'))
@@ -1188,7 +1207,11 @@ class EcommerceTaskList(QWidget):
             self.notice_label.setText(tr('数据库不可用，仅展示本次会话结果'))
             self.select_page_button.setText(tr('全选本页'))
             self.clear_selection_button.setText(tr('清空'))
-            self.empty_label.setText(self._empty_text())
+            self.empty_state.set_texts(
+                title=self._empty_text(),
+                caption=tr('从「+ 新建制作」开始，选择产品图后自动生成电商图'),
+                action=tr('+ 新建制作'))
+            self._sync_empty_text_widths()
             self._retranslate_tabs()
             for card in self.cards.values():
                 card.retranslate()
@@ -1211,6 +1234,11 @@ class EcommerceTaskList(QWidget):
             return
 
     # -- 内部：渲染 ---------------------------------------------------
+    def _sync_empty_text_widths(self):
+        """空态标题 / 说明按整句给足单行宽度，避免在词组中间断行或只显示首行。"""
+        for label in (self.empty_state.title_label, self.empty_state.caption_label):
+            label.setMinimumWidth(label.fontMetrics().horizontalAdvance(label.text()) + px(8))
+
     def _empty_text(self):
         if not self._groups:
             return tr('暂无任务，点「+ 新建制作」开始')
@@ -1266,6 +1294,9 @@ class EcommerceTaskList(QWidget):
         empty_text = self._empty_text()
         if self.empty_label.text() != empty_text:
             self.empty_label.setText(empty_text)
+            self._sync_empty_text_widths()
+        self.empty_state.setVisible(not groups)
+        # 兼容别名：既有断言用 empty_label.isHidden() 判断空态显隐，标题随面板同步。
         self.empty_label.setVisible(not groups)
 
         self._sync_bottom_bar()

@@ -910,6 +910,9 @@ class HistoryPage(QWidget):
                     bg, fg = colors
                     wrapper.findChild(QLabel).setStyleSheet(
                         f'color:{fg}; background:{bg}; border-radius:6px; padding:2px 10px; font-size:{px(12)}px; font-weight:500;')
+        # V6：胶囊 QSS 是按当前调色板生成的字符串，切主题必须重新生成，
+        # 否则深色下仍是浅色底/字。
+        self._sync_type_pills()
 
     @staticmethod
     def _cell_tooltip(task, column):

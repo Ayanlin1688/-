@@ -451,7 +451,7 @@ class _PickerDialogBase(StudioDialog):
 
 
 class UsedImagePickerDialog(_PickerDialogBase):
-    """已用图片：从已完成电商图任务里挑生成结果复用。"""
+    """已用图片：从已完成电商图制作里挑生成结果复用。"""
 
     def __init__(self, parent, store, *, max_count=6, stage_text=None):
         super().__init__(parent, tr('已用图片'))
