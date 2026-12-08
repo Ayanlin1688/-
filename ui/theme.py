@@ -1,29 +1,21 @@
 """Shared dark Fluent palette, materials and non-invasive visual installation."""
 
 import weakref
-from types import MethodType
 from PyQt5.QtCore import Qt, QEvent, QObject, QSize
 from PyQt5.QtGui import QPalette, QColor, QPainter
-from PyQt5.QtWidgets import (QWidget, QAbstractScrollArea, QApplication, QToolButton,
+from PyQt5.QtWidgets import (QWidget, QApplication, QToolButton,
                              QCheckBox, QRadioButton, QListWidget)
-from qframelesswindow.titlebar.title_bar_buttons import TitleBarButton
 from qfluentwidgets import (
-    PrimaryPushButton, PushButton, LineEdit, SpinBox, ComboBox, SettingCard,
-    TextBrowser, setCustomStyleSheet, CardWidget, CaptionLabel, StrongBodyLabel,
-    TitleLabel, SwitchButton, ProgressBar, ToolButton, SettingCardGroup, Theme, setTheme,
+    setCustomStyleSheet, Theme, setTheme,
     setThemeColor,
 )
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.acrylic_label import isAcrylicAvailable
 from . import materials
-from .materials import ACCENT, ERROR, WARNING, SECONDARY, paint_surface
-from .motion import WidgetMotion, Shimmer
-from core.i18n import tr
-from .tokens import MOTION, RADIUS
+from .materials import ACCENT, SECONDARY, paint_surface
+from .tokens import RADIUS
 from .fonts import css_font_families
 
-# 状态标签颜色豁免表：这些文案保留语义色，不参与 Caption 次级灰化（按当前语言匹配）。
-_STATUS_TEXTS = {'生成中', '失败', '已完成', '重试中', '等待冷却', '等待中', '已跳过'}
 
 def _rgba_str(color, alpha):
     """把 #rrggbb 或 QColor 转成 rgba(...) 字符串供样式表使用。"""
@@ -32,13 +24,17 @@ def _rgba_str(color, alpha):
 
 
 def scroll_style():
-    """滚动条样式：颜色跟随当前主题墨色（深色用白、浅色用墨）。"""
+    """滚动条样式：颜色跟随当前主题墨色（深色用白、浅色用墨），尺寸取控件 token。"""
+    from .components.control_skin import metric
+
     ir, ig, ib = materials.palette()['ink']
     first, second = (0.28, 0.46) if materials.is_light() else (0.15, 0.3)
+    thickness = metric('scrollbar_handle')
+    minimum = metric('scrollbar_min')
     return f"""
-QScrollBar:vertical {{background:transparent; width:6px; margin:0;}}
-QScrollBar:horizontal {{background:transparent; height:6px; margin:0;}}
-QScrollBar::handle {{background:rgba({ir},{ig},{ib},{first}); border-radius:3px; min-height:28px; min-width:28px;}}
+QScrollBar:vertical {{background:transparent; width:{thickness}px; margin:0;}}
+QScrollBar:horizontal {{background:transparent; height:{thickness}px; margin:0;}}
+QScrollBar::handle {{background:rgba({ir},{ig},{ib},{first}); border-radius:{thickness // 2}px; min-height:{minimum}px; min-width:{minimum}px;}}
 QScrollBar::handle:hover {{background:rgba({ir},{ig},{ib},{second});}}
 QScrollBar::add-line, QScrollBar::sub-line {{width:0; height:0;}}
 QScrollBar::add-page, QScrollBar::sub-page {{background:transparent;}}
@@ -96,65 +92,56 @@ _MODE_STYLED = []
 
 
 def _theme_rules(kind, th=None):
-    """控件样式规则：颜色全部来自当前主题调色板。"""
+    """控件样式规则：颜色来自 materials 的控件皮肤 token，尺寸来自 control_skin 常量表。
+
+    U9 起这里不再内联任何颜色/尺寸字面量：所有 rgba/#hex 与 radius/px 都由
+    materials.CONTROL_SKIN 与 control_skin.metric() 提供，便于「控件尺寸由 token
+    决定」被指认到单一来源。
+    """
     th = th or materials.palette()
     light = bool(th['light'])
-    ir, ig, ib = th['ink']
-    ar, ag, ab = th['accent_rgb']
-    t1 = th['text1']
-    lr, lg, lb = th.get('line', th['ink'])
+    accent = th['accent']
+    accent_end = th.get('accent2', accent)
 
-    def rgba(r, g, b, a):
-        return 'rgba(%d,%d,%d,%s)' % (r, g, b, a)
+    def skin(key):
+        return materials.control_skin_color(kind, key, th)
+
+    from .components.control_skin import metric
 
     if kind == 'primary':
-        border = rgba(ar, ag, ab, '0.65' if light else '0.55')
-        hover = rgba(ar, ag, ab, '0.95' if light else '0.88')
-        grad_end = th.get('accent2', th['accent'])
-        if light:
-            disabled = ('background:%s; color:rgba(255,255,255,0.8); border-color:%s;'
-                        % (rgba(ar, ag, ab, '0.32'), rgba(ar, ag, ab, '0.32')))
-        else:
-            disabled = ('background:%s; color:rgba(255,255,255,0.42); border-color:rgba(255,255,255,0.08);'
-                        % rgba(ar, ag, ab, '0.18'))
         return ('PrimaryPushButton {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);'
-                ' color:white; border:1px solid %s; border-radius:10px; font-weight:600;}'
+                ' color:white; border:1px solid %s; border-radius:%dpx; font-weight:600;}'
                 ' PrimaryPushButton:hover {border-color:%s; background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);}'
-                ' PrimaryPushButton:disabled {%s}'
+                ' PrimaryPushButton:disabled {background:%s; color:%s; border-color:%s;}'
                 ' PrimaryPushButton:focus {border:1px solid %s;}') % (
-            th['accent'], grad_end, border, hover, grad_end, th['accent'], disabled, th['accent'])
+            accent, accent_end, skin('border'), metric('button_radius'),
+            skin('hover_border'), accent_end, accent,
+            skin('disabled_fill'), skin('disabled_text'), skin('disabled_border'), accent)
     if kind == 'push':
-        focus_rule = ' PushButton:focus {border:1px solid %s;}' % th['accent']
-        if light:
-            return ('PushButton {border-radius:10px; background:#FFFFFF; border:1px solid %s; color:%s; font-weight:500;}'
-                    ' PushButton:hover {background:%s; border-color:%s;}'
-                    ' PushButton:disabled {color:%s; background:%s;}' + focus_rule) % (
-                rgba(lr, lg, lb, '0.24'), t1,
-                rgba(ar, ag, ab, '0.06'), rgba(ar, ag, ab, '0.35'),
-                rgba(ir, ig, ib, '0.38'), rgba(ir, ig, ib, '0.04'))
-        return ('PushButton {border-radius:10px; background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.13); color:white; font-weight:500;}'
-                ' PushButton:hover {background:rgba(255,255,255,0.11); border-color:rgba(255,255,255,0.22);}'
-                ' PushButton:disabled {color:rgba(255,255,255,0.4); background:rgba(255,255,255,0.02);}' + focus_rule)
+        return ('PushButton {border-radius:%dpx; background:%s; border:1px solid %s; color:%s; font-weight:500;}'
+                ' PushButton:hover {background:%s; border-color:%s;}'
+                ' PushButton:disabled {color:%s; background:%s;}'
+                ' PushButton:focus {border:1px solid %s;}') % (
+            metric('button_radius'), skin('fill'), skin('border'), skin('text'),
+            skin('hover_fill'), skin('hover_border'),
+            skin('disabled_text'), skin('disabled_fill'), accent)
     if kind == 'input':
-        focus = rgba(ar, ag, ab, '0.88')
-        combo_focus = ' ComboBox:focus {border:1px solid %s;}' % th['accent']
-        if light:
-            return (('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.92); color:%s; border:1px solid %s;}'
-                    ' LineEdit:focus, SpinBox:focus {border:1.5px solid %s; background:#FFFFFF;}'
-                    ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:%s; background:rgba(241,245,249,0.8);}'
-                    ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}' + combo_focus) % (
-                t1, rgba(lr, lg, lb, '0.24'), focus, rgba(ir, ig, ib, '0.42'), rgba(ar, ag, ab, '0.14')))
-        return (('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.07); color:white; border:1px solid rgba(255,255,255,0.13);}'
-                ' LineEdit:focus, SpinBox:focus {border:1.5px solid %s; background:rgba(255,255,255,0.1);}'
-                ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:rgba(255,255,255,0.4);}'
-                ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}' + combo_focus) % (focus, rgba(ar, ag, ab, '0.18')))
+        disabled_fill = skin('disabled_fill')
+        disabled_bg = (' background:%s;' % disabled_fill) if disabled_fill else ''
+        return (('LineEdit, SpinBox, ComboBox {border-radius:%dpx; background:%s; color:%s; border:1px solid %s;}'
+                 ' LineEdit:focus, SpinBox:focus {border:1.5px solid %s; background:%s;}'
+                 ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:%s;%s}'
+                 ' SpinBox QToolButton:hover {background:%s; border-radius:%dpx;}'
+                 ' ComboBox:focus {border:1px solid %s;}') % (
+            metric('input_radius'), skin('fill'), skin('text'), skin('border'),
+            skin('focus_border'), skin('focus_fill'),
+            skin('disabled_text'), disabled_bg,
+            skin('spin_hover'), metric('spin_radius'), accent))
     if kind == 'card':
-        return 'SettingCard {background:transparent; border:0; border-radius:16px;}'
+        return 'SettingCard {background:transparent; border:0; border-radius:%dpx;}' % metric('card_radius')
     if kind == 'browser':
-        if light:
-            return ('TextBrowser {background:rgba(255,255,255,0.88); color:%s; border:1px solid %s; border-radius:14px;}'
-                    % (th['text2'], rgba(lr, lg, lb, '0.2')))
-        return 'TextBrowser {background:rgba(0,0,0,0.38); color:rgba(255,255,255,0.78); border:1px solid rgba(255,255,255,0.1); border-radius:14px;}'
+        return ('TextBrowser {background:%s; color:%s; border:1px solid %s; border-radius:%dpx;}'
+                % (skin('fill'), skin('text'), skin('border'), metric('browser_radius')))
     return ''
 
 
@@ -185,14 +172,17 @@ def _register_mode_widget(widget, kind):
 
 
 def _style_settings_rail(widget):
+    from .components.control_skin import metric
+
     th = materials.palette()
     widget.setStyleSheet(
         '#settingsRail {background:transparent; border-right:1px solid %s;}'
-        '#settingsRail QPushButton {border:0; border-radius:8px; text-align:left; '
-        'padding:10px 14px; background:transparent; color:%s;}'
+        '#settingsRail QPushButton {border:0; border-radius:%dpx; text-align:left; '
+        'padding:%dpx %dpx; background:transparent; color:%s;}'
         '#settingsRail QPushButton:hover {background:%s;}'
         '#settingsRail QPushButton[railActive="true"] {background:%s; color:%s; font-weight:600;}'
-        % (materials.ecommerce_color('single_card_border'), th['text2'],
+        % (materials.ecommerce_color('single_card_border'), metric('rail_radius'),
+           metric('rail_pad_v'), metric('rail_pad_h'), th['text2'],
            materials.ecommerce_color('navigation_hover'),
            materials.ecommerce_color('navigation_hover'), th['text1']))
 
@@ -207,7 +197,9 @@ def refresh_mode_styles():
             continue
         try:
             if kind == 'group':
-                widget.titleLabel.setStyleSheet('color:%s; font-size:18px; font-weight:600;' % th['text1'])
+                from .components.control_skin import metric
+                widget.titleLabel.setStyleSheet(
+                    'color:%s; font-size:%dpx; font-weight:600;' % (th['text1'], metric('group_font')))
             elif kind == 'caption2':
                 # Standard modes already have a Fluent light/dark pair.
                 # Only custom palettes need a different secondary text pair.
@@ -336,6 +328,11 @@ def _apply_extra_focus_rule(widget):
         return
     if widget.property('_studioFocusRule'):
         return
+    if not widget.styleSheet():
+        # 空样式表说明这个控件的外观还由 Fluent 自带的 QSS 托管；此时追加规则
+        # 会把 Fluent 那份整块顶掉（列表/复选会退回调色板白底）。基线里这类控件
+        # 的焦点环本来也会被 Fluent 抛光覆盖，跳过不改变渲染结果。
+        return
     try:
         accent = materials.palette()['accent']
         rule = ' QWidget:focus {border:1px solid %s;}' % accent
@@ -346,91 +343,9 @@ def _apply_extra_focus_rule(widget):
 
 
 def style_controls(root):
-    for widget in [root, *root.findChildren(QWidget)]:
-        if widget.property('studioStyled'):
-            _apply_extra_focus_rule(widget)
-            continue
-        widget.setProperty('studioStyled', True)
-        _apply_extra_focus_rule(widget)
-        kind = None
-        if widget.objectName() == 'settingsRail':
-            _style_settings_rail(widget)
-            _register_mode_widget(widget, 'settingsrail')
-        if isinstance(widget, PrimaryPushButton):
-            kind = 'primary'
-        elif isinstance(widget, PushButton):
-            kind = 'push'
-        elif isinstance(widget, (LineEdit, SpinBox, ComboBox)):
-            kind = 'input'
-        elif isinstance(widget, SettingCard):
-            kind = 'card'
-        elif isinstance(widget, TextBrowser):
-            kind = 'browser'
-        if kind:
-            _set_control_rules(widget, kind)
-            _register_mode_widget(widget, kind)
-        if isinstance(widget, TitleBarButton):
-            _light = materials.is_light()
-            _color = QColor('#ffffff') if not _light else QColor(*materials.palette()['ink'], 210)
-            widget.setNormalColor(_color)
-            widget.setHoverColor(_color)
-            widget.setPressedColor(_color)
-            _register_mode_widget(widget, 'titlebtn')
-        if isinstance(widget, SettingCardGroup):
-            widget.titleLabel.setStyleSheet('color:%s; font-size:18px; font-weight:600;' % materials.palette()['text1'])
-            _register_mode_widget(widget, 'group')
-        if isinstance(widget, ComboBox):
-            widget._createComboMenu = MethodType(studio_combo_menu, widget)
-        if isinstance(widget, (PushButton, ToolButton, ComboBox)) and widget.__class__.__name__ != 'Indicator':
-            widget._studio_motion = WidgetMotion(widget, primary=isinstance(widget, PrimaryPushButton))
-        if isinstance(widget, CardWidget) and not isinstance(widget, SettingCard):
-            widget._studio_motion = WidgetMotion(widget, card=True)
-        if isinstance(widget, ProgressBar):
-            _accent = QColor(materials.palette()['accent'])
-            widget.setCustomBarColor(_accent, _accent)
-            _track = QColor(255, 255, 255, 24) if not materials.is_light() else QColor(*materials.palette()['ink'], 28)
-            widget.setCustomBackgroundColor(_track, _track)
-            original_bar_color = widget.barColor
-            def bar_color(bar, original=original_bar_color):
-                return QColor(ERROR) if bar.isError() else QColor(WARNING) if bar.isPaused() else original()
-            widget.barColor = MethodType(bar_color, widget)
-            widget._studio_shimmer = Shimmer(widget)
-            _register_mode_widget(widget, 'progress')
-        if isinstance(widget, SwitchButton):
-            _accent = QColor(materials.palette()['accent'])
-            widget.setCheckedIndicatorColor(_accent, _accent)
-            widget.indicator.slideAni.setDuration(MOTION['base'])
-            indicator = widget.indicator
-            original_background = indicator._backgroundColor
-            def sliding_color(control, original=original_background):
-                color = original()
-                if not control.isEnabled():
-                    return color
-                fraction = max(0, min(1, (control.sliderX-5)/20))
-                ar, ag, ab = materials.accent_rgb()
-                return QColor(ar, ag, ab, round(255*fraction)) if fraction > 0 else color
-            indicator._backgroundColor = MethodType(sliding_color, indicator)
-            _register_mode_widget(widget, 'switch')
-        if isinstance(widget, CaptionLabel):
-            font = widget.font(); font.setPixelSize(12); widget.setFont(font)
-            if not widget.text().startswith('●') and not widget.property('statusTone') and widget.text() not in {tr(text) for text in _STATUS_TEXTS}:
-                widget.setTextColor(QColor(materials.THEMES['light']['text2']),
-                                    QColor(materials.THEMES['dark']['text2']))
-                _register_mode_widget(widget, 'caption2')
-        elif isinstance(widget, StrongBodyLabel):
-            font = widget.font(); font.setPixelSize(14 if widget.parentWidget().__class__.__name__ in ('TaskQueueRow', 'TaskGroupHeader', 'RecentCompletedRow') else 18)
-            font.setBold(True); widget.setFont(font)
-        elif isinstance(widget, TitleLabel):
-            font = widget.font(); font.setPixelSize(widget.property('studioTitleSize') or 28); font.setBold(True); widget.setFont(font)
-        if widget.__class__.__name__ in ('ScrollBar', 'SmoothScrollBar') and hasattr(widget, 'handle'):
-            widget.handle.setDarkColor(QColor(*materials.palette()['ink'], 64 if materials.is_light() else 38))
-            widget.groove.darkBackgroundColor = QColor(0,0,0,0)
-            if widget.orientation() == Qt.Vertical:
-                widget.handle.setFixedWidth(6)
-            else:
-                widget.handle.setFixedHeight(6)
-            widget._studio_scroll_hover = ScrollHover(widget)
-            _register_mode_widget(widget, 'scrollbar')
+    """控件皮肤唯一入口（U9）：转发到 control_skin，保持对外签名不变。"""
+    from .components.control_skin import control_skin
+    control_skin(root)
 
 
 def _page_stylesheet(page, opaque_window):
@@ -444,25 +359,9 @@ def _page_stylesheet(page, opaque_window):
 
 
 def style_page(page, opaque_window=None):
-    page.setAttribute(Qt.WA_StyledBackground, True)
-    # Child pages inherit the main window material. Standalone frameless dialogs
-    # (now rounded via StudioDialog) should stay transparent so their own
-    # rounded backing shows through.
-    if opaque_window is None:
-        opaque_window = page.isWindow()
-    page.setProperty('studioOpaque', bool(opaque_window))
-    page.setStyleSheet(_page_stylesheet(page, opaque_window))
-    _register_mode_widget(page, 'page')
-    page.setProperty('isStackedTransparent', True)
-    for area in page.findChildren(QAbstractScrollArea):
-        for bar in (area.verticalScrollBar(), area.horizontalScrollBar()):
-            bar.setStyleSheet(scroll_style())
-            _register_mode_widget(bar, 'native_scrollbar')
-        area.viewport().setAutoFillBackground(False)
-        # QScrollArea.setWidget enables autoFillBackground on its content.
-        # Clear it as well so the window gradient shows between the cards.
-        if hasattr(area, 'widget') and area.widget() is not None:
-            area.widget().setAutoFillBackground(False)
+    """页面皮肤唯一入口（U9）：只做「页面背景 + 字体族」，转发到 control_skin。"""
+    from .components.control_skin import skin_page
+    skin_page(page, opaque_window)
 
 
 class ScrollHover(QObject):

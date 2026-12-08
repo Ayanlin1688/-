@@ -425,6 +425,126 @@ def surface_border(hover=0, elevated=False):
     return QColor(r, g, b, min(255, base + round(THEME['border_add'] * hover)))
 
 
+# ---------------------------------------------------------------------------
+# U9：控件皮肤 token（按钮 / 输入框 / 文本浏览器三类的填充、描边与悬停层级）
+#
+# 结构按 主题模式 × 控件种类 × 状态 组织，是这三类控件配色的唯一来源：
+# theme._theme_rules 不再内联任何 rgba/hex 字面量，全部经 control_skin_color()
+# 取值。数值与收拢前的散点字面量逐项等价（视觉零回归），因此这里没有直接
+# 复用 surface_fill()/surface_border()——那两档是「玻璃表面 / 发丝描边」的
+# 不透明材质，与控件的白色叠加层（深色 7%/11%、浅色纯白）不是同一档语义。
+#
+# 取值语法：
+#   '#RRGGBB'            → 原样返回
+#   (r, g, b, a)         → rgba(r,g,b,a)
+#   (通道名, alpha)       → 由当前主题解出 rgb 后拼 rgba，通道见 _CONTROL_CHANNELS
+_CONTROL_CHANNELS = ('ink', 'line', 'accent', 'white', 'black')
+
+CONTROL_SKIN = {
+    'light': {
+        'primary': {
+            'border': ('accent', 0.65),
+            'hover_border': ('accent', 0.95),
+            'disabled_fill': ('accent', 0.32),
+            'disabled_text': ('white', 0.8),
+            'disabled_border': ('accent', 0.32),
+        },
+        'push': {
+            'fill': '#FFFFFF',
+            'border': ('line', 0.24),
+            'hover_fill': ('accent', 0.06),
+            'hover_border': ('accent', 0.35),
+            'text': '@text1',
+            'disabled_text': ('ink', 0.38),
+            'disabled_fill': ('ink', 0.04),
+        },
+        'input': {
+            'fill': (255, 255, 255, 0.92),
+            'border': ('line', 0.24),
+            'focus_border': ('accent', 0.88),
+            'focus_fill': '#FFFFFF',
+            'text': '@text1',
+            'disabled_text': ('ink', 0.42),
+            'disabled_fill': (241, 245, 249, 0.8),
+            'spin_hover': ('accent', 0.14),
+        },
+        'browser': {
+            'fill': (255, 255, 255, 0.88),
+            'border': ('line', 0.2),
+            'text': '@text2',
+        },
+    },
+    'dark': {
+        'primary': {
+            'border': ('accent', 0.55),
+            'hover_border': ('accent', 0.88),
+            'disabled_fill': ('accent', 0.18),
+            'disabled_text': ('white', 0.42),
+            'disabled_border': ('white', 0.08),
+        },
+        'push': {
+            'fill': ('white', 0.07),
+            'border': ('white', 0.13),
+            'hover_fill': ('white', 0.11),
+            'hover_border': ('white', 0.22),
+            'text': 'white',
+            'disabled_text': ('white', 0.4),
+            'disabled_fill': ('white', 0.02),
+        },
+        'input': {
+            'fill': ('white', 0.07),
+            'border': ('white', 0.13),
+            'focus_border': ('accent', 0.88),
+            'focus_fill': ('white', 0.1),
+            'text': 'white',
+            'disabled_text': ('white', 0.4),
+            'disabled_fill': '',
+            'spin_hover': ('accent', 0.18),
+        },
+        'browser': {
+            'fill': ('black', 0.38),
+            'border': ('white', 0.1),
+            'text': ('white', 0.78),
+        },
+    },
+}
+
+
+def control_skin_color(kind, key, th=None):
+    """取控件皮肤 token 并格式化成 QSS 颜色字符串。
+
+    th 为 palette() 结构；缺省取当前主题。取值语法：
+      ''                    → 空串（该状态在本模式无此规则）
+      '#RRGGBB'             → 原样
+      '@text1' / '@text2'   → 直接引用 palette 的文字色字符串
+      (r, g, b, a)          → rgba(r,g,b,a)
+      (通道名, alpha)        → 由当前主题解出 rgb 后拼 rgba
+    同一 (kind, key) 在明暗两套里必须都存在，缺省直接 KeyError
+    （宁可在开发期炸，也不要静默回退到旧字面量）。
+    """
+    th = th or palette()
+    mode = 'light' if th.get('light') else 'dark'
+    value = CONTROL_SKIN[mode][kind][key]
+    if isinstance(value, str):
+        return th[value[1:]] if value.startswith('@') else value
+    if len(value) == 4:
+        return 'rgba(%d,%d,%d,%s)' % value
+    channel, alpha = value
+    if channel == 'white':
+        rgb = (255, 255, 255)
+    elif channel == 'black':
+        rgb = (0, 0, 0)
+    elif channel == 'ink':
+        rgb = th['ink']
+    elif channel == 'line':
+        rgb = th.get('line', th['ink'])
+    elif channel == 'accent':
+        rgb = th['accent_rgb']
+    else:
+        raise KeyError('unknown control skin channel: %s' % channel)
+    return 'rgba(%d,%d,%d,%s)' % (rgb[0], rgb[1], rgb[2], alpha)
+
+
 def apply_theme_to_labels():
     # Fluent selects the registered light/dark pair in its theme pass. Avoid
     # repolishing every label a second time, including labels on hidden pages.

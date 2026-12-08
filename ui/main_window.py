@@ -22,6 +22,7 @@ from core.scheduler import ScheduleEngine
 from .components.custom_widgets import ensure_ui_font
 from .components.glass_surface import GlassSurface
 from .components.a11y import fill_accessible_names, install_a11y_filter
+from .components.control_skin import install_skin_filter
 from .assets import asset_path
 from .components.studio_dialog import safe_delete_dialog
 from .pages.history_page import HistoryPage
@@ -1052,6 +1053,8 @@ class MainWindow(FluentWindow):
         super().showEvent(event)
         # U8：中央可访问名扫描（幂等；弹开与切页后新控件也会被后续 show 覆盖）。
         install_a11y_filter()
+        # U9：运行期新建控件（弹窗 / 动态行）的套皮兜底，紧跟补名钩子安装。
+        install_skin_filter()
         fill_accessible_names(self)
         if self._restore_maximized:
             self._restore_maximized = False
