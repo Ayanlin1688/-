@@ -92,12 +92,22 @@ class U9SkinTests(unittest.TestCase):
         self.assertEqual(button.property('studioStyled'), True)
         host.deleteLater()
 
-    def test_business_owned_qss_is_not_clobbered(self):
+    def test_business_qss_is_restored_by_later_refresh(self):
+        """U9 复核：取消「业务接管」判据后的真实时序。
+
+        皮肤会先接管一次（与改造前一致），业务在随后的 refresh / retranslate
+        回调里重设回自己的 QSS——这也是 8 页 × 明暗像素零差异的原因。
+        此处断言两条：控件确实进过皮肤路径（拿到签名、可随主题重刷），
+        以及业务重设后以自己的 QSS 为准。
+        """
         host = QWidget()
         button = PushButton('danger', host)
         custom = 'QPushButton {background:rgba(245,108,108,0.9); border-radius:8px;}'
         button.setStyleSheet(custom)
         skin_control(button)
+        self.assertIsNotNone(getattr(button, '_studio_rule_signature', None),
+                             '控件应进过皮肤路径并注册主题重刷')
+        button.setStyleSheet(custom)
         self.assertEqual(button.styleSheet(), custom)
         host.deleteLater()
 

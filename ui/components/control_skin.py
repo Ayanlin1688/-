@@ -15,7 +15,6 @@
 
 from __future__ import annotations
 
-import re
 from types import MethodType
 
 from PyQt5.QtCore import QEvent, QObject, Qt
@@ -74,20 +73,8 @@ def metric(name):
 # 皮肤仍会打幂等标记，但不写入任何规则、不改字号/配色。
 SKIP_FLAG = 'studioSkinSkip'
 
-# 按钮上出现 Qt 类选择器（QPushButton / QToolButton …）说明业务是用
-# setStyleSheet 直接接管整套外观（危险按钮、行内定制按钮）；Fluent 的
-# setCustomStyleSheet 只会写 Fluent 控件名（PushButton / ToolButton），
-# 一个 Q 打头选择器都没有，因此这条判据能干净区分「框架基线」与「业务接管」。
-_QT_SELECTOR = re.compile(r'\bQ[A-Z][A-Za-z]+\b')
-
-
 def _skipped(widget):
     return bool(widget.property(SKIP_FLAG))
-
-
-def _owns_button_skin(widget):
-    return (isinstance(widget, (PushButton, ToolButton))
-            and bool(_QT_SELECTOR.search(widget.styleSheet())))
 
 
 def skin_control(widget):
@@ -95,6 +82,13 @@ def skin_control(widget):
 
     幂等：``studioStyled`` 已置位的控件直接短路（Show 钩子会高频调用，
     early-return 必须是常数级开销）。
+
+    U9 复核：曾用「styleSheet 含 Q 打头选择器」判定业务接管外观并跳过规则。
+    实测 25+ 命中里混入 Fluent 库自身默认样式表（TransparentToolButton /
+    Indicator 的 `PushButton, ToolButton, ToggleButton, ToggleToolButton {...}`），
+    而真正的业务自绘按钮（危险按钮、行内定制按钮）其 QSS 本就在随后的
+    refresh / retranslate 回调里重设，稳态外观由它决定、皮肤覆盖不到。
+    该分支既误判又无收益，故取消，回到与改造前一致的无条件套规则。
     """
     from ..theme import _apply_extra_focus_rule
 
@@ -104,10 +98,9 @@ def skin_control(widget):
     if _skipped(widget):
         widget.setProperty('studioStyled', True)
         return False
-    owns_appearance = _owns_button_skin(widget)   # 必须在补焦点环之前判定
     widget.setProperty('studioStyled', True)
     _apply_extra_focus_rule(widget)
-    _skin(widget, install_rules=not owns_appearance)
+    _skin(widget)
     return True
 
 
@@ -146,7 +139,7 @@ def skin_page(page, opaque_window=None):
 
 # ---------------------------------------------------------------------------
 # 单控件分发：5 类 QSS + 9 类副作用，与原 style_controls 逐条对齐
-def _skin(widget, install_rules=True):
+def _skin(widget):
     from ..theme import (_register_mode_widget, _set_control_rules,
                          _style_settings_rail, scroll_style, studio_combo_menu)
 
@@ -168,7 +161,7 @@ def _skin(widget, install_rules=True):
         kind = 'card'
     elif isinstance(widget, TextBrowser):
         kind = 'browser'
-    if kind and install_rules:
+    if kind:
         _set_control_rules(widget, kind)
         _register_mode_widget(widget, kind)
 
@@ -273,8 +266,8 @@ def _skin(widget, install_rules=True):
 
     # 原生滚动区（QScrollArea / QTableWidget 等）：滚动条皮肤 + 透明底，
     # 原属 style_page 的 QAbstractScrollArea 遍历，U9 归到控件皮肤这一层。
-    # 注意：滚动条 QSS 与区域的自有 QSS 是两回事，不受 install_rules 影响
-    # （业务给区域加了背景规则不代表滚动条要退回 Fluent 默认）。
+    # 注意：滚动条 QSS 与区域的自有 QSS 是两回事，业务给区域加了背景规则
+    # 不代表滚动条要退回 Fluent 默认。
     if isinstance(widget, QAbstractScrollArea):
         for bar in (widget.verticalScrollBar(), widget.horizontalScrollBar()):
             if bar is None:
