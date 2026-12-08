@@ -2470,6 +2470,10 @@ class SettingsPage(QWidget):
         combo.currentTextChanged.connect(lambda *_args, model_kind=kind: self._persist_models(kind=model_kind))
         remove.clicked.connect(lambda checked=False, model_row=row, model_kind=kind:
                                self._remove_model_row(model_row, model_kind))
+        # U9：运行期新建的模型行不在页面遍历范围里，直接走控件皮肤单一入口
+        # （等价于旧版此处对单行的套皮调用，只是不再经 theme 的转发壳）。
+        from ..components.control_skin import control_skin
+        control_skin(row)
         if persist:
             self._persist_models(kind=kind)
             self._fit_pool_models_card(kind)

@@ -37,7 +37,7 @@ def _call_sites():
                 continue
             if line.lstrip().startswith('def '):
                 continue  # 定义本身
-            found.append((str(path.relative_to(ROOT)), number, line.strip()))
+            found.append((path.relative_to(ROOT).as_posix(), number, line.strip()))
     return found
 
 
@@ -64,7 +64,7 @@ class U9SkinTests(unittest.TestCase):
     def test_style_page_stylesheet_has_no_control_selectors(self):
         page = QWidget()
         page.setObjectName('u9DemoPage')
-        style_page(page)
+        style_page(page, opaque_window=False)
         rules = page.styleSheet()
         self.assertEqual(rules, _page_stylesheet(page, False))
         for selector in ('PushButton', 'LineEdit', 'QScrollBar', 'ComboBox', 'SpinBox',
