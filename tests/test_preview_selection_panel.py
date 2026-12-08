@@ -38,7 +38,7 @@ class PreviewSelectionScaleTests(unittest.TestCase):
                 flush_layout(self.app, panel)
             self.assertEqual(panel.title_labels['carousel'].font().pixelSize(), px(13))
             self.assertEqual(panel.clear_buttons['carousel'].font().pixelSize(), px(11))
-            self.assertEqual(panel.clear_buttons['carousel'].height(), px(26))
+            self.assertEqual(panel.clear_buttons['carousel'].height(), px(28))
             self.assertEqual(panel.hint_label.font().pixelSize(), px(11))
             margins = panel._content_layout.contentsMargins()
             self.assertEqual((margins.left(), margins.top(), margins.right(), margins.bottom()),

@@ -50,7 +50,8 @@ class FilterTabs(QWidget):
         for name in self.LEVELS:
             chip = PushButton(tr(name))
             chip.setProperty('studioStyled', True)
-            chip.setFixedHeight(26)
+            # U8：热区 ≥28px（原固定 26px 过窄；WrapLayout 头行按高度自适应）。
+            chip.setMinimumHeight(px(28))
             chip.setCursor(Qt.PointingHandCursor)
             chip.clicked.connect(lambda checked=False, n=name: self.setCurrentText(n))
             self._buttons[name] = chip
@@ -128,11 +129,11 @@ class WorkspaceLog(LogDrawer):
         self.filter_box.currentTextChanged.connect(self._render)
         header.addWidget(self.filter_box)
         header.addSpacing(12)
-        self.export_button = style_button(TransparentToolButton(FIF.SAVE)); self.export_button.setFixedSize(28, 24)
+        self.export_button = style_button(TransparentToolButton(FIF.SAVE)); self.export_button.setFixedSize(px(28), px(28))
         self.export_button.setToolTip(tr('导出')); self.export_button.clicked.connect(self.export)
-        self.clear_button = style_button(TransparentToolButton(FIF.DELETE)); self.clear_button.setFixedSize(28, 24)
+        self.clear_button = style_button(TransparentToolButton(FIF.DELETE)); self.clear_button.setFixedSize(px(28), px(28))
         self.clear_button.setToolTip(tr('清空')); self.clear_button.clicked.connect(self.clear)
-        self.toggle_button = style_button(TransparentToolButton(FIF.UP)); self.toggle_button.setFixedSize(28, 24)
+        self.toggle_button = style_button(TransparentToolButton(FIF.UP)); self.toggle_button.setFixedSize(px(28), px(28))
         self.toggle_button.setToolTip(tr('折叠 / 展开日志')); self.toggle_button.clicked.connect(self.toggle)
         for button in (self.clear_button, self.export_button):
             header.addWidget(button)

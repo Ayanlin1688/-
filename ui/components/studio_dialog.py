@@ -15,6 +15,7 @@ from qfluentwidgets import (
     CaptionLabel, FluentIcon as FIF, StrongBodyLabel, TransparentToolButton,
 )
 from core.i18n import register_retranslate, translate_text, tr
+from .a11y import fill_accessible_names
 from ..i18n_helpers import retranslate_tree
 from ..tokens import px
 
@@ -162,6 +163,8 @@ class StudioDialogBase:
     def showEvent(self, event):
         super().showEvent(event)
         self._normalize_dialog_controls()
+        # U8：所有 StudioDialog 子类弹开即补可访问名（幂等，不重排 U7-a 外壳）。
+        fill_accessible_names(self)
 
     def set_title(self, text):
         self.header.title_label.setText(text)
@@ -176,6 +179,8 @@ class StudioDialogBase:
                 handler()
             except Exception:
                 pass
+        # U8：语言切换时刷新弹窗内自动命名的 accName。
+        fill_accessible_names(self)
 
     def paintEvent(self, event):
         """surface.floating 绘制链（顺序与 glass_surface 的 floating 分支一致）。"""

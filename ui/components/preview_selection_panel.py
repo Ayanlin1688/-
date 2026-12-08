@@ -465,7 +465,8 @@ class PreviewSelectionPanel(QWidget):
         for kind, group in self.groups.items():
             group['layout'].setSpacing(px(12))
             group['grid'].setSpacing(px(8))
-            self.clear_buttons[kind].setFixedHeight(px(26))
+            # U8：取消全选热区 ≥28px（原固定 26px），QSS 仅调色不改尺寸。
+            self.clear_buttons[kind].setFixedHeight(px(28))
             font = self.clear_buttons[kind].font()
             font.setPixelSize(px(11))
             self.clear_buttons[kind].setFont(font)

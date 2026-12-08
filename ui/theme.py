@@ -4,7 +4,8 @@ import weakref
 from types import MethodType
 from PyQt5.QtCore import Qt, QEvent, QObject, QSize
 from PyQt5.QtGui import QPalette, QColor, QPainter
-from PyQt5.QtWidgets import QWidget, QAbstractScrollArea, QApplication
+from PyQt5.QtWidgets import (QWidget, QAbstractScrollArea, QApplication, QToolButton,
+                             QCheckBox, QRadioButton, QListWidget)
 from qframelesswindow.titlebar.title_bar_buttons import TitleBarButton
 from qfluentwidgets import (
     PrimaryPushButton, PushButton, LineEdit, SpinBox, ComboBox, SettingCard,
@@ -119,30 +120,34 @@ def _theme_rules(kind, th=None):
         return ('PrimaryPushButton {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);'
                 ' color:white; border:1px solid %s; border-radius:10px; font-weight:600;}'
                 ' PrimaryPushButton:hover {border-color:%s; background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);}'
-                ' PrimaryPushButton:disabled {%s}') % (th['accent'], grad_end, border, hover, grad_end, th['accent'], disabled)
+                ' PrimaryPushButton:disabled {%s}'
+                ' PrimaryPushButton:focus {border:1px solid %s;}') % (
+            th['accent'], grad_end, border, hover, grad_end, th['accent'], disabled, th['accent'])
     if kind == 'push':
+        focus_rule = ' PushButton:focus {border:1px solid %s;}' % th['accent']
         if light:
             return ('PushButton {border-radius:10px; background:#FFFFFF; border:1px solid %s; color:%s; font-weight:500;}'
                     ' PushButton:hover {background:%s; border-color:%s;}'
-                    ' PushButton:disabled {color:%s; background:%s;}') % (
+                    ' PushButton:disabled {color:%s; background:%s;}' + focus_rule) % (
                 rgba(lr, lg, lb, '0.24'), t1,
                 rgba(ar, ag, ab, '0.06'), rgba(ar, ag, ab, '0.35'),
                 rgba(ir, ig, ib, '0.38'), rgba(ir, ig, ib, '0.04'))
         return ('PushButton {border-radius:10px; background:rgba(255,255,255,0.07); border:1px solid rgba(255,255,255,0.13); color:white; font-weight:500;}'
                 ' PushButton:hover {background:rgba(255,255,255,0.11); border-color:rgba(255,255,255,0.22);}'
-                ' PushButton:disabled {color:rgba(255,255,255,0.4); background:rgba(255,255,255,0.02);}')
+                ' PushButton:disabled {color:rgba(255,255,255,0.4); background:rgba(255,255,255,0.02);}' + focus_rule)
     if kind == 'input':
         focus = rgba(ar, ag, ab, '0.88')
+        combo_focus = ' ComboBox:focus {border:1px solid %s;}' % th['accent']
         if light:
-            return ('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.92); color:%s; border:1px solid %s;}'
+            return (('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.92); color:%s; border:1px solid %s;}'
                     ' LineEdit:focus, SpinBox:focus {border:1.5px solid %s; background:#FFFFFF;}'
                     ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:%s; background:rgba(241,245,249,0.8);}'
-                    ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}') % (
-                t1, rgba(lr, lg, lb, '0.24'), focus, rgba(ir, ig, ib, '0.42'), rgba(ar, ag, ab, '0.14'))
-        return ('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.07); color:white; border:1px solid rgba(255,255,255,0.13);}'
+                    ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}' + combo_focus) % (
+                t1, rgba(lr, lg, lb, '0.24'), focus, rgba(ir, ig, ib, '0.42'), rgba(ar, ag, ab, '0.14')))
+        return (('LineEdit, SpinBox, ComboBox {border-radius:10px; background:rgba(255,255,255,0.07); color:white; border:1px solid rgba(255,255,255,0.13);}'
                 ' LineEdit:focus, SpinBox:focus {border:1.5px solid %s; background:rgba(255,255,255,0.1);}'
                 ' LineEdit:disabled, SpinBox:disabled, ComboBox:disabled {color:rgba(255,255,255,0.4);}'
-                ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}') % (focus, rgba(ar, ag, ab, '0.18'))
+                ' SpinBox QToolButton:hover {background:%s; border-radius:6px;}' + combo_focus) % (focus, rgba(ar, ag, ab, '0.18')))
     if kind == 'card':
         return 'SettingCard {background:transparent; border:0; border-radius:16px;}'
     if kind == 'browser':
@@ -321,11 +326,32 @@ class SettingSurface:
             pass
 
 
+def _apply_extra_focus_rule(widget):
+    """U8：三类主题 QSS 之外的可聚焦控件补焦点环（Tab 可见性）。
+
+    追加而非替换已有 stylesheet；_studioFocusRule 标记保证幂等，
+    style_button 等提前设置 studioStyled 的控件也走这条分支。
+    """
+    if not isinstance(widget, (QToolButton, QCheckBox, QRadioButton, QListWidget)):
+        return
+    if widget.property('_studioFocusRule'):
+        return
+    try:
+        accent = materials.palette()['accent']
+        rule = ' QWidget:focus {border:1px solid %s;}' % accent
+        widget.setStyleSheet((widget.styleSheet() or '').rstrip() + '\n' + rule)
+        widget.setProperty('_studioFocusRule', True)
+    except RuntimeError:
+        pass
+
+
 def style_controls(root):
     for widget in [root, *root.findChildren(QWidget)]:
         if widget.property('studioStyled'):
+            _apply_extra_focus_rule(widget)
             continue
         widget.setProperty('studioStyled', True)
+        _apply_extra_focus_rule(widget)
         kind = None
         if widget.objectName() == 'settingsRail':
             _style_settings_rail(widget)

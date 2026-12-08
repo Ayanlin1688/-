@@ -64,6 +64,8 @@ class MatchDialog(StudioDialog):
         self.match_method_label.setWordWrap(True)
         layout.addWidget(self.match_method_label)
         self.model_combo = ModelComboBox()
+        # U8：库 ComboBox 无 text/tooltip/objectName 可取可访问名，补语义提示。
+        self.model_combo.setToolTip(tr('模型'))
         layout.addWidget(self.model_combo)
         self.binding_summary = CaptionLabel(tr('已绑定0张参考图'))
         layout.addWidget(self.binding_summary)

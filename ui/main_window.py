@@ -21,6 +21,7 @@ from core.network_clock import NetworkClock
 from core.scheduler import ScheduleEngine
 from .components.custom_widgets import ensure_ui_font
 from .components.glass_surface import GlassSurface
+from .components.a11y import fill_accessible_names, install_a11y_filter
 from .assets import asset_path
 from .components.studio_dialog import safe_delete_dialog
 from .pages.history_page import HistoryPage
@@ -286,6 +287,9 @@ class MainWindow(FluentWindow):
             self.titleBar.mouseDoubleClickEvent = self._studio_titlebar_double_click
         except Exception:
             pass
+        # U8：窗口三键是 qfluentwidgets/qframelesswindow 库内控件（无 text/tooltip/
+        # objectName），中央扫描兜底取不到名，必须显式命名；语言切换链尾会重设。
+        self._apply_titlebar_a11y_names()
         self._harden_titlebar_drag()
 
         shell_right = QVBoxLayout()
@@ -311,6 +315,16 @@ class MainWindow(FluentWindow):
         page = self._shell_routes.get(route_key)
         if page is not None:
             self.switchTo(page)
+
+    def _apply_titlebar_a11y_names(self):
+        """U8：窗口三键显式可访问名（随语言重设，幂等）。"""
+        for attr, key in (('minBtn', '最小化'), ('maxBtn', '最大化'), ('closeBtn', '关闭')):
+            try:
+                button = getattr(self.titleBar, attr, None)
+                if button is not None:
+                    button.setAccessibleName(tr(key))
+            except RuntimeError:
+                continue
 
     def _toggle_shell_sidebar(self):
         """标题栏折叠按钮：扩展/收起侧栏并记忆偏好。"""
@@ -621,6 +635,9 @@ class MainWindow(FluentWindow):
             self._retranslate_chrome()
             self._retranslate_pages()
             self._retranslate_dynamic_chrome()
+            # U8：重翻后重跑中央扫描，自动取名的 accName 跟随新语言文案。
+            self._apply_titlebar_a11y_names()
+            fill_accessible_names(self)
             self._last_retranslated_language = current_language()
         finally:
             self._retranslating_ui = False
@@ -1033,6 +1050,9 @@ class MainWindow(FluentWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
+        # U8：中央可访问名扫描（幂等；弹开与切页后新控件也会被后续 show 覆盖）。
+        install_a11y_filter()
+        fill_accessible_names(self)
         if self._restore_maximized:
             self._restore_maximized = False
             self.showMaximized()

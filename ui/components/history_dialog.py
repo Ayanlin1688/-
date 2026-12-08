@@ -5,6 +5,7 @@ from qfluentwidgets import CaptionLabel, CheckBox, PushButton, RadioButton
 
 from core.i18n import tr
 from .studio_dialog import StudioDialog
+from ..tokens import px
 
 
 class DeleteHistoryDialog(StudioDialog):
@@ -20,6 +21,11 @@ class DeleteHistoryDialog(StudioDialog):
         self.body_layout.addWidget(self.summary_label)
         self.keep_files = RadioButton(tr('仅删除记录，保留已生成视频文件'))
         self.delete_files = RadioButton(tr('删除记录并清理输出文件（优先放入回收站，可恢复）'))
+        # U8：Fluent 的 QRadioButton QSS 钉死 min/max-height:24px（show 时会
+        # 覆写 QWidget 高度属性），必须追加同选择器 QSS 才能真正扩到 28px。
+        for button in (self.keep_files, self.delete_files):
+            button.setStyleSheet((button.styleSheet() or '').rstrip()
+                                 + '\nQRadioButton {min-height: %dpx; max-height: %dpx;}' % (px(28), px(28)))
         self.keep_files.setChecked(True)
         self.body_layout.addWidget(self.keep_files)
         self.body_layout.addWidget(self.delete_files)
