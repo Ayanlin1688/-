@@ -1,15 +1,16 @@
-"""统一弹窗外壳：12px 自绘圆角 + 自绘标题头（标题 + 关闭），全应用共用。
+"""统一弹窗外壳：surface.floating 材质（20 圆角）+ 自绘标题头（标题 + 关闭），全应用共用。
 
 QFramelessWidgets 自带的对话框标题栏没有标题文字且在 Windows 10 上是直角，
 这里统一接管：隐藏系统标题栏、绘制圆角窗口、提供可拖拽的标题行。
-"""
 
-import math
+U7-a：外壳与悬浮岛（surface.floating）统一——圆角取 token 20、窗口外留白 16px
+承载 32px 模糊环带、内容区为 16 圆角 GlassSurface 内容卡、标题 18px、按钮高 32。
+"""
 
 from PyQt5 import sip
 from PyQt5.QtCore import Qt, QRectF, QObject
-from PyQt5.QtGui import QColor, QLinearGradient, QPainter, QPainterPath
-from PyQt5.QtWidgets import QHBoxLayout, QVBoxLayout, QWidget
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
+from PyQt5.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
 from qfluentwidgets import (
     CaptionLabel, FluentIcon as FIF, StrongBodyLabel, TransparentToolButton,
 )
@@ -17,8 +18,12 @@ from core.i18n import register_retranslate, translate_text, tr
 from ..i18n_helpers import retranslate_tree
 from ..tokens import px
 
-WINDOW_RADIUS = 12
-WINDOW_MARGIN = 8
+WINDOW_RADIUS = 20  # surface.floating radius
+WINDOW_MARGIN = 16  # 承载 paint_floating_blur 的 32px 环带（外圈被窗边裁切属预期）
+BODY_RADIUS = 16  # surface.card 内容卡圆角
+HEADER_HEIGHT = 48
+CONTROL_MIN_HEIGHT = 32
+CONTROL_MIN_WIDTH = 72
 
 
 def is_dialog_alive(dialog):
@@ -61,16 +66,17 @@ class DialogHeader(QWidget):
         self.dialog = dialog
         self._title_source = title
         self._drag_offset = None
-        self.setFixedHeight(42)
+        self.setFixedHeight(px(HEADER_HEIGHT))
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(14, 0, 8, 0)
+        layout.setContentsMargins(px(16), 0, px(10), 0)
         layout.setSpacing(10)
-        self.title_label = dialog_label(title, 15, '#F4F5F7', True)
+        self.title_label = dialog_label(title, 18, '#F4F5F7', True)
         layout.addWidget(self.title_label)
         layout.addStretch(1)
         self.close_button = TransparentToolButton(FIF.CLOSE)
-        self.close_button.setFixedSize(32, 32)
+        self.close_button.setFixedSize(px(32), px(32))
         self.close_button.setToolTip(tr('关闭（Esc）'))
+        self.close_button.setAccessibleName(tr('关闭'))
         self.close_button.clicked.connect(self.dialog.reject)
         layout.addWidget(self.close_button)
 
@@ -79,6 +85,7 @@ class DialogHeader(QWidget):
         if translated:
             self.title_label.setText(translated)
         self.close_button.setToolTip(tr('关闭（Esc）'))
+        self.close_button.setAccessibleName(tr('关闭'))
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -117,16 +124,44 @@ class StudioDialogBase:
             stock.hide()
             stock.setFixedHeight(0)
         shell = QVBoxLayout(self)
-        shell.setContentsMargins(WINDOW_MARGIN, WINDOW_MARGIN, WINDOW_MARGIN, WINDOW_MARGIN)
+        margin = px(WINDOW_MARGIN)
+        shell.setContentsMargins(margin, margin, margin, margin)
         shell.setSpacing(0)
         self.header = DialogHeader(self, title)
         shell.addWidget(self.header)
-        self.body = QWidget()
+        # U7-a：内容区改用 GlassSurface 内容卡（16 圆角 + 1px 高光，无折射/无外阴影），
+        # 与 surface.card 同语言；局部导入避免包初始化环。
+        from .glass_surface import GlassSurface
+        self.body = GlassSurface(radius=BODY_RADIUS, elevated=False, refraction=False)
         self.body.setObjectName('studioDialogBody')
         shell.addWidget(self.body, 1)
         self.body_layout = QVBoxLayout(self.body)
         self.body_layout.setContentsMargins(16, 2, 16, 14)
         self.body_layout.setSpacing(14)
+
+    def _normalize_dialog_controls(self):
+        """U7-a：把弹窗内按钮归一到 32px 高（纯文字按钮补 72px 宽）。
+
+        幂等：只在首次显示时执行一次。不重排布局、不改文案、不动已有更大规格
+        （例如恢复弹窗的 34/36px 按钮）。
+        """
+        if getattr(self, '_studio_controls_normalized', False):
+            return
+        self._studio_controls_normalized = True
+        min_height, min_width = px(CONTROL_MIN_HEIGHT), px(CONTROL_MIN_WIDTH)
+        for button in self.findChildren(QPushButton):
+            try:
+                if button.minimumHeight() < min_height:
+                    button.setMinimumHeight(min_height)
+                plain_text = bool(button.text().strip()) and button.icon().isNull()
+                if plain_text and button.minimumWidth() < min_width:
+                    button.setMinimumWidth(min_width)
+            except RuntimeError:
+                continue
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._normalize_dialog_controls()
 
     def set_title(self, text):
         self.header.title_label.setText(text)
@@ -143,28 +178,28 @@ class StudioDialogBase:
                 pass
 
     def paintEvent(self, event):
+        """surface.floating 绘制链（顺序与 glass_surface 的 floating 分支一致）。"""
+        from ..materials import (
+            floating_fill, paint_floating_blur, paint_floating_inner_reflect,
+            paint_floating_thickness, surface_border,
+        )
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         margin, radius = px(WINDOW_MARGIN), px(WINDOW_RADIUS)
         rect = QRectF(self.rect()).adjusted(margin, margin, -margin, -margin)
         path = QPainterPath()
         path.addRoundedRect(rect, radius, radius)
+        # 先画外圈模糊环带（落在 margin 内；超出窗口的部分被窗边裁掉属预期）。
+        paint_floating_blur(painter, rect, path)
+        painter.save()
         painter.setClipPath(path)
-        from ..materials import frame_line_color, palette
-        th = palette()
-        # 弹窗底色取主题基底并微微提亮，顶部叠一层主题光晕。
-        base = QColor(th['bg1']).lighter(104 if th['light'] else 118)
-        painter.fillRect(rect, base)
-        wash = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        ar, ag, ab = th['accent_rgb']
-        br, bv, bb = th['accent2_rgb']
-        wash.setColorAt(0, QColor(ar, ag, ab, 26 if th['light'] else 16))
-        wash.setColorAt(1, QColor(br, bv, bb, 0))
-        painter.fillRect(rect, wash)
-        painter.setClipping(False)
-        painter.setPen(frame_line_color())
+        painter.fillPath(path, floating_fill())
+        paint_floating_inner_reflect(painter, rect, path)
+        paint_floating_thickness(painter, rect)
+        painter.restore()
         painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
+        painter.setPen(QPen(surface_border(0, elevated=True), 1))
+        painter.drawRoundedRect(rect.adjusted(.5, .5, -.5, -.5), radius, radius)
 
 
 def make_studio_dialog_class():
