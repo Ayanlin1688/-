@@ -246,7 +246,7 @@ class ImageLightboxTests(_QtCase):
                     self.assertIn('KB', dialog.metadata_label.text())
                     self.assertFalse(dialog.prev_button.isEnabled())
                     for button in (dialog.prev_button, dialog.next_button):
-                        self.assertEqual(button.width(), px(40))
+                        self.assertEqual(button.width(), px(44))
                         self.assertLessEqual(abs(button.geometry().center().y()-dialog.body.rect().center().y()), 1)
                     self.assertEqual(dialog.prev_button.x(), px(24))
                     self.assertEqual(dialog.body.width()-dialog.next_button.geometry().right()-1, px(24))

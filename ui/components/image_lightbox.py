@@ -10,7 +10,7 @@
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QRectF, QSize, pyqtSignal
-from PyQt5.QtGui import QColor, QPainter, QPen, QPixmap
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QDialog, QFrame, QGraphicsPixmapItem, QGraphicsScene, QGraphicsView,
     QHBoxLayout, QLabel, QVBoxLayout, QWidget,
@@ -209,6 +209,47 @@ class _RoundButton(QWidget):
         super().mouseReleaseEvent(event)
 
 
+def _top_rounded_path(rect, radius):
+    """顶部两角圆角、底部齐平的路径（工具条与图片区分界线保持水平）。"""
+    path = QPainterPath()
+    path.moveTo(rect.left(), rect.bottom())
+    path.lineTo(rect.left(), rect.top() + radius)
+    path.arcTo(QRectF(rect.left(), rect.top(), radius * 2, radius * 2), 180, -90)
+    path.lineTo(rect.right() - radius, rect.top())
+    path.arcTo(QRectF(rect.right() - radius * 2, rect.top(), radius * 2, radius * 2), 90, -90)
+    path.lineTo(rect.right(), rect.bottom())
+    path.closeSubpath()
+    return path
+
+
+class _LightboxHeader(QWidget):
+    """灯箱工具条：surface.floating 自绘（填充 + 上缘反光 + 底缘厚度 + 1px 描边）。
+
+    原来是旧 QSS 直接上色（`lightbox_dark_header` 等电商专用色），与主界面的
+    悬浮材质语言脱节；U7-b 起改走 materials 的 floating 绘制链。
+    """
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        rect = QRectF(self.rect())
+        # 与 #lightboxPanel 的 16px 圆角对齐（取两者较小值），否则工具条 20px
+        # 圆角会越过面板边角、把遮罩露出来。
+        radius = min(px(materials.SURFACE_FLOATING['radius']), px(16))
+        path = _top_rounded_path(rect, radius)
+        painter.save()
+        painter.setClipPath(path)
+        painter.fillPath(path, materials.floating_fill())
+        materials.paint_floating_inner_reflect(painter, rect, path)
+        materials.paint_floating_thickness(painter, rect)
+        painter.restore()
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(materials.surface_border(0, elevated=True), 1))
+        painter.drawPath(_top_rounded_path(rect.adjusted(.5, .5, -.5, -.5), radius))
+        painter.end()
+        super().paintEvent(event)
+
+
 class ImageLightbox(QDialog):
     """全屏图片灯箱。show_images() 是页面层入口。"""
 
@@ -239,7 +280,7 @@ class ImageLightbox(QDialog):
         panel_layout.setContentsMargins(0, 0, 0, 0)
         panel_layout.setSpacing(0)
 
-        self.header = QWidget(self.panel)
+        self.header = _LightboxHeader(self.panel)
         self.header.setObjectName('lightboxHeader')
         self.header.setFixedHeight(px(56))
         header_layout = QHBoxLayout(self.header)
@@ -270,6 +311,7 @@ class ImageLightbox(QDialog):
             hover=QColor(materials.ECOMMERCE['close_hover']).getRgb()[:3],
             font_size=px(16), parent=self.header)
         self.close_button.setToolTip(tr('关闭（Esc）'))
+        self.close_button.setAccessibleName(tr('关闭'))
         self.close_button.clicked.connect(self._close)
         header_layout.addWidget(self.close_button)
         panel_layout.addWidget(self.header)
@@ -284,16 +326,20 @@ class ImageLightbox(QDialog):
             lambda step: self.previous_image() if step < 0 else self.next_image())
         body_layout.addWidget(self.view, 1)
         panel_layout.addWidget(self.body, 1)
-        self.prev_button = _RoundButton('‹', size=px(40),
+        # U7-b：左右翻页热区 40×40 → 44×44（_RoundButton 是自绘 QWidget，
+        # U8 的 accName 扫描覆盖不到，这里显式补 accessibleName）。
+        self.prev_button = _RoundButton('‹', size=px(44),
                                         background=materials.ECOMMERCE['nav_bg'],
                                         hover=materials.ECOMMERCE['nav_hover'],
                                         parent=self.body)
-        self.next_button = _RoundButton('›', size=px(40),
+        self.next_button = _RoundButton('›', size=px(44),
                                         background=materials.ECOMMERCE['nav_bg'],
                                         hover=materials.ECOMMERCE['nav_hover'],
                                         parent=self.body)
         self.prev_button.setToolTip(tr('上一张（←）'))
         self.next_button.setToolTip(tr('下一张（→）'))
+        self.prev_button.setAccessibleName(tr('上一张'))
+        self.next_button.setAccessibleName(tr('下一张'))
         self.prev_button.clicked.connect(self.previous_image)
         self.next_button.clicked.connect(self.next_image)
         self._apply_theme()
@@ -312,19 +358,32 @@ class ImageLightbox(QDialog):
         self.title_label.setText(tr('图片预览'))
         self.hint_label.setText(tr('滚轮缩放 · 拖拽平移 · ←/→ 切换 · Esc 关闭'))
         self.close_button.setToolTip(tr('关闭（Esc）'))
+        self.close_button.setAccessibleName(tr('关闭'))
         self.prev_button.setToolTip(tr('上一张（←）'))
         self.next_button.setToolTip(tr('下一张（→）'))
+        self.prev_button.setAccessibleName(tr('上一张'))
+        self.next_button.setAccessibleName(tr('下一张'))
         self.counter_label.setToolTip(tr('当前第 {index} 张').format(
             index=self._index + 1))
         self._show_current()
 
+    # —— 遮罩 ——
+    def paintEvent(self, event):
+        """整窗遮罩：设计稿 HIG lightbox overlay `#000000d9`（= ECOMMERCE['mask']）。
+
+        此前只有 WA_TranslucentBackground 而没有绘制，面板外直接透出桌面
+        （实测像素 (0,0,0,0)）；遮罩属内容色而非主题色，因此取电商固定色板
+        的 mask token，不随主题变化。面板本身有 QSS 圆角，这里不重复画。
+        """
+        painter = QPainter(self)
+        painter.fillRect(self.rect(), QColor(*materials.ECOMMERCE['mask']))
+        painter.end()
+        super().paintEvent(event)
+
     # —— 主题 ——
     def _apply_theme(self):
         colors = materials.palette()
-        light = bool(colors.get('light'))
-        header_bg = (materials.ECOMMERCE['lightbox_light_header'] if light
-                     else materials.ECOMMERCE['lightbox_dark_header'])
-        body_bg = (materials.ECOMMERCE['lightbox_light_body'] if light
+        body_bg = (materials.ECOMMERCE['lightbox_light_body'] if colors.get('light')
                    else materials.ECOMMERCE['lightbox_dark_body'])
         text1 = colors['text1']
         text2 = colors['text2']
@@ -332,10 +391,10 @@ class ImageLightbox(QDialog):
         self.panel.setStyleSheet(
             'QWidget#lightboxPanel {background: %s; border-radius: %dpx;}'
             % (body_bg, px(16)))
+        # U7-b：工具条改由 _LightboxHeader.paintEvent 画 surface.floating，
+        # QSS 只保留「无背景」（避免重复上色盖住自绘材质）。
         self.header.setStyleSheet(
-            'QWidget#lightboxHeader {background: %s; border-top-left-radius: %dpx;'
-            ' border-top-right-radius: %dpx; border-bottom: 1px solid %s;}'
-            % (header_bg, px(16), px(16), materials.rgba(colors['border'])))
+            'QWidget#lightboxHeader {background: transparent; border: 0;}')
         self.accent_square.setStyleSheet(
             'background: %s; border-radius: %dpx;' % (accent, px(3)))
         self.title_label.setStyleSheet(
@@ -407,7 +466,8 @@ class ImageLightbox(QDialog):
 
     # —— 布局 ——
     def _place_navs(self):
-        bottom = px(40)
+        # bottom 取按钮实际高度，保证左右箭头在图片区垂直居中；左右边距仍是 24。
+        bottom = px(44)
         self.prev_button.move(px(24), max(0, (self.body.height() - bottom) // 2))
         self.next_button.move(max(0, self.body.width() - bottom - px(24)),
                               max(0, (self.body.height() - bottom) // 2))
@@ -425,7 +485,7 @@ class ImageLightbox(QDialog):
 
     def refresh_interface_scale(self):
         self.header.setFixedHeight(px(56))
-        for button, size in ((self.prev_button, 40), (self.next_button, 40), (self.close_button, 32)):
+        for button, size in ((self.prev_button, 44), (self.next_button, 44), (self.close_button, 32)):
             button.setFixedSize(px(size), px(size))
         self.body.layout().setContentsMargins(px(72), px(12), px(72), px(12))
         self._apply_theme()

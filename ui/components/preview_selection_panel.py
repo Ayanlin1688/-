@@ -434,10 +434,16 @@ class PreviewSelectionPanel(QWidget):
                 tile.retranslate_ui()
 
     def refresh_colors(self):
+        # U7-b：内容层换 surface.card，面板基底沿用 sidebar token（既有断言依赖，
+        # 两者色值等价：浅色 #FFFFFF vs rgba(255,255,255,252)、深色 #181C28 vs
+        # rgba(17,26,49,224)），左缘补 1px surface_border 与预览覆层分隔。
         background = materials.ecommerce_color('preview_sidebar_bg')
-        self.setStyleSheet('QWidget#previewSelectionPanel {background:%s;}' % background)
-        self._content.setStyleSheet('background:%s;' % background)
-        self.scroll_area.setStyleSheet('QScrollArea {background:%s; border:none;}' % background)
+        card = materials.rgba(materials.palette()['surface'])
+        self.setStyleSheet(
+            'QWidget#previewSelectionPanel {background:%s; border-left:1px solid %s;}'
+            % (background, materials.rgba(materials.surface_border().getRgb())))
+        self._content.setStyleSheet('background:%s;' % card)
+        self.scroll_area.setStyleSheet('QScrollArea {background:%s; border:none;}' % card)
         self.hint_label.setStyleSheet('background:%s; color:%s;' % (
             background, materials.ecommerce_color('preview_hint')))
         for kind in _KINDS:
@@ -446,12 +452,13 @@ class PreviewSelectionPanel(QWidget):
             self.empty_labels[kind].setStyleSheet('background:transparent; color:%s;' %
                                                  materials.ecommerce_color('preview_hint'))
             button = self.clear_buttons[kind]
+            # 取消全选：圆角取容器档 px(12)、内距 px(8)，高度仍由 U8 的 px(28) 决定。
             button.setStyleSheet('QPushButton {color:%s; background:%s; border:1px solid %s; '
                                  'border-radius:%dpx; padding:0 %dpx;} '
                                  'QPushButton:hover {background:%s;}' % (
                                      materials.ecommerce_color('preview_sidebar_button_text'),
-                                     background, materials.ecommerce_color('preview_sidebar_border'),
-                                     6, 7, materials.ecommerce_color('preview_input')))
+                                     card, materials.ecommerce_color('preview_sidebar_border'),
+                                     px(12), px(8), materials.ecommerce_color('preview_input')))
             for tile in self.tiles[kind]:
                 tile.refresh_colors()
 

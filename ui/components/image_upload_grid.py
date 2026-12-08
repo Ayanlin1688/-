@@ -20,7 +20,26 @@ PRODUCT_MAX = 6
 STYLE_CELL = 80
 GRID_PADDING = 8
 GRID_GAP = 8
+# U7-b：添加格改用 surface.card.subtle 语言，圆角取容器档（RADIUS['container']）。
+ADD_TILE_RADIUS = 12
 _GRID_INDEX_MIME = 'application/x-image-upload-grid-index'
+
+
+def _subtle_surface_fill():
+    """surface.card.subtle：主题 surface 降到 1/3 alpha 的实心底（U7-b 上传格）。
+
+    上传格原来只有虚线描边、格内是页面底色；这里给它一档比底色略亮的实底，
+    与统计卡的 surface.card 同族但更克制。alpha 下限 24 保证格子在任何主题
+    下都能与页面区分开（数值为度量下限，不是颜色值）。
+    """
+    red, green, blue, alpha = materials.palette()['surface']
+    return QColor(red, green, blue, max(24, alpha // 3))
+
+
+def _accent_tint():
+    """hover 提亮一档：主色低透明度叠层，透明度复用 brand_blue_soft token。"""
+    red, green, blue = materials.accent_rgb()
+    return QColor(red, green, blue, materials.ECOMMERCE['brand_blue_soft'][3])
 
 
 class _CircleButton(QWidget):
@@ -281,19 +300,22 @@ class _AddTile(QWidget):
         self._place_labels()
 
     def paintEvent(self, event):
+        # U7-b：虚线描边退役，改 surface.card.subtle 实底 + 1px 描边 + 圆角 12。
+        # hover 时描边转主色、填充叠一层主色微光（提亮一档）。
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        colors = materials.palette()
+        rect = QRectF(0.5, 0.5, max(1, self.width()) - 1, max(1, self.height()) - 1)
+        radius = px(ADD_TILE_RADIUS)
+        path = QPainterPath()
+        path.addRoundedRect(rect, radius, radius)
+        painter.setPen(Qt.NoPen)
+        painter.fillPath(path, _subtle_surface_fill())
         if self._hover:
-            painter.fillRect(self.rect(), QColor(*materials.ECOMMERCE['upload_tint']))
-        pen = QPen(QColor(materials.ECOMMERCE['brand_blue']) if self._hover
-                   else QColor(*colors['border']))
-        pen.setWidthF(1.5)
-        pen.setStyle(Qt.DashLine)
-        painter.setPen(pen)
+            painter.fillPath(path, _accent_tint())
         painter.setBrush(Qt.NoBrush)
-        painter.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2),
-                                px(8), px(8))
+        painter.setPen(QPen(QColor(materials.accent_color()) if self._hover
+                            else materials.surface_border(), 1.0))
+        painter.drawRoundedRect(rect, radius, radius)
         painter.end()
         super().paintEvent(event)
 
@@ -417,14 +439,8 @@ class ImageUploadGrid(QWidget):
 
     # —— 内部 ——
     def _apply_style(self):
-        colors = materials.palette()
-        if self.variant == 'product' and not self.uniform:
-            self.setStyleSheet(
-                'QWidget#imageUploadGrid {background: transparent;'
-                ' border: 1.5px dashed %s; border-radius: %dpx;}'
-                % (materials.rgba(colors['border']), px(10)))
-        else:
-            self.setStyleSheet('QWidget#imageUploadGrid {background: transparent; border: 0;}')
+        # U7-b：容器不再画虚线框（格子自绘 surface.card.subtle），只保留透明底。
+        self.setStyleSheet('QWidget#imageUploadGrid {background: transparent; border: 0;}')
 
     def _clear_widgets(self):
         for widget in list(self._tiles) + ([self._add_tile] if self._add_tile else []):

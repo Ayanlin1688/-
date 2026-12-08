@@ -1131,7 +1131,12 @@ class PlatformPreviewDialog(FramelessDialog):
 
     def refresh_colors(self):
         color = materials.ecommerce_color
-        self.setStyleSheet('QWidget#platformPreviewOverlay {background:%s;}' % color('preview_canvas'))
+        self.setStyleSheet(
+            'QWidget#platformPreviewOverlay {background:%s; border:1px solid %s;'
+            ' border-radius:%dpx;}'
+            % (materials.rgba(materials.floating_fill().getRgb()),
+               materials.rgba(materials.surface_border(0, elevated=True).getRgb()),
+               px(materials.SURFACE_FLOATING['radius'])))
         self.overlay_header.setStyleSheet('QWidget#previewOverlayHeader {background:%s;}'
                                          % color('preview_overlay_header'))
         self.platform_button.setStyleSheet('QPushButton {background:%s; color:%s; border:1px solid %s; '
