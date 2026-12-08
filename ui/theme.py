@@ -328,10 +328,10 @@ def _apply_extra_focus_rule(widget):
         return
     if widget.property('_studioFocusRule'):
         return
-    if not widget.styleSheet():
-        # 空样式表说明这个控件的外观还由 Fluent 自带的 QSS 托管；此时追加规则
-        # 会把 Fluent 那份整块顶掉（列表/复选会退回调色板白底）。基线里这类控件
-        # 的焦点环本来也会被 Fluent 抛光覆盖，跳过不改变渲染结果。
+    if isinstance(widget, QListWidget) and not widget.styleSheet():
+        # 列表控件的外观由应用级样式表托管；这里追加焦点环会把那份整块顶掉
+        # （列表退回调色板白底）。代价是列表自身不带焦点环——基线里这类列表
+        # 的焦点环本来就会被 Fluent 抛光覆盖，渲染结果不变。
         return
     try:
         accent = materials.palette()['accent']
