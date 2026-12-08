@@ -684,9 +684,20 @@ class SettingsPage(QWidget):
         register_theme_callback(self._refresh_overview_style)
 
     def _sync_overview_state(self):
-        configured = str(self.config_manager.config.get('appearance', {}).get('theme', 'auto'))
+        # appearance.theme 可以是 10 套皮肤 id 之一，也可以是 auto/system。
+        # 比对前必须先 resolve：'auto' 解析成 light|dark，否则强调色四球与
+        # 主题卡的选中态永远对不上（默认配置 auto 时四个球全不选中，
+        # 工单 U4-1② 要求的「外环 + 勾角标」在实拍里看不到）。
+        from .. import palettes
+        raw = str(self.config_manager.config.get('appearance', {}).get('theme', 'auto')).strip().lower()
+        configured = palettes.resolve(raw)
         for key, tile in getattr(self, 'theme_tiles', {}).items():
-            tile.set_selected(key == configured or (key == 'auto' and configured in ('auto', 'system')))
+            if raw in ('auto', 'system'):
+                tile.set_selected(key == 'auto')
+            else:
+                # 具体皮肤 id 归到它的明暗档（midnight/nebula/abyss → 深色卡）。
+                mode = 'light' if palettes.THEMES[configured]['light'] else 'dark'
+                tile.set_selected(key == mode)
         for key, orb in getattr(self, 'accent_orbs', {}).items():
             orb.set_selected(key == configured)
         config = self.config_manager.config

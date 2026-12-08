@@ -221,6 +221,36 @@ class SettingsOverviewTests(_QtCase):
             right, card.width() - card.body.contentsMargins().right() + 1,
             '窄窗下末球被卡片右边界裁切：右沿 %d / 卡宽 %d' % (right, card.width()))
 
+    def test_u4_1_accent_orb_selection_resolves_auto_theme(self):
+        """U6 复核：配置 auto 时强调色球必须先 resolve 再比对选中态。
+
+        修复前直接把配置字面值（'auto'）与皮肤 id（light/midnight/…）比较，
+        四球永远全不选中，工单要求的「外环 + 勾角标」在实拍里根本看不到。
+        """
+        from ui import palettes
+        settings = self.settings
+        config = self.config
+
+        config.config.setdefault('appearance', {})['theme'] = 'auto'
+        settings._sync_overview_state()
+        resolved = palettes.resolve('auto')
+        selected = [key for key, orb in settings.accent_orbs.items() if orb.is_selected()]
+        self.assertEqual(selected, [resolved],
+                         'auto 必须 resolve 成 %s 并只选中该球，实际 %s' % (resolved, selected))
+        self.assertTrue(settings.theme_tiles['auto'].is_selected(), '跟随系统卡必须选中')
+
+        for raw in ('light', 'dark', 'midnight', 'nebula', 'abyss', 'mist'):
+            config.config.setdefault('appearance', {})['theme'] = raw
+            settings._sync_overview_state()
+            picked = [key for key, orb in settings.accent_orbs.items() if orb.is_selected()]
+            if raw in settings.accent_orbs:
+                self.assertEqual(picked, [raw], '%s 应选中对应球，实际 %s' % (raw, picked))
+            else:
+                self.assertEqual(picked, [], '%s 不在四色预设内，不应有球被选中' % raw)
+            mode = 'light' if palettes.THEMES[raw]['light'] else 'dark'
+            self.assertTrue(settings.theme_tiles[mode].is_selected(),
+                            '%s 应归到 %s 主题卡' % (raw, mode))
+
     def test_u4_1_titles_and_captions_are_visible_pixels_in_both_themes(self):
         """V11 核心判据：深色下标题/说明必须真的画出可读像素（容差 ≤ 26）。"""
         settings = self.settings
