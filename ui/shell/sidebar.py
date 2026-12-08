@@ -59,6 +59,11 @@ class ShellNavItem(QToolButton):
         self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMinimumHeight(px(SHELL_WIDTH['nav_row']))
+        # U1-4：FluentIcon 的 ``.icon()`` 在构造期按当时的主题把 SVG 固化成黑色
+        # pixmap，之后切主题不会自己重取色（深色下图标与侧栏底色对比仅 1.17:1）。
+        # 保留图标源，交给 ``_tint_icon()`` 按当前 palette 重取色。
+        self._icon_source = icon
+        self._icon_color = None
         if icon is not None:
             # FluentIcon 枚举与 QIcon 都接受：qfluentwidgets 的枚举需 .icon() 转换。
             self.setIcon(icon.icon() if hasattr(icon, 'icon') else icon)
@@ -83,6 +88,7 @@ class ShellNavItem(QToolButton):
         self._press_anim.setDuration(SHELL_MOTION['press'])
         self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._apply_font()
+        self._tint_icon()
 
     # ---- 动画属性（R14） ----
     @pyqtProperty(float)
@@ -158,9 +164,30 @@ class ShellNavItem(QToolButton):
         font.setWeight(QFont.DemiBold if self._selected else QFont.Normal)
         self.setFont(font)
 
+    def _tint_icon(self):
+        """U1-4：按当前 palette 重取图标色（选中 text1 / 未选中 text2）。
+
+        图标源是 FluentIcon 时，每次 ``.icon(color=...)`` 都会重新解析 SVG 并造一个
+        新 QIcon；因此按目标色做一次缓存，主题与选中态都没变时不重复构造。
+        图标源已经是 QIcon（例如浮出菜单转交的）时保持原样，不崩。
+        """
+        src = self._icon_source
+        if src is None or not hasattr(src, 'icon'):
+            return
+        th = materials.palette()
+        color = th['text1'] if self._selected else th['text2']
+        if color == self._icon_color:
+            return
+        try:
+            self.setIcon(src.icon(color=color))
+        except (TypeError, RuntimeError):
+            return
+        self._icon_color = color
+
     def setChecked(self, checked):
         self._selected = bool(checked)
         self._apply_font()
+        self._tint_icon()
         super().setChecked(checked)
         self.update()
 
@@ -241,6 +268,7 @@ class ShellNavItem(QToolButton):
 
     def refresh_theme(self):
         self._apply_font()
+        self._tint_icon()
         self._animate_level(self._hover_anim, 'hoverLevel', 0.0)
         self._animate_level(self._press_anim, 'pressLevel', 0.0)
         self.update()
@@ -553,7 +581,9 @@ class ShellSideBar(QWidget):
         self._close_flyout(immediate=True)
         flyout = ShellFlyout(
             trigger,
-            [(it._key, it._text, it.icon()) for it in entries],
+            # U1-4：传图标源而不是已取色的 QIcon——浮出项无选中态，须按自身规则
+            # 取 text2；沿用 QIcon 会把「当前路由项」的 text1 带进浮出菜单。
+            [(it._key, it._text, getattr(it, '_icon_source', None)) for it in entries],
             lambda key: self._on_item_clicked(key),
             owner=self,
         )

@@ -244,6 +244,10 @@ class ShellFlyoutItem(QToolButton):
         self.setText(text)
         self.setToolTip(text)
         self.setAccessibleName(text)
+        # U1-4：与 ShellNavItem 同因——FluentIcon.icon() 会把图标固化成构造期主题的
+        # 黑色 pixmap，深色下浮出项图标同样近黑。保存图标源，按 palette 重取色。
+        self._icon_source = icon
+        self._icon_color = None
         if icon is not None:
             self.setIcon(icon.icon() if hasattr(icon, 'icon') else icon)
         self.setIconSize(QSize(px(20), px(20)))
@@ -262,6 +266,26 @@ class ShellFlyoutItem(QToolButton):
         except AttributeError:
             pass
         self._anim.setEasingCurve(curve)
+        self._tint_icon()
+        materials.register_theme_callback(self._tint_icon)
+
+    def _tint_icon(self):
+        """U1-4：浮出项没有选中态，图标统一取 ``text2``；QIcon 源保持原样不崩。
+
+        与 ``ShellFlyoutTrigger.refresh_icon`` 同模式：构造末尾取一次色，并注册
+        主题回调随切换即时同步；按目标色缓存，避免重复解析 SVG。
+        """
+        src = self._icon_source
+        if src is None or not hasattr(src, 'icon'):
+            return
+        color = materials.palette()['text2']
+        if color == self._icon_color:
+            return
+        try:
+            self.setIcon(src.icon(color=color))
+        except (TypeError, RuntimeError):
+            return
+        self._icon_color = color
 
     @pyqtProperty(float)
     def flyoutReveal(self):

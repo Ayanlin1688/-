@@ -1,9 +1,12 @@
-"""U1 乱码修复包回归：窗口层品牌 logo 隐藏、页头双色对、浮出触发器透明。
+"""U1 乱码修复包回归：窗口层品牌 logo 隐藏、页头双色对、浮出触发器透明、
+侧栏导航图标按 palette 重取色。
 
 对应 ``docs/review/verdict-U1-20261208.md`` 第二节三条 P0：
 * V1 窗口左上角残留 ``brand_logo``，与 ShellBrandRow 的 logo 叠成两张；
 * V2 深色主题下页头标题不可见（构造期固定色 + 切主题不重刷）；
 * V3 折叠态浮出触发器渲染成白色实心方块（Fluent 白底 + 近白图标）。
+以及同一张深色截图里审核遗漏的第四处：V4 侧栏导航图标在深色下近黑
+（``FluentIcon.icon()`` 在浅色启动时固化成黑色 pixmap，切主题只 ``update()``）。
 """
 import os
 import re
@@ -68,6 +71,32 @@ def effective_text_color(widget):
 def rgb_tuple(color):
     color = QColor(color)
     return (color.red(), color.green(), color.blue())
+
+
+def icon_color(icon, size=20):
+    """图标 pixmap 的实测主色：取最不透明那一层像素里出现最多的 RGB。
+
+    抗锯齿边缘会向背景混色，所以只统计 alpha 最大的像素，避免把边缘混色
+    当成图标色（修复前这里取到的是 (0,0,0) 的近黑固化 pixmap）。
+    """
+    image = icon.pixmap(size, size).toImage()
+    counts = {}
+    peak = 0
+    for y in range(image.height()):
+        for x in range(image.width()):
+            color = image.pixelColor(x, y)
+            alpha = color.alpha()
+            if alpha <= 0:
+                continue
+            if alpha > peak:
+                peak = alpha
+                counts = {}
+            if alpha == peak:
+                key = (color.red(), color.green(), color.blue())
+                counts[key] = counts.get(key, 0) + 1
+    if not counts:
+        return None
+    return max(counts.items(), key=lambda item: item[1])[0]
 
 
 def nav_background_rgb(theme):
@@ -199,6 +228,65 @@ class U1GarbageFixTests(unittest.TestCase):
                                   (1, image.height() - 2), (image.width() - 2, image.height() - 2)):
                         self.assertEqual(image.pixelColor(*point).alpha(), 0,
                                          '浮出触发器不应有实心背景：%s' % (point,))
+
+    # —— U1-4 ——
+    def test_nav_icon_color_follows_palette(self):
+        """导航/浮出图标必须按 palette 取色：未选中 text2、选中 text1，对比度 ≥ 3。
+
+        修复前：``FluentIcon.icon()`` 在浅色启动时把 SVG 固化成 (0,0,0)，
+        深色下图标 (5,6,11) vs 侧栏底色 (15,22,43) 只有约 1.17:1。
+        """
+        sidebar = self.window._shell_sidebar
+        sidebar.set_expanded(False, animate=False)
+        flush_layout(self.app, self.window)
+        by_key = {item._key: item for item in sidebar._items}
+        cases = ('workspacePage', 'settingsPage')
+        for key in cases:
+            self.assertIn(key, by_key, '侧栏缺少导航项 %s' % key)
+
+        def assert_icon(item, expected, label):
+            actual = icon_color(item.icon())
+            self.assertIsNotNone(actual, '%s 图标全透明' % label)
+            expected_rgb = rgb_tuple(expected)
+            for channel, (got, want) in enumerate(zip(actual, expected_rgb)):
+                self.assertLessEqual(
+                    abs(got - want), 3,
+                    '%s 图标色 %s 偏离 palette %s 第 %d 通道' % (label, actual, expected_rgb, channel))
+            ratio = materials.contrast_ratio(actual, background)
+            self.assertGreaterEqual(ratio, 3.0, '%s 图标对比度 %.2f 不足 3:1' % (label, ratio))
+
+        for theme in ('dark', 'light'):
+            self._apply_theme(theme)
+            palette = materials.palette()
+            background = nav_background_rgb(palette)
+            for key in cases:
+                item = by_key[key]
+                other = 'settingsPage' if key == 'workspacePage' else 'workspacePage'
+                with self.subTest(theme=theme, item=key, state='unselected'):
+                    sidebar.set_current(other, animate=False)
+                    self.assertFalse(item._selected)
+                    assert_icon(item, palette['text2'], '%s 未选中' % key)
+                with self.subTest(theme=theme, item=key, state='selected'):
+                    item.setChecked(True)
+                    self.assertTrue(item._selected)
+                    assert_icon(item, palette['text1'], '%s 选中' % key)
+                    item.setChecked(False)
+            sidebar.set_current(self.window.stackedWidget.currentWidget().objectName(),
+                                animate=False)
+            # 折叠态浮出菜单项：无选中态，图标一律 text2（旧实现把源项的 QIcon 直接带进来）。
+            sidebar.set_expanded(False, animate=False)
+            flush_layout(self.app, self.window)
+            self.assertTrue(sidebar._group_items, '侧栏应至少有 1 个分组')
+            for title in list(sidebar._group_items):
+                flyout = sidebar._open_group_flyout(title)
+                try:
+                    self.assertIsNotNone(flyout)
+                    self.assertTrue(flyout._entry_buttons)
+                    for button in flyout._entry_buttons:
+                        with self.subTest(theme=theme, flyout=title, item=button._key):
+                            assert_icon(button, palette['text2'], '浮出项 %s' % button._key)
+                finally:
+                    sidebar._close_flyout(immediate=True)
 
 
 if __name__ == '__main__':
