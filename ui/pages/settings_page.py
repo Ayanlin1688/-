@@ -120,6 +120,22 @@ class ResponsiveSettingCard:
         self.hBoxLayout.setDirection(QBoxLayout.TopToBottom if compact else QBoxLayout.LeftToRight)
         self.hBoxLayout.setContentsMargins(px(16), px(12), px(16), px(12))
         self.hBoxLayout.setSpacing(px(10))
+        compact_row = getattr(self, '_compact_row_height', 0)
+        if compact_row and not compact:
+            # U5-6：两行控件卡（API Key：输入行 32 + 间距 4 + 操作行 32 = 68）
+            # 走紧凑行高 84（84 - 8*2 = 68），与相邻单行卡的行高对齐。
+            # 窄窗（compact：标题与控件上下堆叠）时 84 装不下两行，退回常规计算。
+            self.hBoxLayout.setContentsMargins(px(16), px(8), px(16), px(8))
+            height = px(compact_row)
+            if (self.height() != height or self.minimumHeight() != height
+                    or self.maximumHeight() != height):
+                self.setFixedHeight(height)
+            self.hBoxLayout.invalidate()
+            self.hBoxLayout.activate()
+            self._heading.layout().activate()
+            self.vBoxLayout.activate()
+            self._elide_card_labels()
+            return
         width = max(1, self.width() - px(32))
         controls_width = width if compact or empty_heading else max(1, (width - px(10)) // 2)
         heading_height = 0
@@ -579,8 +595,13 @@ class SettingsPage(QWidget):
     # 高保真设置中心总览
     # ------------------------------------------------------------------
     def _build_overview(self, layout):
-        from .. import hifidelity as hf
+        from ..components.settings_overview import (
+            AccentOrb, OverviewCard, OverviewSwitchRow, ThemeChoiceCard, section_heading,
+        )
         from ..shell.page_header import PageHeader
+        # U4-1：旧主题磁贴 / 强调色球 / 自绘标题全部下线，改为自绘组件；
+        # 三张卡之间（含页头与首卡）统一 24px 分组间距。
+        layout.setSpacing(px(24))
         # W4 两页示范：设置中心总览页统一页头（title 18/26 + caption 12/18），
         # 右侧「保存更改」走 PageHeader.add_action 操作槽，不再用 hf.section_title。
         header = PageHeader(title=tr('设置中心'),
@@ -595,150 +616,72 @@ class SettingsPage(QWidget):
         header.add_action(self.save_center_button)
         layout.addWidget(header)
 
-        # 主题模式：三张大卡片
-        theme_card = hf.card_frame()
-        theme_layout = theme_card._hi_layout
-        theme_layout.setSpacing(px(12))
-        theme_head = QWidget()
-        head_row = QHBoxLayout(theme_head)
-        head_row.setContentsMargins(0, 0, 0, 0)
-        head_row.addWidget(self._overview_heading(theme_head, tr('主题模式'),
-                                                  tr('选择界面的整体明暗与跟随策略')))
-        theme_layout.addWidget(theme_head)
+        # 主题模式：三张自绘选卡（预览色块 + 选中 2px 主色描边 + 右上 ✓）
+        theme_card = OverviewCard()
+        theme_card.body.addWidget(section_heading(
+            tr('主题模式'), tr('选择界面的整体明暗与跟随策略'), theme_card))
         tiles_row = WrapLayout(spacing=px(12), card_width=150, max_columns=3, stretch_cards=True)
         self.theme_tiles = {}
         tile_specs = (
-            ('light', tr('浅色 · 默认'), tr('柔和浅灰白底，适合明亮环境'), '#F5F7FA'),
-            ('dark', tr('深色'), tr('深海军蓝底，专注夜间创作'), '#0B0F1D'),
-            ('auto', tr('跟随系统'), tr('自动匹配操作系统外观'), '#7C8AA5'),
+            ('light', tr('浅色 · 默认'), tr('柔和浅灰白底，适合明亮环境'), ('light',)),
+            ('dark', tr('深色'), tr('深海军蓝底，专注夜间创作'), ('dark',)),
+            ('auto', tr('跟随系统'), tr('自动匹配操作系统外观'), ('light', 'dark')),
         )
         for theme_id, title, subtitle, preview in tile_specs:
-            tile = hf.theme_tile(theme_card, theme_id, title, subtitle, preview)
+            tile = ThemeChoiceCard(theme_id, title, subtitle, preview, theme_card)
             tile.setMinimumWidth(0)
-            tile.clicked.connect(lambda checked=False, value=theme_id: self._set_theme_mode(value))
+            tile.clicked.connect(self._set_theme_mode)
             self.theme_tiles[theme_id] = tile
             tiles_row.addWidget(tile, 1)
-        theme_layout.addLayout(tiles_row)
+        theme_card.body.addLayout(tiles_row)
         layout.addWidget(theme_card)
 
-        # 强调色：四颗圆形切换球
-        accent_card = hf.card_frame()
-        accent_layout = accent_card._hi_layout
-        accent_layout.setSpacing(px(12))
-        accent_layout.addWidget(self._overview_heading(
-            accent_card, tr('强调色'), tr('一键切换主色，按钮与状态同步更新')))
-        orb_row = WrapLayout(spacing=px(4), card_width=30, max_columns=4, stretch_cards=False)
+        # 强调色：四颗自绘切换球（球 + 标签一体，窄窗不横向滚动）
+        accent_card = OverviewCard()
+        accent_card.body.addWidget(section_heading(
+            tr('强调色'), tr('一键切换主色，按钮与状态同步更新'), accent_card))
+        orb_row = WrapLayout(spacing=px(12), card_width=52, max_columns=4, stretch_cards=False)
         self.accent_orbs = {}
-        for theme_id, color, label in (
-                ('light', '#2563EB', tr('经典蓝')),
-                ('midnight', '#6366F1', tr('靛蓝')),
-                ('nebula', '#A855F7', tr('星云紫')),
-                ('abyss', '#0D9488', tr('青绿'))):
-            orb = hf.accent_orb(accent_card, color, label)
-            orb.clicked.connect(lambda checked=False, value=theme_id: self._set_accent_theme(value))
+        for theme_id, label in (
+                ('light', tr('经典蓝')),
+                ('midnight', tr('靛蓝')),
+                ('nebula', tr('星云紫')),
+                ('abyss', tr('青绿'))):
+            orb = AccentOrb(theme_id, label, accent_card)
+            orb.clicked.connect(self._set_accent_theme)
             self.accent_orbs[theme_id] = orb
-            # 球与标签纵向成组：窄窗口下四个强调色仍可并排，不触发横向滚动。
-            cell = QWidget(accent_card)
-            cell_layout = QVBoxLayout(cell)
-            cell_layout.setContentsMargins(0, 0, 0, 0)
-            cell_layout.setSpacing(px(4))
-            cell_layout.addWidget(orb, 0, Qt.AlignHCenter)
-            name = QLabel(label, cell)
-            name.setAlignment(Qt.AlignHCenter)
-            name.setMinimumWidth(0)
-            name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            name.setStyleSheet('color:%s; font-size:%dpx; background:transparent;'
-                               % (hf.colors()['text2'], px(10)))
-            cell_layout.addWidget(name)
-            orb_row.addWidget(cell)
-        accent_layout.addLayout(orb_row)
+            orb_row.addWidget(orb)
+        accent_card.body.addLayout(orb_row)
         layout.addWidget(accent_card)
 
-        # 任务偏好：常用开关卡片
-        pref_card = hf.card_frame()
-        pref_layout = pref_card._hi_layout
-        pref_layout.setSpacing(px(4))
-        pref_layout.addWidget(self._overview_heading(
-            pref_card, tr('任务偏好'), tr('这些开关会立即应用到生成队列')))
+        # 任务偏好：固定 56px 行高的开关行
+        pref_card = OverviewCard()
+        pref_card.body.addWidget(section_heading(
+            tr('任务偏好'), tr('这些开关会立即应用到生成队列'), pref_card))
+        pref_card.body.setSpacing(px(4))
         self.overview_switches = {}
         self.overview_pref_rows = []
         for key, title, description in (
                 ('detect', tr('自动识别模型'), tr('从提示词推断最合适的模型与分辨率')),
                 ('retry', tr('失败自动重试'), tr('网络波动时自动重试，不中断队列')),
                 ('open_folder', tr('完成后打开文件夹'), tr('任务成功时自动展示输出目录'))):
-            row = QFrame(pref_card)
-            row.setObjectName('overviewPrefRow')
-            row.setAttribute(Qt.WA_StyledBackground, True)
-            row_layout = QHBoxLayout(row)
-            row_layout.setContentsMargins(px(10), px(10), px(10), px(10))
-            text = QVBoxLayout()
-            text.setSpacing(px(2))
-            title_label = QLabel(title, row)
-            title_label.setMinimumWidth(0)
-            title_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            title_label.setStyleSheet('color:%s; font-size:%dpx; font-weight:600; background:transparent;'
-                                      % (hf.colors()['text1'], px(13)))
-            desc_label = QLabel(description, row)
-            desc_label.setMinimumWidth(0)
-            desc_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            desc_label.setStyleSheet('color:%s; font-size:%dpx; background:transparent;'
-                                     % (hf.colors()['text3'], px(11)))
-            text.addWidget(title_label)
-            text.addWidget(desc_label)
-            row_layout.addLayout(text, 1)
-            switch = SwitchButton(row)
-            switch.setOnText(tr('开'))
-            switch.setOffText(tr('关'))
-            row_layout.addWidget(switch, 0, Qt.AlignRight)
-            self.overview_switches[key] = switch
+            row = OverviewSwitchRow(title, description, pref_card)
+            self.overview_switches[key] = row.switch
             self.overview_pref_rows.append(row)
-            pref_layout.addWidget(row)
-            switch.checkedChanged.connect(lambda checked, k=key: self._overview_switch_changed(k, checked))
-        self._refresh_overview_pref_rows()
+            pref_card.body.addWidget(row)
+            row.switch.checkedChanged.connect(
+                lambda checked, k=key: self._overview_switch_changed(k, checked))
         layout.addWidget(pref_card)
         self._sync_overview_state()
         from ..materials import register_theme_callback
         register_theme_callback(self._refresh_overview_style)
 
-    def _refresh_overview_pref_rows(self):
-        """偏好开关行：独立圆角容器 + hover 高亮，和主题/强调色卡片保持同一套卡片语言。"""
-        from .. import hifidelity as hf
-        c = hf.colors()
-        hover_bg = c['accent_rgba']
-        for row in getattr(self, 'overview_pref_rows', []):
-            row.setStyleSheet(
-                '#overviewPrefRow {background:%s; border:1px solid transparent; border-radius:%dpx;}'
-                '#overviewPrefRow:hover {background:%s; border:1px solid %s;}'
-                % (c['surface_alt'], px(12), hover_bg, c['border']))
-
-    def _overview_heading(self, parent, title, subtitle=None):
-        from .. import hifidelity as hf
-        host = QWidget(parent)
-        column = QVBoxLayout(host)
-        column.setContentsMargins(0, 0, 0, 0)
-        column.setSpacing(px(2))
-        label = QLabel(title, host)
-        label.setMinimumWidth(0)
-        label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-        label.setStyleSheet('color:%s; font-size:%dpx; font-weight:700; background:transparent;'
-                            % (hf.colors()['text1'], px(15)))
-        column.addWidget(label)
-        if subtitle:
-            sub = QLabel(subtitle, host)
-            sub.setMinimumWidth(0)
-            sub.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
-            sub.setStyleSheet('color:%s; font-size:%dpx; background:transparent;'
-                              % (hf.colors()['text3'], px(11)))
-            column.addWidget(sub)
-        return host
-
     def _sync_overview_state(self):
-        from .. import hifidelity as hf
         configured = str(self.config_manager.config.get('appearance', {}).get('theme', 'auto'))
         for key, tile in getattr(self, 'theme_tiles', {}).items():
-            hf.select_theme_tile(tile, key == configured or (key == 'auto' and configured in ('auto', 'system')))
+            tile.set_selected(key == configured or (key == 'auto' and configured in ('auto', 'system')))
         for key, orb in getattr(self, 'accent_orbs', {}).items():
-            hf.repaint_orb(orb, key == configured)
+            orb.set_selected(key == configured)
         config = self.config_manager.config
         switches = (
             ('detect', bool(config.get('prompt_detection', {}).get('enabled', True))),
@@ -795,7 +738,11 @@ class SettingsPage(QWidget):
     def _refresh_overview_style(self):
         try:
             self._sync_overview_state()
-            self._refresh_overview_pref_rows()
+            widgets = (list(getattr(self, 'theme_tiles', {}).values())
+                       + list(getattr(self, 'accent_orbs', {}).values())
+                       + list(getattr(self, 'overview_pref_rows', [])))
+            for widget in widgets:
+                widget.update()
         except RuntimeError:
             pass
 
@@ -1381,7 +1328,7 @@ class SettingsPage(QWidget):
             # 第二行并与输入框错位；改成显式两行后换行行为不再取决于宽度。
             stack = QVBoxLayout(host)
             stack.setContentsMargins(0, 0, 0, 0)
-            stack.setSpacing(px(8))
+            stack.setSpacing(px(4))
             input_host = QWidget(host)
             row = QHBoxLayout(input_host)
             row.setContentsMargins(0, 0, 0, 0)
@@ -1430,6 +1377,10 @@ class SettingsPage(QWidget):
             self._api_upload_url_hint = hint
             self._api_upload_url_hint_layout = column
         card = CustomSettingCard(tr(title), host, FIF.LINK)
+        if path == ('api', 'api_key'):
+            # U5-6：两行布局的 API Key 卡走 84px 紧凑行高，与相邻单行卡对齐。
+            card._compact_row_height = 84
+            card._fit_responsive_card()
         group.addWidget(card)
         if column is not None:
             self._upload_url_hint_cards = getattr(self, '_upload_url_hint_cards', {})

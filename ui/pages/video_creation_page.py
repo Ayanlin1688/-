@@ -882,7 +882,7 @@ class VideoCreationPage(QWidget):
         body.addWidget(self.prompt_limit_hint)
         self.reference_panel = self._build_reference_panel(self.settings_body); body.addWidget(self.reference_panel)
         self.parameters_panel = self._build_parameters_panel(self.settings_body); body.addWidget(self.parameters_panel)
-        self.generate_button = PrimaryPushButton(FIF.PLAY, tr('生成视频 ×1'), self.settings_body); self.generate_button.setObjectName('videoGenerateButton'); self.generate_button.setFixedHeight(px(44)); self.generate_button.clicked.connect(self.submit_generation); body.addWidget(self.generate_button); body.addStretch(1); layout.addWidget(self.settings_body); self._style_mode_buttons(); self._set_mode('text'); return card
+        self.generate_button = PrimaryPushButton(FIF.PLAY, tr('生成视频 ×1'), self.settings_body); self.generate_button.setObjectName('videoGenerateButton'); self.generate_button.setFixedHeight(px(44)); self.generate_button.clicked.connect(self.submit_generation); body.addWidget(self.generate_button); body.addSpacing(px(16)); body.addStretch(1); layout.addWidget(self.settings_body); self._style_mode_buttons(); self._set_mode('text'); return card
 
     def _style_mode_buttons(self):
         """V5：分段按钮（文生视频 / 参考素材）双色对样式。

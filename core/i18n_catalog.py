@@ -444,6 +444,8 @@ EN = {
     '暂无可提交模型': 'No submittable model',
     '关闭（Esc）': 'Close (Esc)',
     '展开 / 收起导航': 'Expand / collapse navigation',
+    '展开分组': 'Expand group',
+    '展开分组菜单': 'Expand group menu',
     'GitHub 私人仓库同步': 'Private GitHub repository sync',
     '请先选择本地项目Git根目录': 'Select the local project Git root first',
     '本地项目Git根目录；只同步main到项目授权origin': 'Local project Git root; sync main only to the authorized origin',

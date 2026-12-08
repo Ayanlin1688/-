@@ -389,14 +389,14 @@ class WorkspaceTaskTable(TaskQueuePanel):
             title=tr('暂无任务'),
             caption=tr('选择分镜提示词目录后会自动扫描并匹配参考图'),
             action=empty_action,
-            parent=self, icon_size=48,
+            parent=self, icon_size=48, anchor='top',
             action_slot=lambda *_: self.select_prompts_requested.emit())
         self.empty_panel.setObjectName('workspaceTaskEmptyPanel')
-        # V9：空态四件套固定高约 230px，底部再留 50px 内边距会被 splitter
-        # 压扁后裁掉标题末行；收紧下边距并给面板一个最小高度兜底。
-        self.empty_panel._layout.setContentsMargins(px(24), px(14), px(24), px(16))
-        self.empty_panel._layout.setSpacing(px(10))
-        self.empty_panel.setMinimumHeight(px(230))
+        # V9 / U4-3：空态四件套收紧内边距，最小高度降到 220px，保证
+        # 1000×680 窗口滚动到空态时图标/标题/说明/按钮完整可见、不被卡片下沿裁切。
+        self.empty_panel._layout.setContentsMargins(px(20), px(12), px(20), px(12))
+        self.empty_panel._layout.setSpacing(px(8))
+        self.empty_panel.setMinimumHeight(px(220))
         # 旧属性别名保留，既有测试与业务引用无需改动。
         self.empty_icon = self.empty_panel.icon_widget
         self.empty_label = self.empty_panel.title_label

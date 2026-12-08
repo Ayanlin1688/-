@@ -226,7 +226,7 @@ class HistoryPillTests(_QtCase):
                 self.assertGreaterEqual(ratio, 4.5, '未选中胶囊文字对比不足：%.2f' % ratio)
 
     def test_v6_theme_switch_repaints_pill_stylesheet(self):
-        from ui import hifidelity as hf
+        from ui.components import filter_pill as hf
         apply_ui_mode('dark')
         self.page.refresh_colors()
         dark_text = hf.colors()['text2']

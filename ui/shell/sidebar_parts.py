@@ -190,13 +190,14 @@ class ShellFlyoutTrigger(QToolButton):
         self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setAccessibleName(tr('展开分组菜单'))
-        self.setToolTip(tr('展开分组菜单'))
+        self.setAccessibleName(tr('展开分组'))
+        self.setToolTip(tr('展开分组'))
         self._group_title = ''
         self.setFixedHeight(px(SHELL_WIDTH['group_header']))
         # G14 热区：折叠态浮出入口不得低于 28px（100% 缩放下实测仅 25px 宽）。
         self.setMinimumWidth(px(28))
-        self.setIconSize(QSize(px(18), px(18)))
+        # U4-5：≡ 降到 16px（与导航项 20px 区分），避免被当成"更多菜单"。
+        self.setIconSize(QSize(px(16), px(16)))
         # U1-3：Fluent 默认给 QToolButton 铺白底，深色下图标又是近白的 text1，
         # 合成一个白色实心方块。去底 + 去边框，只留图标本身。
         self.setAutoRaise(True)
@@ -207,9 +208,10 @@ class ShellFlyoutTrigger(QToolButton):
     def refresh_icon(self):
         """图标颜色取当前 palette，主题切换即时同步；不使用硬编码色值。
 
-        U1-3：用 text2 而不是 text1——深色主题 text1 近白，与浅色底板对比不足。
+        U1-3：用次级文字色而不是 text1——深色主题 text1 近白，与浅色底板对比不足。
+        U4-5：再降一档到 text3，让 ≡ 触发器与导航项图标（text2）明确区分。
         """
-        color = materials.palette()['text2']
+        color = materials.palette()['text3']
         self.setIcon(FIF.MENU.icon(color=color))
 
     def set_group_title(self, title: str):
@@ -218,7 +220,10 @@ class ShellFlyoutTrigger(QToolButton):
         self.retranslate_ui()
 
     def retranslate_ui(self):
-        name = tr('展开分组菜单') + self._group_title
+        # U4-5：tooltip / 无障碍名称统一以「展开分组」开头，语义明确。
+        name = tr('展开分组')
+        if self._group_title:
+            name = name + ' · ' + self._group_title
         self.setAccessibleName(name)
         self.setToolTip(name)
 

@@ -205,7 +205,7 @@ class HistoryPage(QWidget):
         actions.addStretch(1)
         root.addLayout(actions)
         # 高保真筛选胶囊：全部 / 视频 / 图片 / 电商 / 复刻。
-        from .. import hifidelity as hf
+        from ..components import filter_pill as hf
         pills_row = QHBoxLayout()
         pills_row.setContentsMargins(0, 0, 0, 0)
         pills_row.setSpacing(px(8))
@@ -1408,7 +1408,7 @@ class HistoryPage(QWidget):
         self._sync_type_pills()
 
     def _sync_type_pills(self):
-        from .. import hifidelity as hf
+        from ..components import filter_pill as hf
         selected = self.type_filter_box.currentText()
         for value, button in getattr(self, 'type_pills', {}).items():
             hf.repaint_pill(button, value == selected or selected not in self.type_pills)

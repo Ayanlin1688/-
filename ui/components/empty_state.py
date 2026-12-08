@@ -19,7 +19,7 @@ class EmptyStateWidget(QWidget):
 
     def __init__(self, icon=FIF.INFO, title='', caption='', action='',
                  parent=None, icon_size=40, action_slot=None,
-                 orientation=Qt.Vertical):
+                 orientation=Qt.Vertical, anchor='center'):
         super().__init__(parent)
         self.setObjectName('emptyStateWidget')
         self._icon_size = icon_size
@@ -60,7 +60,10 @@ class EmptyStateWidget(QWidget):
         else:
             layout = QVBoxLayout(self)
             layout.setAlignment(Qt.AlignCenter)
-            layout.addStretch(1)
+            # anchor='top'：宿主面板很高（工作台队列面板）时把四件套贴顶，
+            # 否则内容被居中到视口之外，用户只看得到半截图标（V12/D5）。
+            if anchor != 'top':
+                layout.addStretch(1)
         layout.setContentsMargins(px(12), px(10), px(12), px(10))
         layout.setSpacing(px(8))
         layout.addWidget(self.icon_widget, 0, Qt.AlignCenter)

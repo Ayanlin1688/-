@@ -160,21 +160,28 @@ class WorkspaceCard(CardWidget):
         self._hover = False; self.update(); super().leaveEvent(event)
 
     def paintEvent(self, event):
-        """surface.card：16 圆角、1px 上缘高光、无 blur/sheen，环境阴影交给卡片外框。"""
+        """surface.card：16 圆角、1px 上缘高光、无 blur/sheen，环境阴影交给卡片外框。
+
+        U4-4：tint（surface.card 实心填充，alpha 235）先画，1px 描边与上缘高光
+        后画——否则半透明填充会把发丝边整圈盖掉，深色下又只剩一片无边界色块。
+        """
         from ..materials import ink, surface_fill, is_light
         painter = QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
         radius = 16
-        painter.setPen(QPen(ink(58 if self._hover else 30), 1))
+        painter.setPen(Qt.NoPen)
         painter.setBrush(surface_fill(.6 if self._hover else 0))
+        painter.drawRoundedRect(rect, radius, radius)
+        if self._tint is not None:
+            painter.setBrush(self._tint)
+            painter.drawRoundedRect(rect, radius, radius)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(ink(58 if self._hover else 30), 1))
         painter.drawRoundedRect(rect, radius, radius)
         # 1px 上缘高光（无整圈霓虹、无 blur 渐变）。
         glow = QColor(255, 255, 255, 175 if is_light() else 48)
         painter.setPen(QPen(glow, 1))
         painter.drawLine(QPointF(rect.left() + 14, rect.top() + 1), QPointF(rect.right() - 14, rect.top() + 1))
-        if self._tint is not None:
-            painter.setBrush(self._tint); painter.setPen(Qt.NoPen)
-            painter.drawRoundedRect(rect, radius, radius)
 
 
 class BreathingDot(StatusDot):
