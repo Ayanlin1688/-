@@ -273,14 +273,47 @@ class ShellSkeletonTests(unittest.TestCase):
         toggle = brand._toggle
         self.assertGreaterEqual(toggle.width(), px(HIT_MIN))
         self.assertGreaterEqual(toggle.height(), px(HIT_MIN))
-        # 折叠态：箭头展开，提示「展开侧栏」；展开态：箭头收起，提示「收起侧栏」。
-        self.assertEqual(toggle.text(), '›')
+        # 折叠态：矢量 chevron 向右（零字符渲染），提示「展开侧栏」。
+        from PyQt5.QtGui import QPixmap
+        from ui.components import brand_widgets
+        self.assertEqual(toggle.text(), '')
+        self.assertIsInstance(toggle, QToolButton)
+        self.assertEqual(toggle.objectName(), 'shellBrandToggle')
+
+        def _render_chevron():
+            calls = []
+            original = brand_widgets.draw_chevron
+
+            def spy(painter, rect, color, rotation=0.0, pen_width=1.5):
+                calls.append((rect.width(), rect.height(), rotation, pen_width))
+                return original(painter, rect, color, rotation, pen_width)
+
+            # render() 强制走 paintEvent；临时替换模块级绘制函数记录实际参数。
+            brand_widgets.draw_chevron = spy
+            try:
+                toggle.render(QPixmap(max(toggle.width(), 1), max(toggle.height(), 1)))
+            finally:
+                brand_widgets.draw_chevron = original
+            return calls
+
+        collapsed_draws = _render_chevron()
+        self.assertEqual(len(collapsed_draws), 1)
+        self.assertEqual(collapsed_draws[0][:2], (px(16), px(16)))
+        self.assertEqual(collapsed_draws[0][3], 1.5)
+        self.assertEqual(collapsed_draws[0][2], toggle._rotation)
         self.assertEqual(toggle.toolTip(), tr('展开侧栏'))
         self.assertEqual(toggle.accessibleName(), tr('展开侧栏'))
         signals = []
         brand.toggleRequested.connect(lambda: signals.append(1))
         brand.set_expanded(True)
-        self.assertEqual(toggle.text(), '‹')
+        self.assertEqual(toggle.text(), '')
+        expanded_draws = _render_chevron()
+        self.assertEqual(len(expanded_draws), 1)
+        self.assertEqual(expanded_draws[0][:2], (px(16), px(16)))
+        self.assertEqual(expanded_draws[0][3], 1.5)
+        self.assertEqual(expanded_draws[0][2], toggle._rotation)
+        # 两态 chevron 必须反向（差 180°），证明箭头随折叠状态换向而非恒定图形。
+        self.assertEqual(expanded_draws[0][2] - collapsed_draws[0][2], 180.0)
         self.assertEqual(toggle.toolTip(), tr('收起侧栏'))
         self.assertEqual(toggle.accessibleName(), tr('收起侧栏'))
         toggle.click()

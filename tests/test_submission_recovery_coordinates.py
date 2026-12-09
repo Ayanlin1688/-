@@ -913,6 +913,11 @@ class RecoveryCoordinateTests(unittest.TestCase):
         self._assert_no_dialogs_or_masks()
 
     def test_recovery_temporarily_disables_other_dialog_entries_and_restores_them(self):
+        # P1：HistoryPage 预建但不登记，首次属性访问才连线；先补装历史页，
+        # 再把 setUp 阶段已发布、当时被丢弃的历史快照补发一次，保持旧链路强度。
+        self.window.history_page
+        self.page.history_changed.emit(self.page._history_cache)
+
         def check(dialog):
             for button in (self.page.task_monitor.details_button, self.page.queue_panel.match_button,
                            self.page.queue_panel.more_button, self.page.recovery_button,

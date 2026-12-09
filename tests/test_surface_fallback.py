@@ -128,12 +128,64 @@ class SurfaceFallbackTests(unittest.TestCase):
 
     # --- 5 设置侧栏同样不能发白 ---------------------------------------
     def test_settings_subnav_source_uses_token(self):
+        """R6：容器透明（paintEvent 不画白卡底），零硬编码白色；glass=False 不发白卡。"""
+        import ast
+        import re
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtGui import QColor, QPixmap
+        from PyQt5.QtWidgets import QWidget
+        from ui.shell.settings_subnav import SettingsSubNav
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             'ui', 'shell', 'settings_subnav.py')
         with open(path, encoding='utf-8') as handle:
             text = handle.read()
-        self.assertIn('materials.opaque_surface_rgb()', text,
-                      'glass=False 的 255 分支必须改用实底 token')
+        # 旧护栏：glass=False 的容器不能自己铺实底；R6 改为容器完全不画底，
+        # 实底 token 由外层内容大卡片提供，容器层不得再引用它。
+        self.assertNotIn('opaque_surface_rgb', text,
+                         'R6 容器透明后不得再自行取实底 token 画白卡')
+        # paintEvent 只剩 return：静态锁死不画底/描边，也不走任何 QPainter 绘制。
+        tree = ast.parse(text)
+        node = next(item for item in tree.body
+                    if isinstance(item, ast.ClassDef) and item.name == 'SettingsSubNav')
+        paint = next(item for item in node.body
+                     if isinstance(item, ast.FunctionDef) and item.name == 'paintEvent')
+        body = paint.body
+        if (body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant)
+                and isinstance(body[0].value.value, str)):
+            body = body[1:]
+        self.assertEqual(len(body), 1, '容器 paintEvent 必须只做透明早退')
+        self.assertIsInstance(body[0], ast.Return)
+        self.assertIsNone(body[0].value)
+        # 防回归：源码里不得出现 #fff / rgb(255,255,255) / Qt.white 等硬编码白。
+        self.assertIsNone(re.search(
+            r'#(?:fff|ffffff)\b|rgba?\(\s*255\s*,\s*255\s*,\s*255|'
+            r'QColor\(\s*255\s*,\s*255\s*,\s*255|Qt\.white', text, re.IGNORECASE),
+            'R6 容器与条目不得硬编码白色/白字面色值')
+        # 运行时双主题：glass=False 下容器不自填背景、不进 QSS 绘制路径；
+        # 渲染结果与裸 QWidget 基线一致，证明没有多画一层白卡。
+        for theme_id in THEME_ORDER:
+            materials.apply_theme_tokens(theme_id)
+            materials.set_glass_enabled(False)
+            nav = SettingsSubNav()
+            self.addCleanup(nav.deleteLater)
+            self.assertFalse(nav.autoFillBackground(), theme_id)
+            self.assertFalse(nav.testAttribute(Qt.WA_StyledBackground), theme_id)
+            # 与同尺寸裸 QWidget 对比：容器若不画底，角落像素必须与基线一致。
+            baseline = QWidget()
+            self.addCleanup(baseline.deleteLater)
+            baseline.resize(40, 40)
+            base_probe = QPixmap(40, 40)
+            base_probe.fill(QColor(0, 0, 0))
+            baseline.render(base_probe)
+            nav.resize(40, 40)
+            probe = QPixmap(40, 40)
+            probe.fill(QColor(0, 0, 0))
+            nav.render(probe)
+            expected = base_probe.toImage().pixelColor(2, 2)
+            pixel = probe.toImage().pixelColor(2, 2)
+            self.assertEqual((pixel.red(), pixel.green(), pixel.blue()),
+                             (expected.red(), expected.green(), expected.blue()),
+                             f'{theme_id}: glass=False 容器透明，不得多画一层白卡')
 
 
 if __name__ == '__main__':

@@ -35,6 +35,9 @@ class PipelineUiTests(unittest.TestCase):
             manager.config['workspace']['poll_interval'] = 3
             manager.save_config()
             window = MainWindow(manager, network_time=False, model_sync=True); window.show()
+            # P1：历史页首次访问才登记/接线；在生成前先装配，确保后续
+            # history_changed 能真实推送到历史表格（旧语义是构造期已连好）。
+            window.history_page
             workspace = window.workspace_page
             wait_until(lambda: len(workspace.data_source.matches) == 1 and not workspace.jobs.busy, timeout=30000)
             wait_until(lambda: not window.model_catalog.jobs.busy, timeout=30000)

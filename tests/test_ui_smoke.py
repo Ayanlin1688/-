@@ -93,6 +93,8 @@ class UiSmokeTests(unittest.TestCase):
             self.assertEqual(refresh.call_count, 2)
 
     def test_replica_project_changes_refresh_task_history(self):
+        # P1：历史页首次访问才登记/连线；先取一次属性完成装配，再触发刷新信号。
+        self.window.history_page
         project = self.window.replica_page.repository.create(
             title='历史刷新项目', prompt='等待生成', model='video-v3')
         self.window.replica_page.history_changed.emit()
