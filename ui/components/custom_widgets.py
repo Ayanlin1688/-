@@ -92,15 +92,12 @@ class StudioCard(CardWidget):
         self.setAttribute(Qt.WA_TranslucentBackground)
         self.setAutoFillBackground(False)
         self.setBorderRadius(12)
-
-    def _normalBackgroundColor(self):
-        return QColor(255,255,255,13)
-
-    def _hoverBackgroundColor(self):
-        return QColor(255,255,255,21)
-
-    def _pressedBackgroundColor(self):
-        return QColor(255,255,255,8)
+        # U9 单一入口：卡片外观（surface.card 填充 / 描边 / 上缘高光）与悬停动效
+        # 统一由 control_skin.skin_control 套皮，本类不再覆写 Fluent 的
+        # _normalBackgroundColor / _hoverBackgroundColor / _pressedBackgroundColor
+        # ——paintEvent 已整体接管绘制，那三个硬编码 QColor 是死代码且绕过 token。
+        from .control_skin import skin_control
+        skin_control(self)
 
     def paintEvent(self, event):
         painter = QPainter(self)

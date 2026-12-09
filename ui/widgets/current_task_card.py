@@ -2,12 +2,15 @@
 from core.task_manager import STATUS_TEXT
 from core.i18n import tr
 
+from PyQt5.QtCore import Qt
+from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import QVBoxLayout, QWidget
 
 from qfluentwidgets import FluentIcon as FIF
 from ..components.custom_widgets import CaptionLabel, ProgressBar, PushButton, StrongBodyLabel, make_card
 from ..materials import ERROR
 from ..responsive import WrapLayout
+from ..tokens import px
 
 
 class CurrentTaskCard(QWidget):
@@ -17,23 +20,36 @@ class CurrentTaskCard(QWidget):
         card = make_card(elevated=True)
         card.setObjectName("currentTaskCard")
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.addWidget(card)
-        root = QVBoxLayout(card); root.setContentsMargins(20, 20, 20, 20); root.setSpacing(8)
-        self.heading = StrongBodyLabel(tr("当前任务")); root.addWidget(self.heading)
-        self.concurrency_label = CaptionLabel(''); self.concurrency_label.setWordWrap(True); root.addWidget(self.concurrency_label)
-        self.title = StrongBodyLabel(tr('尚未开始任务')); self.title.setWordWrap(True); root.addWidget(self.title)
-        self.details = CaptionLabel(tr('请选择目录并开始生成')); self.details.setWordWrap(True); root.addWidget(self.details)
-        self.debug_mode = False
-        self.debug_summary = CaptionLabel(''); self.debug_summary.setWordWrap(True); self.debug_summary.setVisible(False); root.addWidget(self.debug_summary)
-        self.progress = ProgressBar(); self.progress.setRange(0, 100); self.progress.setValue(0); root.addWidget(self.progress)
-        self.timing = CaptionLabel(''); self.timing.setWordWrap(True); root.addWidget(self.timing)
-        buttons = WrapLayout(); buttons.addStretch(1)
+        root = QVBoxLayout(card)
+        root.setContentsMargins(px(20), px(20), px(20), px(20))
+        root.setSpacing(px(8))
+        # 头部 56px 行：标题在左、动作按钮在右（28px 紧凑档），与工作台页头 /
+        # 目录条共用同一条 56px 横向节奏；窄宽度下 WrapLayout 自动换行，
+        # 宿主用最小高度（不是固定高度），换行后仍能长高，不裁切按钮。
+        header_host = QWidget(); header_host.setMinimumHeight(px(56))
+        header = WrapLayout(header_host, spacing=px(8))
+        self.heading = StrongBodyLabel(tr("当前任务"))
+        header.addWidget(self.heading, 0, Qt.AlignVCenter)
+        header.addStretch(1)
         self.skip_button = PushButton(FIF.SKIP_FORWARD, tr('跳过当前'))
         self.cancel_button = PushButton(FIF.SYNC, tr('重新下载'))
         self.resolve_button = PushButton(FIF.INFO, tr('处理待确认'))
         self.resolve_button.setVisible(False)
         self.resolve_button.setToolTip(tr('没有待确认提交'))
         self.cancel_button.setToolTip(tr('已有 task_id 时仅查询并下载，不重新创建任务'))
-        buttons.addWidget(self.resolve_button); buttons.addWidget(self.skip_button); buttons.addWidget(self.cancel_button); root.addLayout(buttons)
+        for button in (self.resolve_button, self.skip_button, self.cancel_button):
+            button.setFixedHeight(px(28))
+            header.addWidget(button, 0, Qt.AlignVCenter)
+        root.addWidget(header_host)
+        self.concurrency_label = CaptionLabel(''); self.concurrency_label.setWordWrap(True); root.addWidget(self.concurrency_label)
+        self.title = StrongBodyLabel(tr('尚未开始任务')); self.title.setWordWrap(True); root.addWidget(self.title)
+        self.details = CaptionLabel(tr('请选择目录并开始生成')); self.details.setWordWrap(True); root.addWidget(self.details)
+        self.debug_mode = False
+        self.debug_summary = CaptionLabel(''); self.debug_summary.setWordWrap(True); self.debug_summary.setVisible(False); root.addWidget(self.debug_summary)
+        # 4px 细进度条（ProgressBar 默认 4，这里显式按界面缩放重设一次）。
+        self.progress = ProgressBar(); self.progress.setRange(0, 100); self.progress.setValue(0)
+        self.progress.setFixedHeight(px(4)); root.addWidget(self.progress)
+        self.timing = CaptionLabel(''); self.timing.setWordWrap(True); root.addWidget(self.timing)
         self.task_info = {}
         self.skip_button.setEnabled(False); self.cancel_button.setEnabled(False)
         self.skip_button.setToolTip(tr('当前没有可跳过的运行中任务'))
@@ -59,7 +75,7 @@ class CurrentTaskCard(QWidget):
         failed = task.get('status') == 'failed'
         self.progress.setError(failed)
         # Tint the track too: an upload failure may occur while progress is still 0%.
-        track = ERROR if failed else '#35353c'
+        track = ERROR if failed else self._track_color()
         self.progress.setCustomBackgroundColor(track, track)
         # 标题色跟随主题（浅色主题下用深色文字，修复白底白字）。
         from ..materials import text_color
@@ -67,6 +83,17 @@ class CurrentTaskCard(QWidget):
         self.title.setTextColor(title_color, title_color)
         self._render_task(failed)
         self._update_debug_summary()
+
+    @staticmethod
+    def _track_color():
+        """进度条轨道色：与 control_skin 的 ProgressBar 轨道同一口径
+        （深色 white@24 / 浅色 ink@28），不再写死与主题脱钩的 #35353c。"""
+        from ..materials import is_light, palette
+        th = palette()
+        if is_light():
+            r, g, b = th['ink'][:3]
+            return QColor(r, g, b, 28)
+        return QColor(255, 255, 255, 24)
 
     def _render_task(self, failed=None):
         task = self.task_info

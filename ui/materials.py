@@ -739,6 +739,18 @@ def frost_texture():
     return pixmap
 
 
+def subtle_card_fill():
+    """surface.card.subtle：card_fill 的轻档（alpha // 3，下限 24）。
+
+    与 model_selector 的下拉弹层同一口径：需要「比 surface 玻璃层更明确一级、
+    但不抢内容」的块面时使用（数据源卡等表单卡）。颜色仍随当前主题解析，
+    切主题后自动跟随，不需要额外注册回调。
+    """
+    fill = card_fill()
+    fill.setAlpha(max(24, fill.alpha() // 3))
+    return fill
+
+
 def paint_surface(widget, painter, elevated=False, hover=0):
     painter.setRenderHint(QPainter.Antialiasing)
     rect = QRectF(widget.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
@@ -746,6 +758,10 @@ def paint_surface(widget, painter, elevated=False, hover=0):
     path = QPainterPath(); path.addRoundedRect(rect, radius, radius)
     painter.save(); painter.setClipPath(path)
     painter.fillPath(path, surface_fill(hover))
+    # 调用方置 surface_subtle=True 时叠加 surface.card.subtle 块面（在描边/高光
+    # 之前绘制，避免半透明填充盖掉 1px 边界）。
+    if getattr(widget, 'surface_subtle', False):
+        painter.fillPath(path, subtle_card_fill())
     if not LIGHT_MODE:
         painter.drawPixmap(rect, frost_texture(), QRectF(0, 0, 256, 256))
     if elevated:

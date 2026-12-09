@@ -85,7 +85,8 @@ class EcommerceStepBarTests(unittest.TestCase):
                 for _ in range(2):
                     self.bar.refresh_interface_scale()
                 self.assertEqual(self.bar.height(), tokens.px(48))
-                self.assertEqual(self.bar.circles[0].width(), tokens.px(22))
+                # v3.8.3 T5：步骤圆统一 ⌀24（原 22），连线 2px。
+                self.assertEqual(self.bar.circles[0].width(), tokens.px(24))
                 self.assertEqual(self.bar.labels[0].font().pixelSize(), tokens.px(12))
                 for line in self.bar.lines:
                     self.assertEqual(line.height(), tokens.px(2))

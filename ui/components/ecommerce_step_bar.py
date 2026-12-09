@@ -1,6 +1,6 @@
 """电商图制作的三步进度条，仅呈现页面传入的阶段。"""
 from PyQt5.QtCore import Qt, QPointF, QRectF
-from PyQt5.QtGui import QColor, QPainter, QPen
+from PyQt5.QtGui import QColor, QFont, QPainter, QPen
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QWidget
 
 from core.i18n import register_retranslate, tr
@@ -151,7 +151,8 @@ class EcommerceStepBar(QWidget):
         self.setFixedHeight(px(48))
         self._layout.setSpacing(px(8))
         for circle, label, layout in zip(self.circles, self.labels, self._step_layouts):
-            circle.setFixedSize(px(22), px(22))
+            # v3.8.3 T5：步骤圆统一 ⌀24（原 22），连线保持 2px。
+            circle.setFixedSize(px(24), px(24))
             layout.setSpacing(px(7))
             font = label.font()
             font.setFamily(materials.ui_font_family())
@@ -170,12 +171,15 @@ class EcommerceStepBar(QWidget):
     def refresh_colors(self):
         for label in self.labels:
             state = label.property('stepState')
+            # 当前步用主色，未达步骤用 text3；失败仍保留错误语义色。
             color = (materials.ecommerce_color('completion_error') if state == 'failed'
-                     else materials.ecommerce_color('step_pending') if state == 'pending'
+                     else materials.text_color(3) if state == 'pending'
+                     else materials.accent_color() if state == 'active'
                      else materials.text_color(1))
             label.setStyleSheet('color: %s; background: transparent;' % color)
             font = label.font()
-            font.setBold(state == 'active')
+            # 当前步文字 600（DemiBold），其余恢复常规字重。
+            font.setWeight(QFont.DemiBold if state == 'active' else QFont.Normal)
             label.setFont(font)
         self.progress_label.setStyleSheet(
             'background: transparent; color: %s;' % materials.ecommerce_color('step_pending'))

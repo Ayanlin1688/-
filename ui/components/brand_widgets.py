@@ -1,10 +1,18 @@
 """Raster LIN brand chrome and the navigation rail's user avatar."""
-from PyQt5.QtCore import Qt, QRectF
+from PyQt5.QtCore import Qt, QRectF, QVariantAnimation
 from PyQt5.QtGui import QColor, QFontMetrics, QLinearGradient, QPainter, QPen, QPixmap
 from qfluentwidgets import NavigationWidget
 from core.version import APP_NAME
 from ..assets import asset_path
-from ..tokens import px
+from ..motion import reduced_motion
+from ..tokens import MOTION, RADIUS, px
+
+# 品牌 logo 的 UI 双档逻辑尺寸：导航折叠 24、常规 32（均落在 4px 栅格上）。
+LOGO_SIZES = (24, 32)
+# hover 提亮过渡时长与「即时反馈」动效 token 一致。
+HOVER_MS = MOTION['fast']
+# hover 提亮叠层最大 alpha：只做轻微提亮，不改变品牌色相。
+HOVER_TINT_ALPHA = 30
 
 
 def logo_pixmap(size=64, compact=False):
@@ -27,11 +35,51 @@ class _RailWidget(NavigationWidget):
     def __init__(self, width=64, height=64, parent=None):
         super().__init__(isSelectable=False, parent=parent)
         self._rail_size = (width, height)
+        self._hover_amount = 0.0
+        self._hover_animation = QVariantAnimation(self)
+        self._hover_animation.setDuration(HOVER_MS)
+        self._hover_animation.valueChanged.connect(self._set_hover_amount)
         self.setFixedSize(width, height)
         self.setCursor(Qt.PointingHandCursor)
 
+    def _set_hover_amount(self, value):
+        self._hover_amount = float(value)
+        self.update()
+
+    def _animate_hover(self, target):
+        if reduced_motion():
+            self._hover_animation.stop()
+            self._set_hover_amount(target)
+            return
+        self._hover_animation.stop()
+        self._hover_animation.setStartValue(self._hover_amount)
+        self._hover_animation.setEndValue(float(target))
+        self._hover_animation.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._animate_hover(1.0)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._animate_hover(0.0)
+
     def setCompacted(self, isCompacted: bool):
         self.setFixedSize(*[px(value) for value in self._rail_size])
+
+    def _paint_hover_tint(self, painter, rect, radius=None):
+        """hover 提亮：叠一层低 alpha 白，透明度随 120ms 过渡线性上升。
+
+        ``radius`` 为 ``None`` 时按椭圆（头像）绘制，否则按圆角矩形（logo 磁贴）。
+        """
+        if self._hover_amount <= 0.0:
+            return
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(255, 255, 255, int(round(HOVER_TINT_ALPHA * self._hover_amount))))
+        if radius is None:
+            painter.drawEllipse(rect)
+        else:
+            painter.drawRoundedRect(rect, radius, radius)
 
 
 class BrandLogo(_RailWidget):
@@ -61,18 +109,24 @@ class BrandLogo(_RailWidget):
 
     def expanded_width(self):
         text_width = QFontMetrics(self._title_font()).horizontalAdvance(self.title_text)
-        return max(px(224), px(15) + px(34) + px(10) + text_width + px(10))
+        return max(px(224), px(15) + px(LOGO_SIZES[1]) + px(10) + text_width + px(10))
 
     def _apply_size(self):
         self.setFixedSize(self.expanded_width() if self._expanded else px(64), px(68))
 
+    def _logo_size(self):
+        """展开态用常规档 32，折叠态用紧凑档 24。"""
+        return px(LOGO_SIZES[1] if self._expanded else LOGO_SIZES[0])
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        size = px(34)
+        size = self._logo_size()
         left = px(15)
-        rect = QRectF(left, px(1), size, size)
+        # 双档 logo 都按控件高度垂直居中，避免 24/32 切换时基线跳动。
+        rect = QRectF(left, (self.height() - size) / 2, size, size)
         painter.drawPixmap(rect.toRect(), logo_pixmap(size, compact=not self._expanded))
+        self._paint_hover_tint(painter, rect, px(RADIUS['control']))
         if self._expanded and self.width() > px(140):
             from ..materials import map_text_color
             text_left = left + size + px(10)
@@ -93,7 +147,7 @@ class UserAvatar(_RailWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        size = px(30)
+        size = px(28)
         rect = QRectF((self.width()-size)/2, (self.height()-size)/2, size, size)
         from ..materials import palette
         th = palette()
@@ -107,6 +161,7 @@ class UserAvatar(_RailWidget):
         painter.setPen(QPen(QColor(255, 255, 255, 38), 1))
         painter.setBrush(gradient)
         painter.drawEllipse(rect)
+        self._paint_hover_tint(painter, rect)
         painter.setPen(QColor('#FFFFFF') if not th['light'] else QColor(a1[0], a1[1], a1[2]).darker(180))
         font = self.font(); font.setPixelSize(px(13)); font.setBold(True)
         painter.setFont(font)

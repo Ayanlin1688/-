@@ -5,6 +5,7 @@ from PyQt5.QtCore import Qt, pyqtSignal
 from pathlib import Path
 
 from ..components.custom_widgets import CaptionLabel, LineEdit, PushButton, StrongBodyLabel, TransparentToolButton, make_card
+from ..tokens import px
 from core.i18n import tr
 from qfluentwidgets import FluentIcon as FIF
 from ..components.match_dialog import MatchDialog
@@ -26,42 +27,49 @@ class DataSourceCard(QWidget):
         self.before_match_dialog = None
         self.active_match_dialog = None
         card = make_card()
+        # surface.card.subtle：表单卡需要比 surface 玻璃层更明确一级的块面，
+        # 填充由 materials.subtle_card_fill()（card_fill 的 alpha//3 轻档）在
+        # StudioCard.paintEvent 里随主题解析，切主题自动跟随。
+        card.surface_subtle = True
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.addWidget(card)
         layout = QVBoxLayout(card)
-        layout.setContentsMargins(20, 20, 20, 20)
-        layout.setSpacing(10)
+        layout.setContentsMargins(px(20), px(20), px(20), px(20))
+        layout.setSpacing(px(10))
         self.heading = StrongBodyLabel(tr('数据源')); layout.addWidget(self.heading)
         labels = [("prompts", tr('分镜提示词目录')), ("images", tr('参考图片目录')), ("output", tr('视频保存目录'))]
         self._caption_labels = {}
         for key, text in labels:
-            row = WrapLayout(spacing=10)
+            row = WrapLayout(spacing=px(10))
             caption_widget = CaptionLabel(text)
-            caption_widget.setMinimumWidth(104)
+            caption_widget.setMinimumWidth(px(104))
+            # 行高 40：说明标签撑起行高，28px 输入框 / 按钮由 WrapLayout 逐行垂直
+            # 居中（不额外包固定高度容器，窄宽度换行时不会被裁切）。
+            caption_widget.setMinimumHeight(px(40))
             row.addWidget(caption_widget, 0, Qt.AlignVCenter)
             field = LineEdit()
             field.setReadOnly(True)
             field.setPlaceholderText(tr('尚未选择目录'))
             field.setText(config_manager.config["paths"].get(key, ""))
-            field.setMinimumWidth(200)
-            field.setFixedHeight(32)
+            field.setMinimumWidth(px(200))
+            field.setFixedHeight(px(28))
             field.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             field.setToolTip(field.text())
             self.fields[key] = field
             self._caption_labels[key] = caption_widget
             row.addWidget(field, 1)
             choose = PushButton(FIF.FOLDER, tr('选择'))
-            choose.setFixedHeight(32)
+            choose.setFixedHeight(px(28))
             choose.clicked.connect(lambda _=False, k=key, f=field: self._choose(k, f))
             row.addWidget(choose, 0, Qt.AlignVCenter)
             self.choose_buttons.append(choose)
             layout.addLayout(row)
-        self._divider = QWidget(); self._divider.setFixedHeight(1)
+        self._divider = QWidget(); self._divider.setFixedHeight(px(1))
         self._apply_divider_style()
         from ..materials import register_theme_callback
         register_theme_callback(self._refresh_divider_style)
-        layout.addSpacing(2); layout.addWidget(self._divider); layout.addSpacing(2)
+        layout.addSpacing(px(2)); layout.addWidget(self._divider); layout.addSpacing(px(2))
         status_row = QHBoxLayout()
         self.status_label = CaptionLabel(tr('请选择提示词与图片目录'))
         self.status_label.setWordWrap(True)

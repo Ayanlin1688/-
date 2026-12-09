@@ -6,6 +6,7 @@ from core.i18n import tr
 from .workspace_surface import ElidedLabel, WorkspaceCard, label
 from .status_dot import Dot
 from ..responsive import WrapLayout
+from ..tokens import px
 
 
 class DirectoryCard(WorkspaceCard):
@@ -15,25 +16,33 @@ class DirectoryCard(WorkspaceCard):
 
     def __init__(self, title_key, icon=FIF.FOLDER, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(56)
-        self.setMinimumWidth(190)
-        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        # 与页头共用一条垂直基准线：页头工具条（workspace_page.toolbar）基准高 56，
+        # 这里同样固定 56（不是 minimum），两条横向带的文字中心线才对得齐，
+        # 而不是各自在行内独立居中。
+        self.setFixedHeight(px(56))
+        self.setMinimumWidth(px(190))
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)
-        row = QHBoxLayout(self); row.setContentsMargins(10, 8, 10, 8); row.setSpacing(10)
-        self.glyph_host = QWidget(); self.glyph_host.setFixedSize(30, 30)
+        row = QHBoxLayout(self)
+        row.setContentsMargins(px(10), px(8), px(10), px(8))
+        row.setSpacing(px(10))
+        self.glyph_host = QWidget(); self.glyph_host.setFixedSize(px(30), px(30))
         g = QVBoxLayout(self.glyph_host); g.setContentsMargins(0, 0, 0, 0)
-        glyph = IconWidget(icon); glyph.setFixedSize(16, 16)
+        glyph = IconWidget(icon); glyph.setFixedSize(px(16), px(16))
         g.addWidget(glyph, 0, Qt.AlignCenter)
-        row.addWidget(self.glyph_host)
-        col = QVBoxLayout(); col.setContentsMargins(0, 0, 0, 0); col.setSpacing(1)
+        row.addWidget(self.glyph_host, 0, Qt.AlignVCenter)
+        # 文字块按内容自适应高度（下限 34）并显式垂直居中：与图标方块、下拉箭头
+        # 共用同一条水平基准线，而不是让 QHBoxLayout 各自拉伸。
+        text_host = QWidget(); text_host.setMinimumHeight(px(34))
+        col = QVBoxLayout(text_host); col.setContentsMargins(0, 0, 0, 0); col.setSpacing(px(1))
         self._title_key = title_key
         self.title = label(tr(title_key), 11, '#9CA3AF')
         col.addWidget(self.title)
         self.path = ElidedLabel(tr('未选择'))
         col.addWidget(self.path)
-        row.addLayout(col, 1)
+        row.addWidget(text_host, 1, Qt.AlignVCenter)
         chevron = IconWidget(FIF.CHEVRON_DOWN_MED, self)
-        chevron.setFixedSize(12, 12)
+        chevron.setFixedSize(px(12), px(12))
         row.addWidget(chevron, 0, Qt.AlignVCenter)
 
     def mouseReleaseEvent(self, event):
@@ -59,7 +68,7 @@ class WorkspaceDirectoryBar(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        row = WrapLayout(self, spacing=10)
+        row = WrapLayout(self, spacing=px(10))
         self._tints = {'prompts': '74,141,255', 'images': '139,92,246', 'output': '52,199,89'}
         self.fields = {}
         self._titles = {'prompts': '提示词', 'images': '参考图', 'output': '保存至'}
@@ -76,7 +85,9 @@ class WorkspaceDirectoryBar(QWidget):
         self.match_status = label(f"{tr('已匹配')} 0/0", 12, '#22C55E', True)
         match_row.addWidget(self.match_status)
         self.match_button = TransparentPushButton(FIF.SEARCH, tr('匹配详情'))
-        self.match_button.setMinimumSize(118, 32)
+        # 28px 紧凑控件档：与页头 / 目录卡的 56px 行高共用同一节奏。
+        self.match_button.setFixedHeight(px(28))
+        self.match_button.setMinimumWidth(px(118))
         self.match_button.setToolTip(tr('查看每个提示词绑定的参考图'))
         self.match_button.clicked.connect(self.match_requested)
         match_row.addWidget(self.match_button)
@@ -95,7 +106,7 @@ class WorkspaceDirectoryBar(QWidget):
             alpha = 0.18 if light else 0.26
             for key, field in self.fields.items():
                 rgb = self._tints.get(key, '74,141,255')
-                field.glyph_host.setStyleSheet(f'background:rgba({rgb},{alpha}); border-radius:9px;')
+                field.glyph_host.setStyleSheet(f'background:rgba({rgb},{alpha}); border-radius:{px(9)}px;')
                 tone = map_text_color('#9ca3af')
                 name = tone.name() if isinstance(tone, QColor) else str(tone)
                 field.path.setTextColor(QColor(name), QColor(name))

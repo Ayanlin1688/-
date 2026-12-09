@@ -120,13 +120,14 @@ class BrandWidgetTests(unittest.TestCase):
             with patch('ui.components.brand_widgets.QPainter', return_value=painter), \
                     patch('ui.components.brand_widgets.logo_pixmap', return_value=QPixmap(1, 1)) as raster:
                 brand.paintEvent(None)
-            raster.assert_called_once_with(tokens.px(34), compact=False)
+            # v3.8.3 T5：品牌 logo 落 4px 栅格双档——常规 32、折叠 24（原 34）。
+            raster.assert_called_once_with(tokens.px(32), compact=False)
             self.assertEqual(painter.drawText.call_count, 1)
             text_rect, flags, text = painter.drawText.call_args.args
             self.assertNotIn('\n', text)
             self.assertEqual(text, APP_NAME)
             self.assertEqual(flags, Qt.AlignLeft | Qt.AlignVCenter)
-            self.assertEqual(text_rect.height(), tokens.px(34))
+            self.assertEqual(text_rect.height(), tokens.px(32))
             font = painter.setFont.call_args.args[0]
             self.assertEqual(font.pixelSize(), tokens.px(14))
             self.assertFalse(font.bold())
@@ -140,7 +141,7 @@ class BrandWidgetTests(unittest.TestCase):
         with patch('ui.components.brand_widgets.QPainter', return_value=painter), \
                 patch('ui.components.brand_widgets.logo_pixmap', return_value=QPixmap(1, 1)) as raster:
             brand.paintEvent(None)
-        raster.assert_called_once_with(tokens.px(34), compact=True)
+        raster.assert_called_once_with(tokens.px(24), compact=True)
         painter.drawText.assert_not_called()
         painter.drawRoundedRect.assert_not_called()
 
@@ -174,7 +175,10 @@ class BrandWidgetTests(unittest.TestCase):
         self.assertEqual(splash.windowTitle(), APP_NAME)
         self.assertFalse(splash.windowIcon().isNull())
         image = splash.pixmap().toImage()
-        green_pixel = image.pixelColor(180, 55)
+        # v3.8.3 T5：闪屏 logo 由 72 收到 48（居中后占 x 186–233 / y 46–93），
+        # 原取样点 (180, 55) 会落到背景渐变上（light 背景 g≈246 < b≈250，两种
+        # 主题下都必然失败）。改取 logo 左上部的实测品牌绿像素 (189, 63)。
+        green_pixel = image.pixelColor(189, 63)
         self.assertGreater(green_pixel.green(), green_pixel.blue())
         self.assertGreater(green_pixel.green(), green_pixel.red())
 

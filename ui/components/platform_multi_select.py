@@ -1,6 +1,6 @@
 """Reusable, persistent platform picker for the single and batch forms."""
-from PyQt5.QtCore import QEvent, Qt, QPoint, pyqtSignal
-from PyQt5.QtGui import QColor, QFontMetrics
+from PyQt5.QtCore import QEvent, Qt, QPoint, QSize, pyqtSignal
+from PyQt5.QtGui import QColor, QFontMetrics, QIcon
 from PyQt5.QtWidgets import (
     QApplication, QFrame, QGraphicsDropShadowEffect, QHBoxLayout, QLabel, QPushButton,
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
@@ -13,6 +13,16 @@ from core.i18n import register_retranslate, tr
 from .. import materials
 from ..responsive import WrapLayout
 from ..tokens import px
+
+# 平台 chip 的统一视觉规格（逻辑像素，使用方一律经 tokens.px() 缩放）：
+# 高度 28 / 圆角 8 / 选中描边 2 / 间距 8。platform_preview_dialog 的 variant
+# chip 后续应引用此处，勿另起一套。
+CHIP = {
+    'height': 28,
+    'radius': 8,
+    'border_width': 2,
+    'spacing': 8,
+}
 
 
 class _Popup(QFrame):
@@ -96,11 +106,13 @@ class PlatformMultiSelect(QWidget):
         self.group_labels = {}
         self.chips = {}
         self.recent_chips = []
+        self._choice_layouts = []
         for group, records in (('recent', []), ('domestic', domestic()), ('overseas', overseas())):
             label = QLabel(content)
             self.group_labels[group] = label
             sections.addWidget(label)
-            choices = WrapLayout(spacing=px(8))
+            choices = WrapLayout(spacing=px(CHIP['spacing']))
+            self._choice_layouts.append(choices)
             sections.addLayout(choices)
             for record in records:
                 chip = self._make_chip(record['id'], content)
@@ -239,8 +251,11 @@ class PlatformMultiSelect(QWidget):
         self.popup.layout().setContentsMargins(px(16), px(14), px(16), px(14))
         self.shadow.setBlurRadius(px(20))
         self.shadow.setOffset(0, px(4))
+        for layout in self._choice_layouts:
+            layout.setSpacing(px(CHIP['spacing']))
         for chip in list(self.chips.values()) + self.recent_chips:
-            chip.setFixedHeight(px(30))
+            chip.setFixedHeight(px(CHIP['height']))
+            chip.setIconSize(QSize(px(12), px(12)))
         self.refresh_colors()
 
     def refresh_colors(self):
@@ -255,14 +270,19 @@ class PlatformMultiSelect(QWidget):
             'QLabel {color:%s;background:transparent;border:0;}'
             'QScrollArea, QScrollArea > QWidget > QWidget {background:%s;border:0;}'
             'QPushButton {background:%s;color:%s;border:1px solid %s;border-radius:%dpx;padding:3px 9px;}'
-            'QPushButton:checked {background:%s;color:%s;border-color:%s;}'
+            'QPushButton:checked {background:%s;color:%s;border:%dpx solid %s;}'
             % (c('single_card'), c('single_button_border'), px(12), materials.palette()['text1'],
-               c('single_card'), c('single_card'), materials.palette()['text2'], c('single_button_border'), px(8),
-               c('tag_bg'), c('single_button_text'), c('single_button_text')))
+               c('single_card'), c('single_card'), materials.palette()['text2'], c('single_button_border'),
+               px(CHIP['radius']), c('tag_bg'), materials.accent_color(), px(CHIP['border_width']),
+               materials.accent_color()))
         # The owning page and theme bus both notify this shared component.
         # Reapplying identical popup QSS would repolish every platform chip.
         if self.popup.styleSheet() != popup_rules:
             self.popup.setStyleSheet(popup_rules)
+        # 选中 ✓ 用图标而非改文字：避免平台名被拼接后触发 i18n 文本扫描。
+        self._check_icon = FIF.ACCEPT.icon(color=QColor(materials.accent_color()))
+        for chip in list(self.chips.values()) + self.recent_chips:
+            chip.setIcon(self._check_icon if chip.property('checked') else QIcon())
         for chip in self.selected_chips:
             chip.setStyleSheet('background:%s;color:%s;border-radius:%dpx;padding:2px 3px;font-size:%dpx;'
                               % (c('tag_bg'), c('single_button_text'), px(4), px(11)))
