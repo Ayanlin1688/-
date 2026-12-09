@@ -10,7 +10,7 @@ import logging
 
 from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath
 from PyQt5.QtCore import QAbstractEventDispatcher, QElapsedTimer, QMargins, Qt, QTimer, QRect, QRectF, QEvent, QPointF, QSizeF
-from PyQt5.QtWidgets import QApplication, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QApplication, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, Dialog, FluentIcon as FIF, FluentWindow, InfoBar, NavigationItemPosition, Theme, setTheme, setThemeColor
 
 from core.config_manager import ConfigManager
@@ -185,7 +185,10 @@ class MainWindow(FluentWindow):
             self.config_manager, lambda *args: self.workspace_page.append_log(*args), self,
             auto_sync=network_time if model_sync is None else model_sync)
         self.setWindowTitle(APP_NAME)
-        self.setWindowIcon(QIcon(str(asset_path('app.ico'))))
+        # v3.8.5 R2：窗口图标与侧栏品牌行 logo 同源（app-512.png 派生），
+        # 与 main.py 的 QApplication 图标一致；局部导入避免冷启动期循环依赖。
+        from .components.brand_widgets import BRAND_LOGO_SOURCE
+        self.setWindowIcon(QIcon(str(asset_path(BRAND_LOGO_SOURCE))))
         self.resize(1400, 900)
         self.setMinimumSize(1000, 680)
         # 整壳替换：ShellSideBar + ShellTitleBar + ShellContentHost 真正接管导航外壳。
@@ -193,9 +196,12 @@ class MainWindow(FluentWindow):
         self._use_shell_nav = True
         self._setup_shell_chrome()
         self._setup_pages()
+        # R3：工作台里的内部 QStackedWidget（复刻任务预览等）也纳入统一的
+        # 「子视图切换先 update()」钩子；其余懒页在 _ensure_page 里接线。
+        self._wire_subview_update(self.workspace_page)
         self.stackedWidget.setAnimationEnabled(False)
         self.page_transition = PageTransition(self.stackedWidget)
-        # R1：页变时长取骨架 token 180ms；减弱动效时动画对象本身也必须是 0ms。
+        # R3：页变时长取骨架 token（≤120ms）；减弱动效时动画对象本身也必须是 0ms。
         self.page_transition.animation.setDuration(
             SHELL_MOTION['reduced'] if reduced_motion() else SHELL_MOTION['page'])
         # Native direct switching avoids two synchronous full-page snapshots.
@@ -461,8 +467,12 @@ class MainWindow(FluentWindow):
         timer.start()
         self._first_frame_target = (page, timer)
         page.installEventFilter(self)
+        # R3 切页顺序固定：flush_layout → setCurrentIndex → ≤120ms 单页淡入。
+        # 旧的双快照交叉淡变已退出导航路径（见 motion.PageTransition.fade_in_to），
+        # 避免退出页与进入页在同一合成帧叠加出二重残影 / 灰边文字。
         super().switchTo(target)
         target.update()
+        self.page_transition.fade_in_to(target)
         if getattr(self, '_use_shell_nav', False):
             # 新外壳：立即同步选中胶囊与品牌标题（currentChanged 也会再同步一次，幂等）。
             self._shell_sidebar.set_current(target.objectName())
@@ -486,6 +496,58 @@ class MainWindow(FluentWindow):
             pass
         finally:
             self._flushing_layout = False
+
+    # —— R3：子视图切换的统一 update 钩子 ——
+    # 复刻编辑器 / 电商批量 / 历史详情各有自己的内部 QStackedWidget。与其改 4 个
+    # 创作页的布局函数（与 R1 响应式改动同文件），这里在窗口侧按 currentChanged
+    # 统一结算：进入的子视图先 activate layout + update()，动画才拿得到新帧，
+    # 不会把上一页的最后一份 backing store 当成残影带进切换过程。
+    def _wire_subview_update(self, page) -> None:
+        if page is None:
+            return
+        try:
+            stacks = page.findChildren(QStackedWidget)
+        except RuntimeError:
+            return
+        for stack in stacks:
+            if stack is self.stackedWidget or getattr(stack, '_r3_subview_wired', False):
+                continue
+            stack._r3_subview_wired = True
+            stack.currentChanged.connect(
+                lambda index, owner=stack: self._prime_subview(owner, index))
+
+    def _prime_subview(self, stack, index) -> None:
+        try:
+            widget = stack.widget(index)
+            if widget is None:
+                return
+            layout = widget.layout()
+            if layout is not None:
+                layout.activate()
+            widget.update()
+            # 子视图是整块切换：同步补一次重绘，让第一帧就是完整新内容，
+            # 而不是「旧 backing store + 新控件逐块到达」的半渲染帧。
+            if widget.isVisible():
+                widget.repaint()
+            # 状态徽标 / 详情文案常在栈外（如历史详情提示行），且可能在 currentChanged
+            # 之后才写入；排一次 0ms 延迟重绘，在本轮调用返回后补上最终文案。
+            root = stack
+            while root.parentWidget() is not None and root.parentWidget() is not self.stackedWidget:
+                root = root.parentWidget()
+            if root is not stack:
+                QTimer.singleShot(0, lambda target=root: self._safe_repaint(target))
+            stack.update()
+        except (RuntimeError, AttributeError):
+            pass
+
+    @staticmethod
+    def _safe_repaint(widget) -> None:
+        """延迟重绘的宿主可能已被关闭/析构，吞掉 Qt 对象的 RuntimeError。"""
+        try:
+            if widget.isVisible():
+                widget.repaint()
+        except RuntimeError:
+            pass
 
     def eventFilter(self, watched, event):
         pending = getattr(self, '_first_frame_target', None)
@@ -1596,6 +1658,8 @@ class MainWindow(FluentWindow):
         # 不重复走页面皮肤管线，避免主题注册探测内部属性时提前建页。
         self._wire_page(key, page)
         self._catch_up_page(key, page)
+        # R3：懒页构建后补接子视图 update 钩子（复刻编辑器 / 电商批量 / 历史详情）。
+        self._wire_subview_update(page)
         return page
 
     @staticmethod

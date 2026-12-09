@@ -7,7 +7,7 @@ from types import MethodType
 from PyQt5 import sip
 from PyQt5.QtCore import Qt, QObject, QEvent, QRect, QRectF, QPoint, QTimer, QPropertyAnimation, QEasingCurve, pyqtProperty
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QLinearGradient, QPixmap
-from PyQt5.QtWidgets import QWidget, QApplication
+from PyQt5.QtWidgets import QWidget, QApplication, QGraphicsOpacityEffect
 from qfluentwidgets import BodyLabel
 
 from . import materials
@@ -612,21 +612,33 @@ class StatusDot(BodyLabel):
 
 
 class PageTransition(QWidget):
-    """Crossfade cached pages, without nesting graphics effects or blocking input."""
+    """切页过渡宿主：正常导航走**单页淡入**；旧双快照交叉淡化只留作显式 opt-in。
+
+    R3 首帧叠影根因：旧 ``set_current_widget`` 同时抓退出页与进入页两张全页快照，
+    再按 blend 叠画。两帧内容在同一合成帧共存，1280×800 抓帧能看到文字二重残影；
+    快照还会把 ClearType 文字重新栅格化成灰边（用户报的「乱码」）。
+
+    * 正常切页入口 :meth:`fade_in_to`：flush_layout → setCurrentIndex → 只对进入页
+      做 opacity 0→1（≤120ms，``SHELL_MOTION['page']``），退出页由 QStackedWidget
+      立即隐藏；动画结束立刻摘除 QGraphicsOpacityEffect，不留合成层。
+    * 旧 ``set_current_widget`` / ``blend`` / ``old`` / ``new`` 保留给既有测试与
+      显式调用方，**不在导航路径上**；它的 animation 也收敛到同一个 ≤120ms token。
+    """
     def __init__(self, stack):
         super().__init__(stack)
         self.stack = stack; self.old = QPixmap(); self.new = QPixmap(); self._blend = 1.
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.NoFocus)
         self.animation = QPropertyAnimation(self, b'blend', self)
-        # M1 参数一致性：时长/曲线与切页淡变同源（``m1_duration`` / ``m1_easing``）。
-        # 注意本交叉淡化的入口 ``setCurrentWidget`` 当前由 main_window.py:113 指回
-        # ``_set_current``，即这套快照合成器是被绕过的死代码（性能决定，不要重新
-        # 启用）；这里只是让参数与 token 一致，不改变路由。
+        # 时长与曲线同源：R3 后页面过渡统一取 SHELL_MOTION['page'](≤120ms)，
+        # 不再走 m1_duration(240ms)。正常导航不调用本动画（见 fade_in_to）。
         presets = _presets()
-        self.animation.setDuration(presets.duration('m1_duration'))
+        self.animation.setDuration(presets.token('page'))
         self.animation.setEasingCurve(presets.easing('m1_easing'))
         self.animation.finished.connect(self.finish)
+        self._fade_anim = None
+        self._fade_effect = None
+        self._fade_widget = None
         stack.installEventFilter(self); self.hide()
         self._set_current = stack.setCurrentWidget
         # Both Fluent navigation and its back router call this stack method.
@@ -646,6 +658,74 @@ class PageTransition(QWidget):
         result = self._set_current(page, popOut)
         self.begin(old)
         return result
+
+    # —— R3 正常导航：单页淡入（不做任何双页快照 / 交叉淡变） ——
+    def fade_in_to(self, widget, popOut=True):
+        """进入页 opacity 0→1，退出页已被 QStackedWidget 立即隐藏。
+
+        调用方必须已按 flush_layout → setCurrentIndex 的顺序切好页；这里只负责最后
+        一段淡入。减弱动效 / 重页（``instant_transition``）直接返回，保持硬切。
+        """
+        self.finish()
+        self._clear_page_fade()
+        if widget is None or reduced_motion() or getattr(widget, 'instant_transition', False):
+            return
+        # 再结算一次进入页的布局并重绘，保证淡入第一帧就是新页内容而非旧帧缓存。
+        layout = widget.layout()
+        if layout is not None:
+            layout.activate()
+        try:
+            widget.update()
+            effect = QGraphicsOpacityEffect(widget)
+            effect.setOpacity(0.0)
+            widget.setGraphicsEffect(effect)
+            anim = QPropertyAnimation(effect, b'opacity', self)
+            anim.setStartValue(0.0)
+            anim.setEndValue(1.0)
+            # 唯一时长来源：SHELL_MOTION['page']（R3 收敛为 120ms）。
+            anim.setDuration(_presets().token('page'))
+            anim.setEasingCurve(_presets().easing('m1_easing'))
+            anim.finished.connect(self._on_page_fade_finished)
+        except RuntimeError:
+            return
+        self._fade_anim = anim
+        self._fade_effect = effect
+        self._fade_widget = widget
+        anim.start()
+
+    def _clear_page_fade(self):
+        """终止上一段单页淡入并摘除 effect——合成层残留就是叠影/文字发灰的来源。"""
+        anim = self._fade_anim
+        if anim is not None:
+            try:
+                anim.stop()
+                anim.finished.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            anim.deleteLater()
+        widget = self._fade_widget
+        if widget is not None:
+            try:
+                if widget.graphicsEffect() is self._fade_effect:
+                    widget.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+        effect = self._fade_effect
+        if effect is not None:
+            try:
+                effect.deleteLater()
+            except RuntimeError:
+                pass
+        self._fade_anim = None
+        self._fade_effect = None
+        self._fade_widget = None
+
+    def _on_page_fade_finished(self):
+        if self.sender() is not self._fade_anim:
+            return
+        self._clear_page_fade()
+        if self.stack.isVisible():
+            clock_for(self.stack).wake()
 
     @pyqtProperty(float)
     def blend(self):
@@ -682,6 +762,7 @@ class PageTransition(QWidget):
 
     def finish(self):
         self.animation.stop(); self.hide(); self.old = QPixmap(); self.new = QPixmap()
+        self._clear_page_fade()
         # The overlay occluded progress/dots, so their shared timer may have
         # gone idle. Reveal is a wakeup even though the page was already shown.
         if self.stack.isVisible():
