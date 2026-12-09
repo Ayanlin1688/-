@@ -15,9 +15,10 @@
 
 from __future__ import annotations
 
+import math
 from types import MethodType
 
-from PyQt5.QtCore import QEvent, QObject, Qt
+from PyQt5.QtCore import QEasingCurve, QEvent, QObject, QPoint, Qt, QVariantAnimation
 from PyQt5.QtGui import QColor
 from PyQt5.QtWidgets import (QAbstractScrollArea, QApplication, QCheckBox, QDialog,
                              QListWidget, QRadioButton, QScrollBar, QToolButton, QWidget)
@@ -28,10 +29,9 @@ from qfluentwidgets import (CaptionLabel, CardWidget, ComboBox, LineEdit,
                             TextBrowser, TitleLabel, ToolButton)
 from core.i18n import tr
 
-from .. import materials
+from .. import materials, motion_presets
 from ..materials import ERROR, WARNING
 from ..motion import Shimmer, WidgetMotion
-from ..tokens import MOTION
 
 # ---------------------------------------------------------------------------
 # 控件尺寸 token（U9）：控件级尺寸的唯一来源。
@@ -138,6 +138,121 @@ def skin_page(page, opaque_window=None):
 
 
 # ---------------------------------------------------------------------------
+# M2 开关按下蓄力：库内 SwitchButton / Indicator 都没有 press 态，这里用事件过滤补。
+class _SwitchPress(QObject):
+    """按下时把指示器下移 ``m2_press_offset``（1px），松手按 ``m2_hit`` 回弹。
+
+    约束（见 ``ui/shell/tokens.py`` 的 M2 注释）：
+
+    * 库内滑块位置由 ``Indicator.sliderX``（5↔25）插值驱动、指示器几何由 ``hBox``
+      布局决定，所以这里的偏移必须是**叠加量**：只改 ``indicator.move()`` 的 y，
+      动画结束归零，既不动 ``sliderX`` 也不加 QGraphicsEffect（会和 indicator 自绘打架）。
+    * 按下时长取 ``m2_stagger``（该组无交错，值为 0 → 按下当帧即下沉）；松手回弹取
+      ``m2_hit``（原片「按下→吸合」109-134ms）。减弱动效时 ``duration()`` 返回 0，
+      偏移直接落终态——1px 位移是状态变化，不是装饰动画。
+    """
+
+    def __init__(self, switch):
+        super().__init__(switch)
+        self.switch = switch
+        self.indicator = switch.indicator
+        self._offset = motion_presets.token('m2_press_offset')
+        self._base = None
+        self._amount = 0.0
+        self._pressed = False
+        self.animation = QVariantAnimation(self)
+        self.animation.valueChanged.connect(self._apply)
+        # 点在开关空白处走 switch，点在指示器上走 indicator，两处都要接。
+        switch.installEventFilter(self)
+        self.indicator.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        try:
+            kind = event.type()
+            if kind == QEvent.MouseButtonPress:
+                if event.button() == Qt.LeftButton:
+                    self._press()
+            elif kind in (QEvent.MouseButtonRelease, QEvent.Leave, QEvent.Hide):
+                self._release()
+        except (RuntimeError, AttributeError):
+            pass  # C++ 侧已析构 / 非鼠标事件：跳过
+        return False
+
+    def _press(self):
+        if self._pressed or not self.switch.isEnabled():
+            return
+        self._pressed = True
+        self._base = QPoint(self.indicator.pos())
+        self._animate(1.0, int(motion_presets.token('m2_stagger')))
+
+    def _release(self):
+        if not self._pressed:
+            return
+        self._pressed = False
+        self._animate(0.0, motion_presets.duration('m2_hit'))
+
+    def _animate(self, target, duration):
+        self.animation.stop()
+        if duration <= 0:
+            # 0ms：直接落终态，不依赖 Qt 对 0 时长动画的处理（各版本不一致）。
+            self._apply(target)
+            return
+        self.animation.setDuration(int(duration))
+        self.animation.setStartValue(self._amount)
+        self.animation.setEndValue(float(target))
+        self.animation.start()
+
+    def _apply(self, value):
+        self._amount = float(value)
+        if self._base is None:
+            return
+        self.indicator.move(self._base.x(),
+                            self._base.y() + int(round(self._offset * self._amount)))
+
+
+# ---------------------------------------------------------------------------
+# M2 开关滑块曲线：为什么不用 ``motion_presets.switch_curve()``
+#
+# 该函数按 token 换算出 ``QEasingCurve.OutElastic(amplitude=0.0724, period=0.42)``，
+# 但 Qt 的 ``easeOutElastic`` 在 ``amplitude < 1`` 时会把 amplitude **强制改成 1**
+# 并把 s 取成 period/4（qeasingcurve.cpp），于是实测超调不是 7.2% 而是 ~25%：
+#   * 5→25：t=0.2 时 sliderX = 29.9，滑块冲出 42px 轨道右端再弹回；
+#   * 25→5：t=0.53 就回到 5，之后被 ``Indicator.setSliderX`` 的 ``max(x, 5)`` 夹死，
+#     后半程是硬切而不是回弹（tests/test_visual_motion.py 的「中途 5<x<25」会红）。
+# 这里改用同一组 (k, c, m) 的解析阶跃响应，超调/衰减严格等于 token，并按
+# ``m2_duration`` 归一化（参考组弹簧周期 322ms → 收敛到 180ms，终态严格为 1）。
+_SPRING_CURVES = {}
+
+
+def _switch_easing(duration):
+    """按 ``m2_spring`` + ``m2_duration`` 生成阻尼振子曲线。"""
+    if duration <= 0:
+        return QEasingCurve(QEasingCurve.Linear)
+    curve = _SPRING_CURVES.get(duration)
+    if curve is not None:
+        return curve
+    overshoot, period = motion_presets.spring_curve(*motion_presets.token('m2_spring'))
+    if overshoot <= 0.001:  # 过阻尼：没有超调，退回 OutCubic
+        curve = QEasingCurve(QEasingCurve.OutCubic)
+    else:
+        damping = -math.log(overshoot) / math.sqrt(math.pi ** 2 + math.log(overshoot) ** 2)
+        omega = 2.0 * math.pi / period
+        decay = damping * omega / math.sqrt(1.0 - damping * damping)
+        seconds = duration / 1000.0
+
+        def response(t, decay=decay, omega=omega):
+            return 1.0 - math.exp(-decay * t) * (
+                math.cos(omega * t) + (decay / omega) * math.sin(omega * t))
+
+        end = response(seconds)
+        curve = QEasingCurve(QEasingCurve.Linear)
+        curve.setCustomType(lambda progress, end=end, seconds=seconds:
+                            response(progress * seconds) / end)
+    _SPRING_CURVES[duration] = curve
+    return curve
+
+
+# ---------------------------------------------------------------------------
 # 单控件分发：5 类 QSS + 9 类副作用，与原 style_controls 逐条对齐
 def _skin(widget):
     from ..theme import (_register_mode_widget, _set_control_rules,
@@ -215,8 +330,12 @@ def _skin(widget):
     if isinstance(widget, SwitchButton):
         accent = QColor(th['accent'])
         widget.setCheckedIndicatorColor(accent, accent)
-        widget.indicator.slideAni.setDuration(MOTION['base'])
         indicator = widget.indicator
+        # M2：滑块时长 / 曲线走 token。减弱动效时 duration() 返回 0，滑块直接到位；
+        # on/off 文案与滑块位置是唯一的状态线索，不依赖颜色渐变，因此仍然可读。
+        slide_duration = motion_presets.duration('m2_duration')
+        indicator.slideAni.setDuration(slide_duration)
+        indicator.slideAni.setEasingCurve(_switch_easing(slide_duration))
         original_background = indicator._backgroundColor
 
         def sliding_color(control, original=original_background):
@@ -228,6 +347,18 @@ def _skin(widget):
             return QColor(ar, ag, ab, round(255 * fraction)) if fraction > 0 else color
 
         indicator._backgroundColor = MethodType(sliding_color, indicator)
+
+        def track_background(control, painter, ratio=motion_presets.token('m2_radius_ratio')):
+            """轨道圆角 = 高 × ``m2_radius_ratio``（参考组 r/h=0.5），配色逻辑原样沿用。"""
+            painter.setPen(control._borderColor())
+            painter.setBrush(control._backgroundColor())
+            radius = control.height() * ratio
+            painter.drawRoundedRect(control.rect().adjusted(1, 1, -1, -1), radius, radius)
+
+        indicator._drawBackground = MethodType(track_background, indicator)
+
+        if getattr(widget, '_studio_switch_press', None) is None:
+            widget._studio_switch_press = _SwitchPress(widget)
         _register_mode_widget(widget, 'switch')
 
     if isinstance(widget, CaptionLabel):

@@ -14,6 +14,7 @@ from .workspace_surface import WorkspaceCard, BreathingDot, ReferenceStrip, labe
 from ..motion import Shimmer
 from .. import materials
 from ..components.empty_state import EmptyStateWidget
+from ..components.progress_motion import install_indeterminate, install_state_glyph
 from ..tokens import px
 from ..responsive import CoalescedCall, WrapLayout
 
@@ -130,6 +131,9 @@ class TaskProgress(ProgressBar):
         self.setProperty('studioStyled', True)
         self.setCustomBarColor(BLUE, BLUE)
         self._studio_shimmer = Shimmer(self)
+        # M6：等待中的行用不确定态扫光；暂停/错误额外画 ∥ / ✕（形状编码，色弱可辨）。
+        install_indeterminate(self)
+        install_state_glyph(self)
 
     def paintEvent(self, event):
         # 渐变填充：运行中蓝→紫，失败红渐变；圆角 2px（高度 4px / 半径 2px）。
@@ -250,6 +254,9 @@ class ExpandedTaskRow(QWidget):
             self.timing.setText(tr('{minutes}分{seconds}秒').format(minutes=seconds//60, seconds=seconds%60))
             self.timing.setToolTip(tr('已轮询{minutes}分{seconds}秒').format(minutes=seconds//60, seconds=seconds%60))
         self.progress.setPaused(s not in ACTIVE)
+        # 排队 / 等待匹配时条上还没有可报告的百分比，切到不确定态；
+        # 这只改变视觉表达，不改任务状态或任何业务逻辑。
+        self.progress.indeterminate = s in {'waiting', 'pending'} and not self.progress.isError()
         is_unknown = s == 'submission_unknown'
         self.resolve_button.setVisible(is_unknown)
         self.resolve_button.setEnabled(is_unknown and not self.busy)

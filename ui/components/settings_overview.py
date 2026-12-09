@@ -14,7 +14,7 @@
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import QPointF, QRectF, Qt, pyqtSignal
+from PyQt5.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import SwitchButton
@@ -22,6 +22,8 @@ from qfluentwidgets import SwitchButton
 from core.i18n import tr
 
 from .. import materials
+from ..motion import reduced_motion
+from ..shell.tokens import SHELL_MOTION
 from ..tokens import px
 
 
@@ -292,13 +294,21 @@ class AccentOrb(QWidget):
 
 
 class OverviewSwitchRow(QWidget):
-    """任务偏好开关行：固定 56 高，hover 提亮，右侧 SwitchButton。"""
+    """任务偏好开关行：固定 56 高，hover 提亮，右侧 SwitchButton。
+
+    hover 提亮与详情页 ``SettingCard`` 的 Fluent hover 同档过渡
+    （``SHELL_MOTION['hover']``）：``_hover`` 是 0..1 的浮点，参与
+    ``surface_fill(1)`` 的 alpha 插值，不再布尔跳变。减弱动效时长取 0，直接跳变。
+    """
 
     def __init__(self, title, caption='', parent=None):
         super().__init__(parent)
         self.setObjectName('overviewSwitchRow')
         self.setFixedHeight(px(56))
-        self._hover = False
+        self._hover = 0.0
+        self._hover_animation = QVariantAnimation(self)
+        self._hover_animation.setEasingCurve(QEasingCurve.OutCubic)
+        self._hover_animation.valueChanged.connect(self._set_hover)
         layout = QHBoxLayout(self)
         layout.setContentsMargins(px(12), 0, px(12), 0)
         layout.setSpacing(px(12))
@@ -318,23 +328,39 @@ class OverviewSwitchRow(QWidget):
         layout.addWidget(self.switch, 0, Qt.AlignVCenter)
         materials.register_theme_callback(self.update)
 
-    def enterEvent(self, event):
-        self._hover = True
+    def _animate_hover(self, target):
+        """hover 提亮过渡；减弱动效下（时长 0）直接跳变，不跑 0ms 动画。"""
+        duration = 0 if reduced_motion() else SHELL_MOTION['hover']
+        self._hover_animation.stop()
+        if duration <= 0:
+            self._set_hover(float(target))
+            return
+        self._hover_animation.setDuration(int(duration))
+        self._hover_animation.setStartValue(float(self._hover))
+        self._hover_animation.setEndValue(float(target))
+        self._hover_animation.start()
+
+    def _set_hover(self, value):
+        self._hover = float(value)
         self.update()
+
+    def enterEvent(self, event):
+        self._animate_hover(1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self._hover = False
-        self.update()
+        self._animate_hover(0.0)
         super().leaveEvent(event)
 
     def paintEvent(self, event):
-        if not self._hover:
+        if self._hover <= 0.0:
             return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
         rect = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
         radius = float(px(12))
         painter.setPen(Qt.NoPen)
-        painter.setBrush(materials.surface_fill(1))
+        fill = materials.surface_fill(1)
+        fill.setAlpha(round(fill.alpha() * self._hover))
+        painter.setBrush(fill)
         painter.drawRoundedRect(rect, radius, radius)

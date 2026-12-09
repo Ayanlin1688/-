@@ -11,6 +11,7 @@ from ..components.custom_widgets import CaptionLabel, ProgressBar, PushButton, S
 from ..materials import ERROR
 from ..responsive import WrapLayout
 from ..tokens import px
+from ..components.progress_motion import install_state_glyph
 
 
 class CurrentTaskCard(QWidget):
@@ -48,6 +49,8 @@ class CurrentTaskCard(QWidget):
         self.debug_summary = CaptionLabel(''); self.debug_summary.setWordWrap(True); self.debug_summary.setVisible(False); root.addWidget(self.debug_summary)
         # 4px 细进度条（ProgressBar 默认 4，这里显式按界面缩放重设一次）。
         self.progress = ProgressBar(); self.progress.setRange(0, 100); self.progress.setValue(0)
+        # M6：暂停画 ∥、失败画 ✕，不依赖颜色（reduced_motion 下同样可见）。
+        install_state_glyph(self.progress)
         self.progress.setFixedHeight(px(4)); root.addWidget(self.progress)
         self.timing = CaptionLabel(''); self.timing.setWordWrap(True); root.addWidget(self.timing)
         self.task_info = {}

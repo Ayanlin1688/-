@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
-from qfluentwidgets import CaptionLabel, CheckBox, ComboBox, LineEdit, PushButton, SubtitleLabel
+from qfluentwidgets import CaptionLabel, CheckBox, ComboBox, LineEdit, PushButton
 
 from core.i18n import tr
 from .studio_dialog import StudioDialog
@@ -86,7 +86,9 @@ class SubmissionRecoveryDialog(_RecoveryDialogBase):
         self.record = record or {}
         self.viewLayout = self.body_layout
         self.resize(680, 560)
-        self.viewLayout.addWidget(SubtitleLabel(tr('确认提交结果')))
+        # R1（v3.8.4）：原来这里有一行 SubtitleLabel('确认提交结果')，与 StudioDialog
+        # 外壳标题（set_title 同一个 TITLE）逐字重复，正文首屏出现两遍同样的句子。
+        # 删掉它，正文从任务上下文开始；标题只由外壳承担。
         self.context_label = CaptionLabel(_context_text(self.record))
         self.context_label.setWordWrap(True)
         self.viewLayout.addWidget(self.context_label)
@@ -190,7 +192,8 @@ class SubmissionRecoveryBatchDialog(_RecoveryDialogBase):
         self._rows = []
         self.viewLayout = self.body_layout
         self.resize(900, min(820, max(480, 260 + len(self.records) * 160)))
-        self.viewLayout.addWidget(SubtitleLabel(tr('批量处理待确认提交')))
+        # R1 同源缺陷（v3.8.4）：与单条对话框一样，这行 SubtitleLabel 和外壳标题
+        # （TITLE='批量处理待确认提交'）逐字重复，一并删掉。
         hint = CaptionLabel(tr(
             '请逐条在服务商后台核对。每条都必须明确选择；关闭或取消不会提交任何任务，'
             '“未创建”也只会逐条重试，不会静默重建其他任务。'))

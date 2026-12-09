@@ -56,3 +56,18 @@ SMALL ArrowButton  10 10  parent=ScrollBarGroove  # 滚动条下箭头
 
 键盘复核：设置页 `SwitchButton` 的 `indicator` 取得焦点后按 Space，
 `checked` 由 `True` 变为 `False`，证明豁免未把键盘路径一并放宽。
+
+## 四、范围豁免：T5 两个「定位不符」文件（v3.8.4 / R2 补登）
+
+T5 清尾按 `git diff --name-only 85910c2 -- ui/` 反查列出 12 个待改组件，其中两个经复核
+**不是用户可见组件**，不适用「统一 surface / token / 三态」的整改口径，登记豁免、保持零 diff。
+
+| 文件 | 实际内容 | 为什么不改 | 复核方式 |
+|---|---|---|---|
+| `ui/components/platform_profiles.py`（61 行） | 单个 `@dataclass(frozen=True) PlatformProfile` + 纯函数：`text()` 取 `labels`、`price()` 返回静态示例价、`all_profiles()` 组装列表。**全文零 Qt import、零 QWidget、零绘制** | 它是「平台档案的数据表」，没有可视表面，没有 hover/press 态，没有可套用的圆角/描边/间距。硬塞 `surface.card` 只会把数据层拖进 UI 依赖 | `grep -nE "QWidget\|QPainter\|setStyleSheet\|paintEvent" ui/components/platform_profiles.py` → 0 命中 |
+| `ui/components/model_options.py`（56 行） | 单个函数 `apply_model_options(...)`：读取 `core.model_parameters.model_options()`，用 `QSignalBlocker` 重建传入的 `ComboBox` 选项并恢复 `itemData`。**自己不创建控件** | 它是「绑定函数」，外观完全由调用方传入的 `ComboBox` 决定。改它等于改 `control_skin` 已覆盖的下拉皮肤，属于重复实现 | `grep -nE "= *Q[A-Z]\|QWidget\(" ui/components/model_options.py` → **3 命中，全部是 `QSignalBlocker`**（:12 / :21 / :45，局部信号屏蔽器，不是控件）；无任何控件构造 |
+
+**边界**：本条只豁免「不进入 T5 视觉整改清单」，**不豁免**这两个文件所在页面的可见控件——
+`platform_profiles` 驱动的平台多选 chip 已在 `ui/components/platform_multi_select.py` 改过，
+`model_options` 驱动的下拉已由 `ui/components/control_skin.py` 的 `ComboBox` 分支统一接管。
+

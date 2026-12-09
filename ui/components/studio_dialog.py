@@ -8,9 +8,14 @@ U7-a：外壳与悬浮岛（surface.floating）统一——圆角取 token 20、
 """
 
 from PyQt5 import sip
-from PyQt5.QtCore import Qt, QRectF, QObject
+from PyQt5.QtCore import (
+    QPauseAnimation, QPoint, QParallelAnimationGroup, QPropertyAnimation, QRectF,
+    QSequentialAnimationGroup, Qt, QObject,
+)
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen
-from PyQt5.QtWidgets import QHBoxLayout, QPushButton, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import (
+    QGraphicsOpacityEffect, QHBoxLayout, QPushButton, QVBoxLayout, QWidget,
+)
 from qfluentwidgets import (
     CaptionLabel, FluentIcon as FIF, StrongBodyLabel, TransparentToolButton,
 )
@@ -136,7 +141,16 @@ class StudioDialogBase:
         self.body = GlassSurface(radius=BODY_RADIUS, elevated=False, refraction=False)
         self.body.setObjectName('studioDialogBody')
         shell.addWidget(self.body, 1)
-        self.body_layout = QVBoxLayout(self.body)
+        # M1 进场动效的作用面：内容层。玻璃卡（body）自身的填充/圆角/描边、
+        # 以及窗口 paintEvent 画的 32px 模糊环带都留在内容层之外，
+        # 动画期间它们从第一帧起就是实心的（玻璃质感不会跟着半透明）。
+        self.body_content = QWidget(self.body)
+        self.body_content.setObjectName('studioDialogContent')
+        body_host = QVBoxLayout(self.body)
+        body_host.setContentsMargins(0, 0, 0, 0)
+        body_host.setSpacing(0)
+        body_host.addWidget(self.body_content)
+        self.body_layout = QVBoxLayout(self.body_content)
         self.body_layout.setContentsMargins(16, 2, 16, 14)
         self.body_layout.setSpacing(14)
 
@@ -165,6 +179,162 @@ class StudioDialogBase:
         self._normalize_dialog_controls()
         # U8：所有 StudioDialog 子类弹开即补可访问名（幂等，不重排 U7-a 外壳）。
         fill_accessible_names(self)
+        # M1：弹窗进场（淡入 + 上移 m1_offset）。只做进场，关闭不做退场——
+        # ``safe_delete_dialog`` 走 deleteLater，退场动画会挡住销毁，风险大于收益。
+        self._play_enter_motion()
+
+    # -- M1 进场动效 ---------------------------------------------------------
+    def _play_enter_motion(self):
+        """M1 弹窗进场：内容层淡入 + 上移 ``m1_offset``，标题行错开 ``m1_stagger`` 淡入。
+
+        作用面选择的理由（三条都是硬约束）：
+        * 不对整窗加 ``QGraphicsOpacityEffect``——``WA_TranslucentBackground`` +
+          ``paint_floating_blur`` 的环带会一起变半透明，玻璃质感在动画期间崩掉；
+        * 也不对 ``self.body`` 本身加 effect——``tests/test_u7a_dialogs.py`` 在显示
+          后 220ms 断言 ``body.graphicsEffect() is None``，而淡入要 240ms；
+        * 位移同样只给内容层：滑玻璃卡会让卡在静止的环带里错位 16px。
+
+        内容层的淡入与位移在 **并行动画组** 里（串行的总时长会变成 48+240+240）；
+        位移归零时（减弱动效）整段不建。减弱动效下 ``stagger`` 也归零，
+        只留 ``fade()`` 给出的 ≤120ms 淡入。
+        """
+        from .. import motion_presets
+        if getattr(self, '_studio_enter_played', False):
+            return
+        self._studio_enter_played = True
+        layer = getattr(self, 'body_content', None)
+        header = getattr(self, 'header', None)
+        if layer is None or header is None:
+            return
+        self._clear_enter_motion()
+
+        curve = motion_presets.easing('m1_easing')
+        fade_ms = motion_presets.fade('m1_duration')
+        slide_ms = motion_presets.duration('m1_duration')
+        stagger_ms = motion_presets.duration('m1_stagger')
+        # showEvent 里布局请求可能还没处理完；先激活，再取布局原值并起位移，
+        # 否则 LayoutRequest 会在动画中途把 pos 抢回原点。
+        self.body.layout().activate()
+        self._enter_home = QPoint(layer.pos())
+
+        # 第一项（主项）：内容层淡入 + 上移，二者并行，总时长 = m1_duration。
+        self._enter_body_effect = QGraphicsOpacityEffect(layer)
+        self._enter_body_effect.setOpacity(0.0)
+        layer.setGraphicsEffect(self._enter_body_effect)
+        fade = QPropertyAnimation(self._enter_body_effect, b'opacity', self)
+        fade.setStartValue(0.0)
+        fade.setEndValue(1.0)
+        fade.setDuration(fade_ms)
+        fade.setEasingCurve(curve)
+
+        content = QParallelAnimationGroup(self)
+        content.addAnimation(fade)
+        if slide_ms > 0:
+            offset = px(int(motion_presets.token('m1_offset')))
+            start_pos = self._enter_home + QPoint(0, offset)
+            layer.move(start_pos)
+            slide = QPropertyAnimation(layer, b'pos', self)
+            slide.setStartValue(start_pos)
+            slide.setEndValue(self._enter_home)
+            slide.setDuration(slide_ms)
+            slide.setEasingCurve(curve)
+            content.addAnimation(slide)
+        content.finished.connect(self._on_enter_finished)
+        self._enter_group = content
+        content.start()
+
+        # 第二项：标题行晚 ``m1_stagger`` 淡入（不位移，免得标题和环带错位）。
+        # 暂停单独放在串行的标题组里，内容组不会因此被拖长。
+        self._enter_head_effect = QGraphicsOpacityEffect(header)
+        self._enter_head_effect.setOpacity(0.0)
+        header.setGraphicsEffect(self._enter_head_effect)
+        head = QPropertyAnimation(self._enter_head_effect, b'opacity', self)
+        head.setStartValue(0.0)
+        head.setEndValue(1.0)
+        head.setDuration(fade_ms)
+        head.setEasingCurve(curve)
+        head_group = QSequentialAnimationGroup(self)
+        head_group.addAnimation(QPauseAnimation(stagger_ms, head_group))
+        head_group.addAnimation(head)
+        head_group.finished.connect(self._on_enter_head_finished)
+        self._enter_head_group = head_group
+        head_group.start()
+
+    def _on_enter_head_finished(self):
+        anim = self.sender()
+        if anim is not getattr(self, '_enter_head_group', None):
+            return
+        self._enter_head_group = None
+        effect = getattr(self, '_enter_head_effect', None)
+        self._enter_head_effect = None
+        header = getattr(self, 'header', None)
+        if header is not None:
+            try:
+                header.setGraphicsEffect(None)
+            except RuntimeError:
+                pass
+        if effect is not None:
+            try:
+                effect.deleteLater()
+            except RuntimeError:
+                pass
+        if anim is not None:
+            anim.deleteLater()
+
+    def _on_enter_finished(self):
+        anim = self.sender()
+        if anim is not getattr(self, '_enter_group', None):
+            return
+        self._enter_group = None
+        effect = getattr(self, '_enter_body_effect', None)
+        self._enter_body_effect = None
+        layer = getattr(self, 'body_content', None)
+        if layer is not None:
+            try:
+                layer.setGraphicsEffect(None)
+                # 位移必须复位到布局原值，否则后续 resize 会带着偏移重排。
+                layer.move(getattr(self, '_enter_home', QPoint(0, 0)))
+            except RuntimeError:
+                pass
+        if effect is not None:
+            try:
+                effect.deleteLater()
+            except RuntimeError:
+                pass
+        if anim is not None:
+            anim.deleteLater()
+
+    def _clear_enter_motion(self):
+        """停掉进场动画、摘掉 opacity effect、把内容层挪回布局原点（幂等）。"""
+        for name in ('_enter_group', '_enter_head_group'):
+            anim = getattr(self, name, None)
+            if anim is not None:
+                try:
+                    anim.stop()
+                    anim.deleteLater()
+                except RuntimeError:
+                    pass
+                setattr(self, name, None)
+        for effect_name in ('_enter_head_effect', '_enter_body_effect'):
+            effect = getattr(self, effect_name, None)
+            setattr(self, effect_name, None)
+            if effect is not None:
+                try:
+                    effect.deleteLater()
+                except RuntimeError:
+                    pass
+        for widget in (getattr(self, 'header', None), getattr(self, 'body_content', None)):
+            if widget is not None:
+                try:
+                    widget.setGraphicsEffect(None)
+                except RuntimeError:
+                    pass
+        layer = getattr(self, 'body_content', None)
+        if layer is not None:
+            try:
+                layer.move(getattr(self, '_enter_home', QPoint(0, 0)))
+            except RuntimeError:
+                pass
 
     def set_title(self, text):
         self.header.title_label.setText(text)

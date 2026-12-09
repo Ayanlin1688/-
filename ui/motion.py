@@ -10,8 +10,49 @@ from PyQt5.QtGui import QColor, QPainter, QPainterPath, QLinearGradient, QPixmap
 from PyQt5.QtWidgets import QWidget, QApplication
 from qfluentwidgets import BodyLabel
 
+from . import materials
 from .materials import SurfaceShadow, background_brush, paint_background
 from .tokens import MOTION
+
+# 非 M3 按钮（普通 PushButton / ToolButton）沿用改造前的手感：下沉 1px。
+# 这个 1px **不是**动效 token——``m3_sink`` 只服务主按钮蓄力，两者不要混用。
+LEGACY_SINK = 1
+
+# M3 / M5 的「该组无此维度」参数（``ui/shell/tokens.py:107-108``、``:129`` 显式写 0）：
+# 单个主按钮不存在交错；按下当帧即下沉；三卡同帧联动也没有交错。
+# 这里读出来做一致性校验——数值一旦被改成非 0，说明有人想加交错/命中延迟，
+# 组件必须同步落地，否则就成了「写了参数没人用」（tests/test_motion_tokens.py）。
+NO_DIMENSION = {'m3': ('m3_stagger', 'm3_hit'), 'm5': ('m5_stagger',)}
+
+# M5 阴影：``m5_shadow=(8,16)`` 是「模糊半径 8→16」的设计值，但既有落点并没有改半径：
+# ``materials.shadow_tile()``（ui/materials.py:798）两张缓存贴图的高斯瓣半径**固定**
+# 为 (4,12,77)/(1,2,51)，``hover`` 只把 alpha ×1.7（ui/materials.py:805），
+# 交叉淡入发生在 ``materials.draw_shadow()``（ui/materials.py:825）。
+# 也就是说当前是「同一半径、透明度增强」，不是 8→16 的半径变化；真做半径需要动
+# materials.py（不在本次改动范围），先把这个键登记在此，避免它成为无主参数。
+M5_SHADOW_TOKEN = 'm5_shadow'
+
+_PRESETS = None     # motion_presets 的懒加载缓存，见 _presets()
+
+
+def _presets():
+    """延迟导入：``motion_presets`` 反向依赖本模块的 ``reduced_motion``，模块级互相
+    import 会在 ``motion`` 还没定义完 ``reduced_motion`` 时就成环。
+
+    首次取用后缓存模块对象：``_apply()`` 每帧都要读 token，别在动画热路径上
+    反复走 import 机制。
+    """
+    global _PRESETS
+    if _PRESETS is None:
+        from . import motion_presets as module
+        _PRESETS = module
+    return _PRESETS
+
+
+def _require_no_dimension(group):
+    for key in NO_DIMENSION[group]:
+        if _presets().token(key):
+            raise ValueError('%s 已改为非 0，但组件没有落地该维度' % key)
 
 # 无障碍「减弱动效」：由配置 appearance.reduce_motion 驱动的全局开关。
 _reduced_motion = False
@@ -54,9 +95,18 @@ def _stop_animation(animation):
 
 
 class HoverWash(QWidget):
-    def __init__(self, parent):
+    """悬停高光层：按钮画整体提亮，卡片只画 M5 的单向扫描带。
+
+    纯装饰层，必须 ``WA_TransparentForMouseEvents``——它盖在卡片内容（含可点控件）
+    之上，一旦吃鼠标事件，卡片的点击就全废了。卡片的悬停提亮由
+    ``paint_surface(amount)`` 自绘，所以这里只负责扫描带，避免提亮被叠两次。
+    """
+
+    def __init__(self, parent, wash=True):
         super().__init__(parent)
         self.amount = 0
+        self.wash = wash
+        self.scan = -1.      # <0 表示不在扫描中：扫描是一次性的，不循环
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_NoSystemBackground)
         self.setFocusPolicy(Qt.NoFocus)
@@ -64,24 +114,63 @@ class HoverWash(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self); painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(Qt.NoPen); painter.setBrush(QColor(255, 255, 255, round(18*self.amount)))
-        painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 8, 8)
+        if self.wash and self.amount > 0:
+            painter.setPen(Qt.NoPen); painter.setBrush(QColor(255, 255, 255, round(18*self.amount)))
+            painter.drawRoundedRect(QRectF(self.rect()).adjusted(1, 1, -1, -1), 8, 8)
+        if self.scan >= 0:
+            self._paint_scan(painter)
+
+    def _paint_scan(self, painter):
+        """M5 高光：一道亮带自左向右单向扫过（时长 m5_scan，走完即停）。"""
+        width = self.width()
+        if width <= 0:
+            return
+        band = max(24., width*.22)
+        # scan=0 时亮带整个在卡片左侧外，scan=1 时整个移出右侧，保证「进得来、出得去」。
+        center = -band + (width + 2*band)*self.scan
+        path = QPainterPath()
+        path.addRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 12, 12)
+        r, g, b = materials.accent_rgb()
+        peak = 30 if materials.LIGHT_MODE else 44
+        brush = QLinearGradient(center-band, 0, center+band, 0)
+        brush.setColorAt(0., QColor(r, g, b, 0))
+        brush.setColorAt(.5, QColor(r, g, b, peak))
+        brush.setColorAt(1., QColor(r, g, b, 0))
+        painter.save(); painter.setClipPath(path); painter.setPen(Qt.NoPen)
+        painter.fillRect(self.rect(), brush); painter.restore()
 
 
 class WidgetMotion(QObject):
     """Animate from the layout's last geometry, never from last frame's geometry."""
     def __init__(self, widget, card=False, primary=False):
         super().__init__(widget)
-        self.widget = widget; self.card = card
+        self.widget = widget; self.card = card; self.primary = primary
         self._detached = False
-        self._value = 0.; self._press = 0.; self._internal = False
+        self._value = 0.; self._press = 0.; self._scan = -1.; self._internal = False
         self._base = QRect(widget.geometry())
         self.hovered = False
         self.animation = QPropertyAnimation(self, b'amount', self)
         self.press_animation = QPropertyAnimation(self, b'press', self)
         for animation in (self.animation, self.press_animation):
             animation.setDuration(MOTION['fast']); animation.setEasingCurve(QEasingCurve.OutCubic)
-        self.wash = None if card else HoverWash(widget)
+        # 扫描进度动画：真实时长在 _start_scan() 里按 m5_scan 现取（主题/减弱动效会变）。
+        self.scan_animation = QPropertyAnimation(self, b'scan', self)
+        self.scan_animation.setDuration(MOTION['fast'])
+        self.scan_animation.setEasingCurve(QEasingCurve.Linear)
+        self.scan_animation.finished.connect(self._end_scan)
+        if primary:
+            _require_no_dimension('m3')
+        if card:
+            _require_no_dimension('m5')
+            # M5「见色」延迟：参考组阈值 0.12 → 12ms 后亮带才出现（m5_hit）。
+            self._scan_delay = QTimer(self)
+            self._scan_delay.setSingleShot(True)
+            self._scan_delay.timeout.connect(self._start_scan)
+        self.wash = HoverWash(widget, wash=not card)
+        if card:
+            # 卡片扫描层平时隐藏，只在一次 320ms 扫描期间显示：常驻会让每张卡片
+            # 每次重绘多一层合成，而扫描一天也触发不了几次。
+            self.wash.hide()
         if not card:
             original_hit = widget.hitButton
             def stable_hit(button, point):
@@ -105,6 +194,8 @@ class WidgetMotion(QObject):
         self._detached = True
         _stop_animation(self.animation)
         _stop_animation(self.press_animation)
+        _stop_animation(self.scan_animation)
+        self._stop_scan_delay()
         self.wash = None
         self.shadow = None
 
@@ -147,22 +238,138 @@ class WidgetMotion(QObject):
         if not self._detached:
             self._apply()
 
-    def _animate(self, animation, value):
+    @pyqtProperty(float)
+    def scan(self):
+        return self._scan
+
+    @scan.setter
+    def scan(self, value):
+        self._scan = value
+        if self._detached or not _qt_alive(self.wash):
+            return
+        try:
+            self.wash.scan = value; self.wash.update()
+        except RuntimeError:
+            self.wash = None
+
+    def _animate(self, animation, value, span=None):
+        """``span`` 为本次过渡时长（ms）：每次显式传入，避免上一次的时长残留到下一次。"""
         if self._detached or not _qt_alive(self.widget) or not _qt_alive(animation):
             return
         _stop_animation(animation)
+        if span is not None:
+            try:
+                animation.setDuration(int(span))
+            except RuntimeError:
+                self._detached = True
+                return
         if reduced_motion():
             # 减弱动效：不播过渡，直接落到目标状态。
             if animation is self.animation:
                 self.amount = value
-            else:
+            elif animation is self.press_animation:
                 self.press = value
+            else:
+                self.scan = value
             return
         try:
             animation.setStartValue(self.amount if animation is self.animation else self.press)
             animation.setEndValue(value); animation.start()
         except RuntimeError:
             self._detached = True
+
+    def _hover_to(self, value):
+        """悬停提亮：卡片读 M5（m5_duration / m5_easing），按钮沿用 MOTION['fast']。"""
+        if self.card:
+            presets = _presets()
+            self.animation.setEasingCurve(presets.easing('m5_easing'))
+            self._animate(self.animation, value, presets.duration('m5_duration'))
+        else:
+            self.animation.setEasingCurve(QEasingCurve.OutCubic)
+            self._animate(self.animation, value, MOTION['fast'])
+
+    def _press_to(self, value):
+        """按下 / 松手。
+
+        M3 主按钮蓄力：按下 m3_charge(120ms)、松手 m3_release(180ms)——两边**不等长**
+        才有「蓄力后回弹」的手感，同长就只是原地缩放。普通按钮与卡片沿用
+        MOTION['fast'] 往返，保持改造前的手感不变。
+        """
+        if self.primary:
+            presets = _presets()
+            self.press_animation.setEasingCurve(presets.easing('m3_easing'))
+            key = 'm3_charge' if value else 'm3_release'
+            self._animate(self.press_animation, value, presets.duration(key))
+        else:
+            self.press_animation.setEasingCurve(QEasingCurve.OutCubic)
+            self._animate(self.press_animation, value, MOTION['fast'])
+
+    def _collapse(self):
+        """M3 进度态衔接：按钮转 disabled / 忙碌时几何**平滑收束**到基线，不瞬跳。"""
+        if self._detached or not _qt_alive(self.widget):
+            return
+        presets = _presets()
+        self.hovered = False
+        span = presets.duration('m3_release')
+        self.animation.setEasingCurve(presets.easing('m3_easing'))
+        self.press_animation.setEasingCurve(presets.easing('m3_easing'))
+        self._animate(self.animation, 0., span)
+        self._animate(self.press_animation, 0., span)
+
+    def _schedule_scan(self):
+        """M5：悬停进入后延迟 m5_hit(12ms) 见色，再起一次单向扫描。"""
+        if not self.card or self._detached:
+            return
+        presets = _presets()
+        if not presets.duration('m5_scan'):
+            return      # 减弱动效：完全不做扫描（不是「瞬间扫完」）
+        if self._scan >= 0 or self._scan_delay.isActive():
+            return      # 同一段悬停不重启：扫描是一次性的
+        self._scan_delay.start(max(0, int(presets.token('m5_hit'))))
+
+    def _start_scan(self):
+        """扫描进度 0 → 1 走完 m5_scan 即停（不循环），结束时由 finished → _end_scan。"""
+        if self._detached or not _qt_alive(self.widget) or not _qt_alive(self.wash):
+            return
+        span = _presets().duration('m5_scan')
+        if not span:
+            return
+        _stop_animation(self.scan_animation)
+        self._scan = 0.
+        try:
+            self.wash.scan = 0.; self.wash.setGeometry(self.widget.rect())
+            self.wash.show(); self.wash.raise_(); self.wash.update()
+            self.scan_animation.setDuration(span)
+            self.scan_animation.setStartValue(0.); self.scan_animation.setEndValue(1.)
+            self.scan_animation.start()
+        except RuntimeError:
+            self.wash = None
+
+    def _end_scan(self):
+        self._scan = -1.
+        if not _qt_alive(self.wash):
+            self.wash = None
+            return
+        try:
+            self.wash.scan = -1.; self.wash.update()
+            if self.card:
+                self.wash.hide()    # 卡片扫描层只在扫描期间可见
+        except RuntimeError:
+            self.wash = None
+
+    def _stop_scan_delay(self):
+        delay = getattr(self, '_scan_delay', None)
+        if delay is None:
+            return
+        try:
+            delay.stop()
+        except RuntimeError:
+            pass
+
+    def _cancel_scan(self):
+        _stop_animation(self.scan_animation)
+        self._stop_scan_delay()
+        self._end_scan()
 
     def _apply(self):
         if self._detached or not _qt_alive(self.widget):
@@ -171,12 +378,19 @@ class WidgetMotion(QObject):
         try:
             rect = QRect(self._base)
             if self.card:
-                rect.translate(0, -round(2*self.amount))
+                # M5：悬停上浮 m5_lift(2px)；按下回落其一半并各边内收同样像素
+                # （参考组没有专门按压参数，用抬升量的一半当收缩量，方向才读得对）。
+                lift = _presets().token('m5_lift')
+                inset = round(lift/2*self.press)
+                rect.translate(0, -round(lift*self.amount) + inset)
+                rect.adjust(inset, inset, -inset, -inset)
             else:
+                # M3：主按钮按下下沉 m3_sink(2px)，普通按钮沿用 1px。
+                sink = _presets().token('m3_sink') if self.primary else LEGACY_SINK
                 scale = 1 + .02*self.amount - (.02 + .02*self.amount)*self.press
                 width, height = round(rect.width()*scale), round(rect.height()*scale)
                 rect.setSize(rect.size().__class__(width, height))
-                rect.moveCenter(self._base.center()+QPoint(0, round(self.press)))
+                rect.moveCenter(self._base.center()+QPoint(0, round(sink*self.press)))
             self.widget.setGeometry(rect)
             if self.wash:
                 if not _qt_alive(self.wash):
@@ -193,6 +407,7 @@ class WidgetMotion(QObject):
         if self._detached:
             return
         _stop_animation(self.animation); _stop_animation(self.press_animation)
+        self._cancel_scan()
         self.hovered = False; self._value = 0; self._press = 0
         if self.wash:
             if not _qt_alive(self.wash):
@@ -213,6 +428,8 @@ class WidgetMotion(QObject):
         """显式解绑：停止动画并移除事件过滤器（重复样式化时替换旧实例）。"""
         self._detached = True
         _stop_animation(self.animation); _stop_animation(self.press_animation)
+        _stop_animation(self.scan_animation)
+        self._stop_scan_delay()
         try:
             self.widget.removeEventFilter(self)
         except (RuntimeError, TypeError):
@@ -228,18 +445,27 @@ class WidgetMotion(QObject):
                 if self.wash and _qt_alive(self.wash):
                     self.wash.setGeometry(obj.rect())
             elif kind == QEvent.Enter and obj.isEnabled():
-                self.hovered = True; self._animate(self.animation, 1.)
+                self.hovered = True; self._hover_to(1.)
+                if self.card:
+                    self._schedule_scan()
             elif kind == QEvent.Leave:
-                self.hovered = False; self._animate(self.animation, 0.)
-            elif kind == QEvent.MouseButtonPress and obj.isEnabled() and not self.card:
-                self._animate(self.press_animation, 1.)
-            elif kind == QEvent.MouseButtonRelease and not self.card:
-                self._animate(self.press_animation, 0.)
+                self.hovered = False; self._hover_to(0.)
+                if self.card:
+                    self._cancel_scan()
+            elif kind == QEvent.MouseButtonPress and obj.isEnabled():
+                self._press_to(1.)
+            elif kind == QEvent.MouseButtonRelease:
+                self._press_to(0.)
             elif kind in (QEvent.Hide, QEvent.EnabledChange):
-                self.reset()
+                # M3：主按钮转 disabled / 忙碌时几何平滑收束（m3_release）而不是瞬跳；
+                # 隐藏与重新启用仍是状态边界，直接落基线，避免在不可见时跑动画。
+                if kind == QEvent.EnabledChange and not obj.isEnabled() and self.primary:
+                    self._collapse()
+                else:
+                    self.reset()
         except RuntimeError:
             try:
-                self.animation.stop(); self.press_animation.stop()
+                self.animation.stop(); self.press_animation.stop(); self.scan_animation.stop()
             except RuntimeError:
                 pass
         return False
@@ -393,7 +619,13 @@ class PageTransition(QWidget):
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setFocusPolicy(Qt.NoFocus)
         self.animation = QPropertyAnimation(self, b'blend', self)
-        self.animation.setDuration(MOTION['slow']); self.animation.setEasingCurve(QEasingCurve.InOutCubic)
+        # M1 参数一致性：时长/曲线与切页淡变同源（``m1_duration`` / ``m1_easing``）。
+        # 注意本交叉淡化的入口 ``setCurrentWidget`` 当前由 main_window.py:113 指回
+        # ``_set_current``，即这套快照合成器是被绕过的死代码（性能决定，不要重新
+        # 启用）；这里只是让参数与 token 一致，不改变路由。
+        presets = _presets()
+        self.animation.setDuration(presets.duration('m1_duration'))
+        self.animation.setEasingCurve(presets.easing('m1_easing'))
         self.animation.finished.connect(self.finish)
         stack.installEventFilter(self); self.hide()
         self._set_current = stack.setCurrentWidget

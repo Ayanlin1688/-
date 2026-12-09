@@ -1,17 +1,19 @@
 """Shared dark Fluent palette, materials and non-invasive visual installation."""
 
 import weakref
-from PyQt5.QtCore import Qt, QEvent, QObject, QSize
+from types import MethodType
+
+from PyQt5.QtCore import Qt, QEvent, QObject, QSize, QVariantAnimation
 from PyQt5.QtGui import QPalette, QColor, QPainter
-from PyQt5.QtWidgets import (QWidget, QApplication, QToolButton,
+from PyQt5.QtWidgets import (QWidget, QApplication, QToolButton, QStyledItemDelegate,
                              QCheckBox, QRadioButton, QListWidget)
 from qfluentwidgets import (
-    setCustomStyleSheet, Theme, setTheme,
+    setCustomStyleSheet, Theme, setTheme, MenuAnimationType,
     setThemeColor,
 )
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.acrylic_label import isAcrylicAvailable
-from . import materials
+from . import materials, motion_presets
 from .materials import ACCENT, SECONDARY, paint_surface
 from .tokens import RADIUS
 from .fonts import css_font_families
@@ -63,7 +65,142 @@ def studio_combo_menu(combo):
     QListWidget::item:hover, QListWidget::item:selected {{background:rgba({ar},{ag},{ab},0.2);}}
     """ + scroll_style()
     setCustomStyleSheet(menu.view, rules, rules)
+    _install_menu_motion(menu)
     return menu
+
+
+# ---------------------------------------------------------------------------
+# M7 下拉动效：库内 `FadeInDropDownMenuAnimationManager` 是 opacity 150ms OutQuad +
+# pos 从 y-8 150ms OutQuad，基类 `ani` 默认 250ms；`RoundMenu.exec(..., ani=)` 的 ani
+# 参数在库内被忽略，所以只能在拿到菜单实例后覆写它的 animation manager（不改库文件）。
+class _StaggerItemDelegate(QStyledItemDelegate):
+    """包装库内菜单委托，按行号给绘制套一层透明度（M7 选项逐条淡入用）。
+
+    选中条 / 文字 / 图标仍由库内委托（``IndicatorMenuItemDelegate``）绘制，这里只
+    在它外面加 ``painter.setOpacity``：不动绘制顺序、不动 QSS、不改库文件。
+    """
+
+    def __init__(self, base, opacity, parent=None):
+        super().__init__(parent)
+        self._base = base
+        self._opacity = opacity
+
+    def paint(self, painter, option, index):
+        alpha = self._opacity.get(index.row(), 1.0)
+        if alpha >= 1.0:
+            self._base.paint(painter, option, index)
+            return
+        painter.save()
+        painter.setOpacity(max(0.0, alpha))
+        self._base.paint(painter, option, index)
+        painter.restore()
+
+    def sizeHint(self, option, index):
+        return self._base.sizeHint(option, index)
+
+
+class _MenuStagger(QObject):
+    """M7 选项逐条淡入：间隔 ``m7_stagger``，从菜单滑入半程（``m7_hit``）起跑。
+
+    单个 ``QVariantAnimation`` 驱动整条链（进度 = 毫秒），逐行换算各自的局部进度，
+    所以既不需要 N 个定时器，也不会在菜单关闭后留下未完成的动画对象。
+    减弱动效（``duration('m7_duration')`` 为 0）时整条链不跑，选项直接全亮。
+    """
+
+    def __init__(self, menu):
+        super().__init__(menu)
+        self.menu = menu
+        self.opacity = {}
+        self._rows = 0
+        self._delay = 0
+        self._step = 0
+        self._fade = 1
+        self._curve = motion_presets.easing('m7_easing')
+        view = menu.view
+        view.setItemDelegate(_StaggerItemDelegate(view.itemDelegate(), self.opacity, view))
+        self.animation = QVariantAnimation(self)
+        self.animation.valueChanged.connect(self._advance)
+        self.animation.finished.connect(self._settle)
+
+    def run(self):
+        view = self.menu.view
+        self._rows = view.count()
+        self._delay = int(motion_presets.token('m7_hit'))
+        self._step = int(motion_presets.token('m7_stagger'))
+        self._fade = max(1, motion_presets.fade('m7_duration'))
+        self.animation.stop()
+        self.opacity.clear()
+        if self._rows == 0 or motion_presets.duration('m7_duration') <= 0:
+            view.viewport().update()
+            return
+        for row in range(self._rows):
+            self.opacity[row] = 0.0
+        view.viewport().update()
+        total = self._delay + self._step * (self._rows - 1) + self._fade
+        self.animation.setStartValue(0)
+        self.animation.setEndValue(int(total))
+        self.animation.setDuration(int(total))
+        self.animation.start()
+
+    def _advance(self, elapsed):
+        for row in range(self._rows):
+            local = (elapsed - self._delay - row * self._step) / self._fade
+            self.opacity[row] = (0.0 if local <= 0
+                                 else 1.0 if local >= 1
+                                 else self._curve.valueForProgress(local))
+        self.menu.view.viewport().update()
+
+    def _settle(self):
+        self.opacity.clear()
+        self.menu.view.viewport().update()
+
+
+def _tune_menu_animation(menu, pos):
+    """把菜单出现动画换成 M7 token：时长 ``m7_duration``、曲线 ``m7_easing``。"""
+    manager = getattr(menu, 'aniManager', None)
+    if manager is None:
+        return
+    group = getattr(manager, 'aniGroup', None)
+    animations = [animation for animation in (getattr(manager, 'ani', None),
+                                              getattr(manager, 'opacityAni', None))
+                  if animation is not None]
+    if not animations:
+        return
+    if group is not None:
+        group.stop()
+    else:
+        for animation in animations:
+            animation.stop()
+    duration = motion_presets.duration('m7_duration')
+    curve = motion_presets.easing('m7_easing')
+    for animation in animations:
+        animation.setDuration(duration)
+        animation.setEasingCurve(curve)
+    if duration > 0:
+        # 库内 exec() 刚把动画 start 过一遍，这里带着新参数从头再跑一次；
+        # 同一调用栈内还没绘制过任何一帧，所以看不出重排。
+        (group or manager.ani).start()
+        return
+    # 减弱动效：0ms 直接落终态（Qt 各版本对 0 时长动画的处理不一致，不依赖它）。
+    menu.setWindowOpacity(1.0)
+    end_position = getattr(manager, '_endPosition', None)
+    menu.move(end_position(pos) if callable(end_position) else menu.pos())
+
+
+def _install_menu_motion(menu):
+    """给菜单实例装上 M7 动效。``exec`` 用实例级绑定覆写，不碰库文件。"""
+    if getattr(menu, '_studioMenuMotion', False):
+        return
+    menu._studioMenuMotion = True
+    menu._studioStagger = _MenuStagger(menu)
+    original_exec = menu.exec
+
+    def studio_exec(this, pos, ani=True, aniType=MenuAnimationType.DROP_DOWN):
+        original_exec(pos, ani, aniType)
+        _tune_menu_animation(this, pos)
+        this._studioStagger.run()
+
+    menu.exec = MethodType(studio_exec, menu)
 
 
 def apply_palette(app, light=None):

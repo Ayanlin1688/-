@@ -14,6 +14,8 @@ from ..shell.settings_group import SettingsCardGroup
 from ..shell.settings_subnav import SettingsSubNav
 from ..shell.pane_stack import PaneStack
 from ..motion import reduced_motion
+from ..shell.tokens import SHELL_MOTION
+from ..components.motion_toast import install as install_toast
 from ..components.custom_widgets import make_card
 from ..widgets.workspace_surface import label
 from ..widgets.status_dot import Dot, dot_icon
@@ -749,7 +751,10 @@ class SettingsPage(QWidget):
     def _save_center(self):
         try:
             self.config_manager.save_config()
-            InfoBar.success(tr('已保存'), tr('设置更改已写入本地配置'), parent=self, duration=2500)
+            # M4：停留时长仍由调用点给（2500 与 token 的 m4_dwell 一致），
+            # install() 只补圆角 12→20 与 ease-in 退场，不改文案与配色。
+            install_toast(InfoBar.success(
+                tr('已保存'), tr('设置更改已写入本地配置'), parent=self, duration=SHELL_MOTION['m4_dwell']))
         except Exception:
             InfoBar.error(tr('保存失败'), tr('请检查配置目录写入权限'), parent=self, duration=4000)
 
@@ -2687,6 +2692,9 @@ class SettingsPage(QWidget):
         success, message = payload
         factory = InfoBar.success if success else InfoBar.warning
         bar = factory(tr('模型同步'), message, parent=self, duration=4500)
+        # M4：模型同步文案比「已保存」长，停留仍用 4500（调用点决定），
+        # 只接上圆角与 ease-in 退场。install() 对 Mock 直接放行，不污染既有断言。
+        install_toast(bar)
         self._model_sync_infobar = bar
         try:
             bar.closedSignal.connect(lambda bar=bar: self._on_model_sync_infobar_closed(bar))

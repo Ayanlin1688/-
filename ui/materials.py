@@ -789,18 +789,30 @@ def paint_surface(widget, painter, elevated=False, hover=0):
 
 @lru_cache(maxsize=24)
 def shadow_tile(hover=False, primary=False, accent=(91, 141, 239)):
-    """Gaussian falloff, prepainted once and stretched with nine-slice rendering."""
+    """Gaussian falloff, prepainted once and stretched with nine-slice rendering.
+
+    v3.8.4 M5：悬停阴影按 ``m5_shadow`` 的 8→16 做**半径**渐变（2× 扩散），
+    不再只靠 alpha×1.7 变浓。局部导入避免与 shell.tokens 的模块级环引用
+    （shell.tokens 从本模块取 ``SURFACE_FLOATING``）。
+    """
+    from .shell.tokens import SHELL_MOTION
+    blur_rest, blur_hover = SHELL_MOTION['m5_shadow']
+    spread_scale = blur_hover / blur_rest if blur_rest > 0 else 1.0
     pixmap = QPixmap(96, 96); pixmap.fill(Qt.transparent)
     painter = QPainter(pixmap); painter.setRenderHint(QPainter.Antialiasing)
     painter.setPen(Qt.NoPen)
     # Two independent lobes: 0/4/12/.3 and 0/1/2/.2. Only the small cached
     # tile is rasterized; no blur ever runs on text or entire widget trees.
     for offset, radius, alpha in ((4, 12, 77), (1, 2, 51)):
-        for spread in range(radius, -1, -1):
-            weight = math.exp(-.5 * (spread / max(1, radius/2))**2)
-            color = QColor(0, 0, 0, round(alpha * weight / max(1, radius/2)))
+        # v3.8.4 M5：hover 时按 m5_shadow 的 8→16 做半径扩散（2×）。
+        # reach 必须取整——range() 不接受 float，否则在 Qt paintEvent 中抛
+        # TypeError 并触发 Fatal Python error: Aborted（卡片 hover 实测）。
+        reach = int(round(radius * spread_scale)) if hover else radius
+        for spread in range(reach, -1, -1):
+            weight = math.exp(-.5 * (spread / max(1, reach/2))**2)
+            color = QColor(0, 0, 0, round(alpha * weight / max(1, reach/2)))
             if primary:
-                color = QColor(accent[0], accent[1], accent[2], round(18*weight / max(1, radius/3)))
+                color = QColor(accent[0], accent[1], accent[2], round(18*weight / max(1, reach/3)))
             if hover:
                 color.setAlpha(min(255, round(color.alpha()*1.7)))
             painter.setBrush(color)
