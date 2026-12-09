@@ -53,7 +53,10 @@ from .. import materials
 from ..components.image_lightbox import ImageLightbox
 from ..components.empty_state import EmptyStateWidget
 from ..components.model_selector import catalog_snapshot
-from ..responsive import CoalescedCall, scrollable_body
+from ..responsive import (
+    CoalescedCall, apply_content_grid, content_mode, limit_body_text, scrollable_body,
+)
+from ..shell.tokens import BREAK_CONTENT_STACK, GUTTER
 from ..tokens import logical_width, px
 
 
@@ -816,6 +819,7 @@ class VideoCreationPage(QWidget):
         self._protocol_support = {}
         self._catalog_refresh_pending = False
         self._layout_mode = None
+        self._ratio_explicit = False  # R1：窄屏空态默认 16:9，用户显式选过就照用户的选择
         self._layout_call = CoalescedCall(self, self._fit_columns, 80)
         self._preview_layout_call = CoalescedCall(self, self._update_preview_geometry, 80)
         self._build_ui(); self._load_config_defaults(); self._refresh_models(getattr(self, '_configured_model', '')); self._update_form_state()
@@ -833,7 +837,7 @@ class VideoCreationPage(QWidget):
         self.body_content.setMinimumWidth(0)
         self.body_content.installEventFilter(self)
         self.body_scroll.viewport().installEventFilter(self)
-        root.setContentsMargins(px(26), px(16), px(26), px(20)); root.setSpacing(px(16))
+        root.setContentsMargins(px(GUTTER), px(16), px(GUTTER), px(20)); root.setSpacing(px(16))
         header = self.header_layout = QBoxLayout(QBoxLayout.LeftToRight)
         from ..shell.page_header import PageHeader
         self.page_header = PageHeader(title=tr('视频制作'),
@@ -851,10 +855,17 @@ class VideoCreationPage(QWidget):
         for combo in (self.model_combo, self.ratio_combo, self.output_size_combo):
             combo.setMinimumWidth(0)
             combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.ratio_combo.currentIndexChanged.connect(self._on_ratio_selected)
         for label in (self.settings_caption, self.preview_caption, self.history_caption,
                       self.history_detail_hint, self.progress_label, self.progress_model_label):
             label.setWordWrap(True)
             label.setMinimumWidth(0)
+        # R1：正文最多约 72 字符宽，超长换行；不把说明文字拉成整页长行。
+        for label in (self.caption_label, self.settings_caption, self.preview_caption,
+                      self.history_caption, self.history_detail_hint, self.info_bar,
+                      self.reference_hint, self.upload_status, self.parameters_hint,
+                      self.prompt_count_label, self.prompt_limit_hint):
+            limit_body_text(label)
         root.addStretch(1)
         self._fit_columns()
 
@@ -1086,26 +1097,36 @@ class VideoCreationPage(QWidget):
             return
         width = self.body_scroll.viewport().width()
         layout_width = logical_width(width)
-        wide = layout_width >= 1280
+        apply_content_grid(self.body_scroll, self.body_content, layout_width)
+        # 两栏/堆叠切换点仍按视口 1280（既有布局矩阵冻结了这个口径）；
+        # ≥1360 是宽档（左 372），1280–1359 是中档（左 320、右 ≥560）。
+        wide = layout_width >= BREAK_CONTENT_STACK
         compact = layout_width < 900
-        mode = ('wide' if wide else 'compact' if compact else 'stacked', layout_width < 600)
-        if self._layout_mode == mode:
+        tier = content_mode(layout_width)
+        mode = ('wide' if wide else 'compact' if compact else 'stacked')
+        header_stacked = layout_width < 600
+        if (self._layout_mode == mode and getattr(self, '_column_tier', None) == tier
+                and getattr(self, '_header_stacked', None) == header_stacked):
             return
         self._layout_mode = mode
+        self._column_tier = tier
+        self._header_stacked = header_stacked
         self._fitting_columns = True
         try:
             root = self.body_content.layout()
-            margin = px(16) if compact else px(26)
-            root.setContentsMargins(margin, px(12) if compact else px(16), margin, px(16) if compact else px(20))
+            margin = px(16) if compact else px(GUTTER)
+            root.setContentsMargins(margin, px(12) if compact else px(16),
+                                    margin, px(16) if compact else px(20))
             root.setSpacing(px(12) if compact else px(16))
             for card in self.findChildren(_VideoCard):
                 padding = px(12) if compact else px(16)
                 card.layout().setContentsMargins(padding, padding, padding, padding)
-            self.body_layout.setSpacing(px(24) if wide else px(12) if compact else px(16))
+            self.body_layout.setSpacing(px(24) if tier == 'wide' else px(16))
             self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
             self.header_layout.setDirection(QBoxLayout.TopToBottom if layout_width < 600 else QBoxLayout.LeftToRight)
-            self.left_column.setMinimumWidth(px(372) if wide else 0)
-            self.left_column.setMaximumWidth(px(372) if wide else 16777215)
+            left_width = px(372 if tier == 'wide' else 320) if wide else 0
+            self.left_column.setMinimumWidth(left_width)
+            self.left_column.setMaximumWidth(left_width if wide else 16777215)
             self.left_column.setSizePolicy(QSizePolicy.Fixed if wide else QSizePolicy.Expanding, QSizePolicy.Preferred)
             self.right_column.setMinimumWidth(0)
             self.right_column.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -1122,7 +1143,12 @@ class VideoCreationPage(QWidget):
             return
         if QApplication.instance().property('interactiveWindowResize'):
             return
+        stacked = self.body_layout.direction() == QBoxLayout.TopToBottom
         ratio_text = self.ratio_combo.currentText() or '9:16'
+        # R1：窄屏空态用横向 16:9 预览，不让竖屏默认比例把画面挤成细条；
+        # 用户显式选过画幅、或打开的是历史媒体，则继续尊重既有比例。
+        if stacked and not self._ratio_explicit and self.preview_stack.currentIndex() == 0:
+            ratio_text = '16:9'
         record = getattr(self, '_current_record', {}) or {}
         if self.preview_stack.currentIndex() == 2:
             ratio_text = record.get('ratio') or ratio_text
@@ -1135,12 +1161,16 @@ class VideoCreationPage(QWidget):
             ratio = self.video_widget._image.width() / self.video_widget._image.height()
         card = self.preview_area.parentWidget()
         margins = self.body_content.layout().contentsMargins()
-        column_width = self.body_scroll.viewport().width() - margins.left() - margins.right()
-        if self.body_layout.direction() == QBoxLayout.LeftToRight:
+        # 内容宿主已被内容栅格收窄，按它算预算；旧口径用视口会在 1920 下
+        # 把预览算得比右栏还宽，窄屏又把预览压成 248px 的细条。
+        column_width = self.body_content.width() - margins.left() - margins.right()
+        if not stacked:
             column_width -= self.left_column.width() + self.body_layout.spacing()
         card_margins = card.layout().contentsMargins()
         available_width = max(1, min(card.contentsRect().width(), column_width)
                               - card_margins.left() - card_margins.right())
+        if stacked:
+            available_width = min(available_width, px(720))
         # Base the budget on the viewport, not the card's previous height:
         # the card includes this fixed-size preview and would feed back into
         # its own next measurement. Extra form content remains scrollable.
@@ -1148,6 +1178,13 @@ class VideoCreationPage(QWidget):
         height = min(available_height, int(available_width / ratio))
         self._preview_available_height = height
         size = QSize(max(1, round(height * ratio)), max(1, height))
+        if stacked:
+            # 高缩放下卡片可能还留着上一次的几何缓存；再按当前视口夹一次，
+            # 避免固定尺寸预览把滚动区撑出横向滚动条。
+            viewport_cap = max(1, self.body_scroll.viewport().width()
+                               - px(2 * GUTTER) - px(32))
+            if size.width() > viewport_cap:
+                size = QSize(viewport_cap, max(1, round(viewport_cap / ratio)))
         if self.preview_area.size() != size:
             self.preview_area.setFixedSize(size)
 
@@ -1638,6 +1675,13 @@ class VideoCreationPage(QWidget):
 
     def _load_config_defaults(self):
         defaults = (getattr(self.config_manager, 'config', {}) or {}).get('video_creation') or {}; self._configured_model = str(defaults.get('model') or ''); self.mode = str(defaults.get('mode') or 'text'); self.ratio_combo.setCurrentText(str(defaults.get('ratio') or '9:16')); self.output_size_combo.setCurrentText(str(defaults.get('output_size') or '')); self.duration_spin.setValue(int(defaults.get('duration') or 5)); self.count_spin.setValue(int(defaults.get('count') or 1))
+        # 配置回填不算用户改过画幅；窄屏空态仍可用 16:9 预览。
+        self._ratio_explicit = False
+
+    def _on_ratio_selected(self, _index=None):
+        self._ratio_explicit = True
+        self._preview_layout_call.schedule()
+
     def _ratio_changed(self, ratio):
         values = (self._capabilities or {}).get('output_sizes', {}).get(str(ratio), ())
         self.output_size_combo.clear(); self.output_size_combo.addItems(list(values))

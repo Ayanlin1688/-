@@ -30,7 +30,10 @@ from ..components.image_pickers import GalleryPickerDialog, UsedImagePickerDialo
 from ..components.empty_state import EmptyStateWidget
 from ..components.image_upload_grid import ImageUploadGrid
 from ..components.model_selector import catalog_snapshot
-from ..responsive import CoalescedCall, WrapLayout, scrollable_body
+from ..responsive import (
+    CoalescedCall, WrapLayout, apply_content_grid, limit_body_text, scrollable_body,
+)
+from ..shell.tokens import GUTTER
 from ..tokens import logical_width, px
 
 _ORPHAN_WORKERS = set()
@@ -522,10 +525,8 @@ class ImageGenerationPage(QWidget):
         root = scrollable_body(self)
         self.body_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.body_content.setMinimumWidth(0)
-        self.body_content.setMaximumWidth(px(1464))
-        self.body_scroll.setAlignment(Qt.AlignHCenter)
         self.body_scroll.viewport().installEventFilter(self)
-        root.setContentsMargins(px(32), px(16), px(32), px(20))
+        root.setContentsMargins(px(GUTTER), px(16), px(GUTTER), px(20))
         root.setSpacing(px(16))
         header = QHBoxLayout()
         from ..shell.page_header import PageHeader
@@ -583,6 +584,9 @@ class ImageGenerationPage(QWidget):
         right.addWidget(self.quick_card, 1)
         body.addWidget(self.right_column)
         root.addLayout(body, 1)
+        # R1：卡片说明折到 ≈72 字符，宽屏不再出现整行铺满的长句。
+        for label in (self.caption_label, self.cta_hint, self.count_hint):
+            limit_body_text(label)
         self._fit_columns()
 
     def resizeEvent(self, event):
@@ -603,6 +607,7 @@ class ImageGenerationPage(QWidget):
             return
         width = self.body_scroll.viewport().width()
         layout_width = logical_width(width)
+        apply_content_grid(self.body_scroll, self.body_content, layout_width)
         mode = 'wide' if layout_width >= 1280 else 'compact' if layout_width < 900 else 'stacked'
         if mode == self._layout_mode:
             return
@@ -613,8 +618,8 @@ class ImageGenerationPage(QWidget):
         self.body_layout.setSpacing(px(24) if wide else px(12) if compact else px(16))
         self.body_content.setMinimumWidth(0)
         root = self.body_content.layout()
-        root.setContentsMargins(px(16) if compact else px(32), px(12) if compact else px(16),
-                                px(16) if compact else px(32), px(16) if compact else px(20))
+        root.setContentsMargins(px(16) if compact else px(GUTTER), px(12) if compact else px(16),
+                                px(16) if compact else px(GUTTER), px(16) if compact else px(20))
         root.setSpacing(px(12) if compact else px(16))
         for column in (self.left_column, self.right_column):
             column.layout().setSpacing(px(12) if compact else px(16))

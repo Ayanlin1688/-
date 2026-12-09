@@ -49,7 +49,8 @@ from ..components.platform_preview_dialog import PlatformPreviewDialog
 from ..components.studio_dialog import StudioDialog, safe_delete_dialog
 from .ecommerce_batch_page import EcommerceBatchPage
 from ..file_actions import open_local
-from ..responsive import CoalescedCall, WrapLayout
+from ..responsive import CoalescedCall, WrapLayout, apply_content_grid, limit_body_text
+from ..shell.tokens import CONTENT_MAX, GUTTER
 from ..tokens import logical_width, px
 from ..widgets.status_dot import Dot
 
@@ -584,6 +585,11 @@ class EcommercePage(QWidget):
         self.single_view.installEventFilter(self)
         self.body_content.installEventFilter(self)
         self.result_content.installEventFilter(self)
+        # R1：页面/卡片说明限制到 ≈72 字符宽，超长自动换行。
+        for label in (self.single_subtitle_label, self.stage_label, self.summary_label,
+                      self.empty_title_label, self.empty_subtitle_label,
+                      self.completion_title_label):
+            limit_body_text(label)
 
     # —— 视图切换（QStackedWidget：任务列表 / 单个制作 / 批量制作） ——
     TASK_VIEW, SINGLE_VIEW, BATCH_VIEW = 0, 1, 2
@@ -778,7 +784,9 @@ class EcommercePage(QWidget):
             button.setFixedHeight(px(36))
             navigation.addWidget(button)
         header.addWidget(self.single_navigation)
+        self.single_header.setMaximumWidth(px(CONTENT_MAX))
         shell.addWidget(self.single_header)
+        shell.setAlignment(self.single_header, Qt.AlignHCenter)
 
         self.single_columns_layout = QBoxLayout(QBoxLayout.LeftToRight)
         self.single_columns_layout.setContentsMargins(px(48), 0, px(48), px(24))
@@ -880,11 +888,15 @@ class EcommercePage(QWidget):
             return
         width = self.single_view.width()
         layout_width = logical_width(width)
+        header_width = apply_content_grid(self.single_columns_scroll, self.single_columns_host,
+                                          logical_width(self.single_columns_scroll.viewport().width()))
+        # 页头与内容列同宽：居中对齐后 QVBoxLayout 不再把它拉伸到整页。
+        self.single_header.setFixedWidth(px(header_width))
         mode = 'wide' if layout_width >= 1280 else 'stacked' if layout_width >= 900 else 'compact'
         wide = mode == 'wide'
         if mode != self._single_layout_mode:
             self._single_layout_mode = mode
-            margin = px(48 if wide else 24 if mode == 'stacked' else 12)
+            margin = px(GUTTER if wide or mode == 'stacked' else 12)
             spacing = px(24 if wide else 16 if mode == 'stacked' else 12)
             self.single_columns_layout.setDirection(
                 QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)

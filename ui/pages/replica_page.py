@@ -33,7 +33,11 @@ from ..components.glass_surface import GlassActionBar, GlassPrimaryButton, Glass
 from ..components.empty_state import EmptyStateWidget
 from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import ModelComboBox, catalog_snapshot
-from ..responsive import CoalescedCall, ContentHeight, WrapLayout, scrollable_body
+from ..responsive import (
+    CoalescedCall, ContentHeight, WrapLayout, apply_content_grid,
+    limit_body_text, scrollable_body,
+)
+from ..shell.tokens import CONTENT_MAX, GUTTER
 from ..tokens import logical_width, px
 from .video_creation_page import QMediaContent, QMediaPlayer, _VideoPreviewWidget
 
@@ -689,6 +693,14 @@ class ReplicaPage(QWidget):
         self._build_editor()
         self._build_history()
         body.addStretch(1)
+        # R1：卡片正文 ≤72 字符宽；_WrappedLabelFit 管理的空态文案保持原样。
+        for label in (self.caption_label, self.message_label, self.empty_label,
+                      self.editor_banner_title, self.editor_banner_subtitle,
+                      self.replica_goal_hint, self.video_hint, self.material_footer_hint,
+                      self.prompt_count_label, self.prompt_limit_hint, self.model_hint,
+                      self.generate_hint, self.status_label, self.error_label,
+                      self.task_id_label, self.result_hint):
+            limit_body_text(label)
 
     def _build_history(self):
         self.history_page = QWidget(self)
@@ -757,7 +769,7 @@ class ReplicaPage(QWidget):
         layout.setAlignment(Qt.AlignTop)
         self.list_content = QWidget(self.list_page)
         self.list_content.setMinimumWidth(0)
-        self.list_content.setMaximumWidth(px(2400))
+        self.list_content.setMaximumWidth(px(CONTENT_MAX))
         self.list_content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         content_layout = QVBoxLayout(self.list_content)
         content_layout.setContentsMargins(0, 0, 0, 0)
@@ -1872,8 +1884,9 @@ class ReplicaPage(QWidget):
             return
         width = self.body_scroll.viewport().width()
         layout_width = logical_width(width)
-        if self.list_content.maximumWidth() != px(2400):
-            self.list_content.setMaximumWidth(px(2400))
+        apply_content_grid(self.body_scroll, self.body_content, layout_width)
+        if self.list_content.maximumWidth() != px(CONTENT_MAX):
+            self.list_content.setMaximumWidth(px(CONTENT_MAX))
         stacked = layout_width < 1280
         compact = layout_width < 900
         if layout_width >= 1800:
@@ -1897,10 +1910,10 @@ class ReplicaPage(QWidget):
         if updates:
             self.setUpdatesEnabled(False)
         try:
-            padding = px(14) if compact else px(24)
+            padding = px(14) if compact else px(GUTTER)
             self.body_content.layout().setContentsMargins(padding, padding, padding, padding)
             self.body_content.layout().setSpacing(px(12) if compact else px(16))
-            self.editor_columns.setSpacing(px(12) if compact else px(16))
+            self.editor_columns.setSpacing(px(16))
             for card in (self.materials_card, self.prompt_card, self.result_card,
                          self.workflow_card, self.parameters_card, self.replica_goal_card):
                 inset = px(12) if compact else px(20)

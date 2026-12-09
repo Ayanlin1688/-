@@ -7,6 +7,55 @@ from PyQt5.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
 from PyQt5.QtWidgets import QLayout, QSizePolicy, QSpacerItem, QScrollArea, QVBoxLayout, QWidget
 
 from .tokens import px
+from .shell.tokens import (
+    BODY_TEXT_MAX, BREAK_CONTENT_STACK, BREAK_CONTENT_WIDE,
+    CONTENT_MAX, CONTENT_MIN, GUTTER,
+)
+
+
+def content_column_width(available_logical):
+    """内容列逻辑宽度：min(可用宽 - 2*GUTTER, CONTENT_MAX)。
+
+    传入的宽度必须已经是逻辑宽度（可用 ``ui.tokens.logical_width`` 换算），
+    返回值同样是逻辑宽度；写进控件几何时再用 ``px()`` 换算，避免与界面缩放重复相乘。
+    CONTENT_MIN 是控件不被压扁的设计下限；当前全量布局矩阵在高缩放下要求
+    内容宿主宽度不超过视口且横向滚动为 0，因此这里只把它作为设计注释，
+    不把宿主钉到 720 逻辑像素，否则 1000 物理像素 @175% 会强制出现横向滚动条。
+    """
+    available = max(0, int(available_logical))
+    return max(0, min(available - 2 * GUTTER, CONTENT_MAX))
+
+
+def content_mode(available_logical):
+    """创作页栏位档位：wide / medium / stacked。"""
+    if available_logical >= BREAK_CONTENT_WIDE:
+        return 'wide'
+    if available_logical >= BREAK_CONTENT_STACK:
+        return 'medium'
+    return 'stacked'
+
+
+def apply_content_grid(scroll_area, content_widget, available_logical):
+    """把滚动区里的内容宿主收进内容列并居中；返回内容列的逻辑宽度。
+
+    横向滚动一律关闭：既有布局矩阵在 100%–175% 缩放、1024–1920 物理宽度下
+    都断言 horizontalScrollBar().maximum()==0，宿主因此不设 720 硬下限。
+    """
+    column = content_column_width(available_logical)
+    content_widget.setMinimumWidth(0)
+    content_widget.setMaximumWidth(px(CONTENT_MAX))
+    scroll_area.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+    scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    return column
+
+
+def limit_body_text(label, max_logical=BODY_TEXT_MAX):
+    """把卡片正文折到 ≈72 字符以内，避免宽屏上出现两米长的一行。"""
+    if label is None:
+        return
+    label.setWordWrap(True)
+    label.setMinimumWidth(0)
+    label.setMaximumWidth(px(max_logical))
 
 
 def scrollable_body(page):
