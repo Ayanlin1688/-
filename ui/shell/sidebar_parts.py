@@ -220,7 +220,9 @@ class ShellFlyoutTrigger(QToolButton):
         self.retranslate_ui()
 
     def retranslate_ui(self):
-        # U4-5：tooltip / 无障碍名称统一以「展开分组」开头，语义明确。
+        # U4-5 / V19：tooltip / 无障碍名称保持「展开分组」前缀（test_u4_u5_fixes
+        # 契约），组名由 add_group() → set_group_title() 注入，形如
+        # 「展开分组 · 创作中心」；无组名时回退为纯「展开分组」。三组共用本入口。
         name = tr('展开分组')
         if self._group_title:
             name = name + ' · ' + self._group_title

@@ -205,6 +205,8 @@ class MainWindow(FluentWindow):
     def _shell_page_title(self, route_key):
         """按路由键取走 tr() 的页面标题（W2/G08：标题随路由与语言切换）。
 
+        V23 后 chrome 标题固定为品牌名，本方法保留供页面/调试复用，不再写入
+        ``ShellTitleBar``；页面标题由各页 PageHeader 承担。
         复用 ``_SHELL_NAV_GROUPS`` 的既有文案，不新增中文字面量（i18n ratchet）。
         """
         for _group, routes in self._SHELL_NAV_GROUPS:
@@ -349,8 +351,9 @@ class MainWindow(FluentWindow):
         if widget is None:
             return
         self._shell_sidebar.set_current(widget.objectName())
-        # W2/G08：标题走 tr()，随路由切换；页面 windowTitle 多为空，改为按路由键取。
-        self._shell_titlebar.set_title(self._shell_page_title(widget.objectName()))
+        # V23/G08：chrome 只留品牌 + 全局状态；页面名只由各页 PageHeader 承担，
+        # 避免「工作台 / 工作台」重复（title_label 保持可见、字体契约不变）。
+        self._shell_titlebar.set_title(APP_NAME)
         self._updateStackedBackground()
 
     def _refresh_theme_chrome(self):
@@ -375,9 +378,9 @@ class MainWindow(FluentWindow):
         super().switchTo(interface)
         interface.update()
         if getattr(self, '_use_shell_nav', False):
-            # 新外壳：立即同步选中胶囊与标题（currentChanged 也会再同步一次，幂等）。
+            # 新外壳：立即同步选中胶囊与品牌标题（currentChanged 也会再同步一次，幂等）。
             self._shell_sidebar.set_current(interface.objectName())
-            self._shell_titlebar.set_title(self._shell_page_title(interface.objectName()))
+            self._shell_titlebar.set_title(APP_NAME)
 
     def eventFilter(self, watched, event):
         pending = getattr(self, '_first_frame_target', None)
@@ -556,9 +559,8 @@ class MainWindow(FluentWindow):
             self._shell_titlebar.menu_button.setToolTip(tr('展开 / 收起导航'))
         except Exception:
             pass
-        widget = self.stackedWidget.currentWidget()
-        if widget is not None:
-            self._shell_titlebar.set_title(self._shell_page_title(widget.objectName()))
+        # V23：语言切换只重翻品牌名；页面标题仍由各页 PageHeader 承担。
+        self._shell_titlebar.set_title(APP_NAME)
         # 语言切换可能触发 setWindowTitle 写回原生 label，重翻后再清一次。
         self._hide_native_title()
 

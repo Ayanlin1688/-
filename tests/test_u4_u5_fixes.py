@@ -332,6 +332,12 @@ class StatCardFillTests(_QtCase):
         apply_ui_mode('dark')
         flush_layout(self.app, self.page)
         palette = materials.palette()
+        # V17：ΔL 基准取 bg1——窗口主底色。标准 CIE L* 下 #171C25 vs #090D1A
+        # = 6.36（bg2 仅 2.18，故不取 bg2）；卡片实际位于渐变 t≈0.18，
+        # 该处插值背景 ΔL≈4.93（alpha 235 合成后 4.48），仍 ≥4。
+        # 注意：bg1 基准只是「卡片锚定顶部」的代理，不保证渐变下半部；
+        # 卡片下移/页面变矮需复测。另本文件 lightness_star 缺暗部线性段，
+        # 现算 7.43 偏高；公式修正（与 test_u2_layout_fixes 同改）归 T4。
         background = hex_rgb(palette['bg1'])
         for index, card in enumerate(self.page.summary.stat_cards):
             tint = card._tint

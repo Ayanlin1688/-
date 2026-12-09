@@ -41,6 +41,8 @@ class EmptyStateWidget(QWidget):
         self.caption_label.setObjectName('emptyStateCaption')
         self.caption_label.setAlignment(Qt.AlignCenter)
         self.caption_label.setWordWrap(True)
+        # V18：说明文字限宽，避免宽面板下换行只剩单字"孤儿行"；标题与按钮不限宽。
+        self.caption_label.setMaximumWidth(px(360))
 
         if isinstance(action, QWidget):
             self.action_button = action
