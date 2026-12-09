@@ -338,7 +338,7 @@ class Shimmer(QWidget):
         path = QPainterPath(); path.addRoundedRect(QRectF(0, 0, filled, self.height()), 3, 3)
         painter.setClipPath(path)
         band = min(130, self.width()*.25)
-        # 3 秒循环的流光从左到右扫过填充段（深空液态玻璃主题）。
+        # 3 秒循环的流光从左到右扫过填充段（深色主题）。
         x = (time.monotonic() % 3.0)/3.0*(self.width()+2*band)-band
         brush = QLinearGradient(x-band, 0, x+band, self.height())
         brush.setColorAt(0, QColor(255, 255, 255, 0)); brush.setColorAt(.5, QColor(255, 255, 255, 125)); brush.setColorAt(1, QColor(255, 255, 255, 0))

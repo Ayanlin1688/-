@@ -647,14 +647,14 @@ class SettingsPage(QWidget):
         orb_row.setContentsMargins(0, 0, 0, 0)
         orb_row.setSpacing(px(12))
         self.accent_orbs = {}
-        for theme_id, label in (
-                ('light', tr('经典蓝')),
-                ('midnight', tr('靛蓝')),
-                ('nebula', tr('星云紫')),
-                ('abyss', tr('青绿'))):
-            orb = AccentOrb(theme_id, label, accent_card)
+        for key, hex_color, label in (
+                ('blue', '#2563EB', tr('经典蓝')),
+                ('indigo', '#6366F1', tr('靛蓝')),
+                ('purple', '#A855F7', tr('紫色强调')),
+                ('teal', '#0D9488', tr('青绿'))):
+            orb = AccentOrb(key, hex_color, label, accent_card)
             orb.clicked.connect(self._set_accent_theme)
-            self.accent_orbs[theme_id] = orb
+            self.accent_orbs[key] = orb
             orb_row.addWidget(orb)
         orb_row.addStretch(1)
         self.accent_orb_row = orb_row
@@ -684,22 +684,15 @@ class SettingsPage(QWidget):
         register_theme_callback(self._refresh_overview_style)
 
     def _sync_overview_state(self):
-        # appearance.theme 可以是 10 套皮肤 id 之一，也可以是 auto/system。
-        # 比对前必须先 resolve：'auto' 解析成 light|dark，否则强调色四球与
-        # 主题卡的选中态永远对不上（默认配置 auto 时四个球全不选中，
-        # 工单 U4-1② 要求的「外环 + 勾角标」在实拍里看不到）。
-        from .. import palettes
+        # 主题三卡按 raw theme（light/dark/auto）比对；强调色四球按当前
+        # accent 色值比对，与主题 id 彻底脱钩——覆盖色无需改主题即可选中。
         raw = str(self.config_manager.config.get('appearance', {}).get('theme', 'auto')).strip().lower()
-        configured = palettes.resolve(raw)
+        selected_theme = raw if raw in ('light', 'dark') else 'auto'
         for key, tile in getattr(self, 'theme_tiles', {}).items():
-            if raw in ('auto', 'system'):
-                tile.set_selected(key == 'auto')
-            else:
-                # 具体皮肤 id 归到它的明暗档（midnight/nebula/abyss → 深色卡）。
-                mode = 'light' if palettes.THEMES[configured]['light'] else 'dark'
-                tile.set_selected(key == mode)
-        for key, orb in getattr(self, 'accent_orbs', {}).items():
-            orb.set_selected(key == configured)
+            tile.set_selected(key == selected_theme)
+        accent = str(materials.accent_color()).upper()
+        for orb in getattr(self, 'accent_orbs', {}).values():
+            orb.set_selected(str(orb.color).upper() == accent)
         config = self.config_manager.config
         switches = (
             ('detect', bool(config.get('prompt_detection', {}).get('enabled', True))),
@@ -723,9 +716,16 @@ class SettingsPage(QWidget):
         self.appearance_changed.emit()
         self._sync_overview_state()
 
-    def _set_accent_theme(self, theme_id):
-        """强调色球映射到主题预设，保持与外观设置页双向同步。"""
-        self._set_theme_mode(theme_id)
+    def _set_accent_theme(self, value):
+        """强调色球：写 appearance.accent + 覆盖 materials token，不改主题模式。"""
+        orb = self.accent_orbs.get(value)
+        hex_color = orb.color if orb is not None else value
+        self.config_manager.update(('appearance', 'accent'), hex_color)
+        # 先 emit 再回读：apply_appearance 靠 accent 前后差触发 apply_ui_mode，
+        # 让 Fluent 的 qconfig.themeColor 跟上（否则原生按钮会停留在旧色）。
+        self.appearance_changed.emit()
+        materials.set_accent_override(hex_color)
+        self._sync_overview_state()
 
     def _overview_switch_changed(self, key, checked):
         paths = {
@@ -2114,7 +2114,7 @@ class SettingsPage(QWidget):
         from ..palettes import combo_choices
         theme_values, theme_texts = combo_choices()
         self.theme = self._combo(group, "主题", ("appearance", "theme"), theme_values, theme_texts)
-        self.theme.setToolTip(tr("9 套主题 + 跟随系统：深色（深空 / 午夜 / 石墨 / 星云 / 深海 / 暮色），浅色（白玉 / 晨雾 / 暖沙）；切换立即生效"))
+        self.theme.setToolTip(tr("3 档：深色 / 浅色 / 跟随系统，切换立即生效"))
         from ..scaling import SCALE_CHOICES
         host = QWidget()
         row = WrapLayout(host)

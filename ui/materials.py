@@ -35,6 +35,65 @@ _UI_FONT_FAMILY = None
 _UI_FONT_DB_TOKEN = None
 _UI_FONT_APP_FAMILY = None
 
+# 强调色覆盖（设置中心四球 / 旧主题迁移）：覆盖值写回 THEMES 的四个 accent
+# 字段，使 palette()['accent']、THEME['accent_rgb'] 等所有直读路径拿到同一色。
+_ACCENT_OVERRIDE = None  # None = 主题默认；否则为 (r, g, b)
+_BASE_ACCENT = {
+    theme_id: (th['accent'], th['accent2'],
+               tuple(th['accent_rgb']), tuple(th['accent2_rgb']))
+    for theme_id, th in THEMES.items()
+}
+
+
+def _parse_accent(rgb):
+    """归一化覆盖色：(r,g,b) / '#RRGGBB' / QColor / None；非法输入按恢复默认处理。"""
+    if rgb is None:
+        return None
+    if isinstance(rgb, QColor):
+        return (rgb.red(), rgb.green(), rgb.blue())
+    if isinstance(rgb, str):
+        text = rgb.strip().lstrip('#')
+        if len(text) == 3:
+            text = ''.join(ch * 2 for ch in text)
+        if len(text) != 6:
+            return None
+        try:
+            return tuple(int(text[i:i + 2], 16) for i in (0, 2, 4))
+        except ValueError:
+            return None
+    if isinstance(rgb, (tuple, list)) and len(rgb) >= 3:
+        try:
+            return tuple(max(0, min(255, int(v))) for v in rgb[:3])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _apply_accent_override():
+    """把覆盖色同步进每套主题；None 时从 _BASE_ACCENT 还原原生 accent。"""
+    for theme_id, th in THEMES.items():
+        base = _BASE_ACCENT[theme_id]
+        if _ACCENT_OVERRIDE is None:
+            accent, accent2, accent_rgb, accent2_rgb = base
+        else:
+            r, g, b = _ACCENT_OVERRIDE
+            accent = '#%02X%02X%02X' % (r, g, b)
+            accent_rgb = (r, g, b)
+            # 覆盖色下单色渐变：accent2 由主色直接派生，避免任意用户色产生
+            # 与主题基调矛盾的二次配色；无覆盖时仍用各主题原生 accent2。
+            accent2, accent2_rgb = accent, accent_rgb
+        th['accent'] = accent
+        th['accent2'] = accent2
+        th['accent_rgb'] = accent_rgb
+        th['accent2_rgb'] = accent2_rgb
+
+
+def set_accent_override(rgb):
+    """设置 / 清除强调色覆盖（None）；切主题后覆盖继续生效。"""
+    global _ACCENT_OVERRIDE
+    _ACCENT_OVERRIDE = _parse_accent(rgb)
+    _apply_accent_override()
+
 
 def ui_font_family():
     """缓存界面字体族；缺少中文字体时回退到系统默认字体。"""
@@ -64,6 +123,7 @@ def apply_theme_tokens(theme_id):
     THEME_ID = resolve_theme(theme_id)
     THEME = THEMES[THEME_ID]
     LIGHT_MODE = bool(THEME.get('light'))
+    _apply_accent_override()  # 切主题不丢覆盖色
     return THEME_ID
 
 
@@ -190,14 +250,17 @@ def contrast_ratio(fg, bg):
 
 
 def accent_color():
+    """当前主色（覆盖已同步进 THEME，palette() 直读同样拿到覆盖色）。"""
     return THEME['accent']
 
 
 def accent2_color():
+    """当前渐变末端色（覆盖时由主色派生）。"""
     return THEME['accent2']
 
 
 def accent_rgb():
+    """当前主色 RGB 三元组（覆盖已同步进 THEME）。"""
     return THEME['accent_rgb']
 
 
@@ -421,12 +484,11 @@ def surface_fill(hover=0):
 def opaque_surface_rgb():
     """不透明兜底（glass=False）可用的「surface 实底」RGB。
 
-    ``THEME['surface']`` 在 5 套玻璃皮肤（midnight / graphite / nebula / abyss /
-    dusk）里只是白色叠层 tint，alpha 仅 8–13：直接把它当不透明填充色，深色皮肤
-    的整片内容区会变成近白（实测 midnight 为 #FAFAFF），而 text1 仍是 #F2F3F8，
-    正文直接看不见。alpha ≥ 200 的实底皮肤（dark/mist/light…）语义正确，原样返回，
-    保证这两档像素零变化；tint 皮肤改走与 ``_card_bg_rgb()`` 同一口径的合成色
-    （bg2 上叠 surface），得回真正的深色底色。
+    ``THEME['surface']`` 在玻璃皮肤里可能只是白色叠层 tint（alpha 很低）：
+    直接把它当不透明填充色，深色皮肤的整片内容区会变成近白，而 text1 仍是浅色，
+    正文直接看不见。alpha ≥ 200 的实底皮肤语义正确，原样返回；低 alpha 的
+    tint 皮肤改走与 ``_card_bg_rgb()`` 同一口径的合成色（bg2 上叠 surface），
+    得回真正的深色底色。
     """
     surf = THEME['surface']
     if surf[3] >= 200:

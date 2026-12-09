@@ -118,7 +118,7 @@ class SemanticContrastAuditTests(unittest.TestCase):
         # 逐张给数字（审核要求「逐张给对比度数字」）。
         for theme_id, name, ratio in rows:
             print(f'CONTRAST {theme_id:9s} {name:10s} {ratio:.3f}:1')
-        self.assertEqual(len(rows), 10 * 4, '应覆盖 10 套主题 × 4 语义色')
+        self.assertEqual(len(rows), len(materials.THEMES) * 4, '应覆盖全部主题 × 4 语义色')
 
 
 if __name__ == '__main__':

@@ -106,7 +106,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "duration": 8,
         "poll_interval": 5,
     },
-    "appearance": {"theme": "auto", "language": "简体中文", "blur": False, "reduce_motion": False,
+    "appearance": {"theme": "auto", "accent": "", "language": "简体中文", "blur": False, "reduce_motion": False,
                    "ui_scale": "auto", "window_geometry": None},
     "diagnostics": {"debug_mode": False},
     "updates": {"manifest_url": "", "check_on_start": True},
@@ -130,6 +130,19 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prompts_dir": "",
     "images_dir": "",
     "output_dir": "",
+}
+
+# v3.8.3：10 套旧主题收敛为 dark/light + 强调色覆盖。旧主题 id → (明暗档, 强调色)。
+# 仅供 r13 一次性迁移使用；ui/ 不得再出现这些 id 的分支。
+LEGACY_THEME_PAIR = {
+    'midnight': ('dark', '#6366F1'),
+    'nebula': ('dark', '#A855F7'),
+    'abyss': ('dark', '#0D9488'),
+    'graphite': ('dark', '#B8743F'),
+    'dusk': ('dark', '#EA580C'),
+    'mist': ('light', '#2F6FED'),
+    'sand': ('light', '#B06E2C'),
+    'aurora': ('light', '#4A8DFF'),
 }
 
 # The three directory selectors persist under `paths`; these flat aliases keep
@@ -374,6 +387,26 @@ class ConfigManager:
                     self.save_config()
                 except Exception:
                     pass
+            # r13（v3.8.3）：旧 10 套主题收敛为 dark/light，旧配色转 appearance.accent。
+            # 必须从 raw 读旧 id：上方已把非 auto/light/dark 的值强制改为 auto，
+            # 读 self.config 会丢失旧主题 id，迁移就无法命中。
+            migrations = self.config.get('migrations')
+            if not isinstance(migrations, dict) or not migrations.get('r13_theme_pair'):
+                appearance = self.config.get('appearance')
+                if not isinstance(appearance, dict):
+                    appearance = self.config['appearance'] = copy.deepcopy(DEFAULT_CONFIG['appearance'])
+                old_appearance = raw.get('appearance')
+                old_theme = str(old_appearance.get('theme', '') if isinstance(old_appearance, dict) else '').strip().lower()
+                pair = LEGACY_THEME_PAIR.get(old_theme)
+                if pair is not None:
+                    appearance['theme'], legacy_accent = pair
+                    if not str(appearance.get('accent') or '').strip():
+                        appearance['accent'] = legacy_accent
+                self.config['migrations'] = dict(migrations or {}, r13_theme_pair=True)
+                try:
+                    self.save_config()
+                except Exception:
+                    pass  # 迁移失败保留内存结果，下次启动安全重试
             # 历史记录迁移：config.json 大数组 → SQLite 历史库（终结写放大）。
             migrations = self.config.get('migrations')
             if not isinstance(migrations, dict) or not migrations.get('history_to_sqlite'):

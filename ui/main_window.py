@@ -695,7 +695,12 @@ class MainWindow(FluentWindow):
             from . import materials
             from .palettes import resolve
             desired = resolve(config.get('theme', 'auto'))
-            if desired != materials.THEME_ID:
+            # T1：开机回读 accent 覆盖（r13 迁移 / 用户选色都靠它生效）
+            accent = config.get('accent', '') or None
+            before = materials.accent_color()
+            materials.set_accent_override(accent)
+            accent_changed = materials.accent_color() != before
+            if desired != materials.THEME_ID or accent_changed:
                 from .theme import apply_ui_mode
                 apply_ui_mode(config.get('theme', 'auto'))
         except Exception:

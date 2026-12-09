@@ -669,19 +669,7 @@ EN.update({
     '默认轮询间隔（秒）': 'Default poll interval (s)',
     # ---- 设置页：外观与语言 ----
     '主题': 'Theme',
-    '9 套主题 + 跟随系统：深色（深空 / 午夜 / 石墨 / 星云 / 深海 / 暮色），浅色（白玉 / 晨雾 / 暖沙）；切换立即生效':
-        '9 themes plus follow-system: dark (Deep Space / Midnight / Graphite / Nebula / Deep Sea / Dusk) and light (White Jade / Morning Mist / Warm Sand); switches take effect immediately',
     '跟随系统': 'Follow system',
-    '深空': 'Deep Space',
-    '午夜': 'Midnight',
-    '石墨': 'Graphite',
-    '星云': 'Nebula',
-    '深海': 'Deep Sea',
-    '暮色': 'Dusk',
-    '白玉': 'White Jade',
-    '晨雾': 'Morning Mist',
-    '暖沙': 'Warm Sand',
-    '霞光': 'Aurora',
     '简体中文': 'Simplified Chinese',
     '高斯模糊玻璃': 'Acrylic blur',
     '开启后窗口叠加系统亚克力模糊（由系统合成器提供，部分环境可能不可用）':

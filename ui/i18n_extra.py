@@ -24,7 +24,7 @@ _EXTRA = {
     '一键切换主色，按钮与状态同步更新': 'Switch the primary color instantly across buttons and status',
     '经典蓝': 'Classic Blue',
     '靛蓝': 'Indigo',
-    '星云紫': 'Nebula Purple',
+    '紫色强调': 'Purple Accent',
     '青绿': 'Teal',
     '任务偏好': 'Task Preferences',
     '这些开关会立即应用到生成队列': 'These switches apply to the generation queue immediately',

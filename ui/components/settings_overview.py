@@ -215,9 +215,10 @@ class AccentOrb(QWidget):
 
     clicked = pyqtSignal(str)
 
-    def __init__(self, theme_id, label, parent=None):
+    def __init__(self, theme_id, color, label, parent=None):
         super().__init__(parent)
         self.theme_id = theme_id
+        self.color = color  # '#RRGGBB'：球心与选中外环共用，不跟随 theme_id 变化
         self._label = label or ''
         self._selected = False
         self._hover = False
@@ -236,8 +237,7 @@ class AccentOrb(QWidget):
         self.name_label.setGeometry(0, px(46), self.width(), px(20))
 
     def _color(self):
-        theme = materials.THEMES.get(self.theme_id)
-        return QColor((theme or materials.palette())['accent'])
+        return QColor(self.color)
 
     def set_selected(self, selected):
         selected = bool(selected)
@@ -260,12 +260,12 @@ class AccentOrb(QWidget):
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.LeftButton and self.rect().contains(event.pos()):
-            self.clicked.emit(self.theme_id)
+            self.clicked.emit(self.color)
         super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
-            self.clicked.emit(self.theme_id)
+            self.clicked.emit(self.color)
             event.accept()
             return
         super().keyPressEvent(event)

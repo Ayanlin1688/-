@@ -346,7 +346,7 @@ class WorkspacePage(QWidget):
             pass
 
     def paintEvent(self, event):
-        # 页面保持透明，让窗口的深空渐变背景透出。
+        # 页面保持透明，让窗口的深色渐变背景透出。
         pass
 
     def open_controls(self):
