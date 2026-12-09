@@ -9,7 +9,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from PyQt5.QtCore import QEvent, QSignalBlocker, QSize, QPointF, Qt, QThread, QTimer, QUrl, pyqtSignal
+from PyQt5.QtCore import (
+    QEvent, QObject, QRect, QSignalBlocker, QSize, QPointF, Qt, QThread, QTimer, QUrl, pyqtSignal,
+)
 from PyQt5.QtGui import QColor, QDesktopServices, QImageReader, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
@@ -76,6 +78,72 @@ def _safe_error(error):
 def _wait_orphan_workers():
     for worker in tuple(_ORPHAN_WORKERS):
         worker.wait()
+
+
+class _WrappedLabelFit(QObject):
+    """让自动换行的空态文案既不横向压扁，也不纵向裁切。
+
+    QLabel 打开 wordWrap 后，sizeHint 会挑一个接近方形的窄宽（中文没有空格，
+    这个宽度往往只有自然宽的一半）。EmptyStateWidget 用 Qt.AlignCenter 排布，
+    标签于是被压到 84px 这类宽度：文字折成两行，高度却仍按一行分配，下半截被裁掉。
+    这里在标签/父容器尺寸变化时重算：
+
+      * 宽的下限 = min(单行自然宽, 父容器可用宽)，优先让整句一行放得下；
+      * 高 = 以最终宽度做 TextWordWrap 排版的墨迹高度，直接钉死。
+
+    高度必须钉 min/max 而不是只给 minimum：QLayout 空间充裕时按 sizeHint 分配，
+    minimumHeight 只是收缩下限，救不回被裁的那一行。不改字号、不删文案、不加省略号。
+    """
+
+    def __init__(self, label, horizontal_padding=24):
+        super().__init__(label)
+        self._label = label
+        self._padding = horizontal_padding
+        # 构造时的宽度上限（CaptionLabel 自带 px(360) 限宽）要单独记下来：
+        # 下面会把最小宽钉到自然宽，若再拿 label.maximumWidth() 当上限，
+        # 字号变大后就会被自己上一次的钉值卡住，永远差一行。
+        self._max_width = label.maximumWidth()
+        label.installEventFilter(self)
+        parent = label.parentWidget()
+        if parent is not None:
+            parent.installEventFilter(self)
+        self.sync()
+
+    def _available_width(self):
+        parent = self._label.parentWidget()
+        width = parent.width() if parent is not None else self._label.width()
+        return max(px(48), width - px(self._padding))
+
+    def sync(self, width=None):
+        label = self._label
+        try:
+            text = label.text()
+        except RuntimeError:  # 页面销毁后语言总线仍可能回调
+            return
+        if not text or not label.isVisible():
+            return
+        metrics = label.fontMetrics()
+        natural = metrics.boundingRect(text).width()
+        target = max(px(48), min(natural, self._available_width(), self._max_width))
+        if label.minimumWidth() != target:
+            label.setMinimumWidth(target)
+        if label.maximumWidth() != self._max_width:
+            label.setMaximumWidth(self._max_width)
+        measured = target if width is None else max(px(48), min(target, int(width)))
+        needed = metrics.boundingRect(
+            QRect(0, 0, measured, 10000), int(Qt.TextWordWrap), text).height()
+        needed = max(needed, metrics.height())
+        if (label.minimumHeight(), label.maximumHeight()) != (needed, needed):
+            label.setFixedHeight(needed)
+
+    def eventFilter(self, obj, event):
+        kind = event.type()
+        if kind == QEvent.Resize:
+            self.sync(width=obj.width() if obj is self._label else None)
+        elif kind in (QEvent.Show, QEvent.FontChange):
+            # 主题/界面缩放会换字体，字号变了高度也要跟着重算。
+            self.sync()
+        return False
 
 
 from core.version import APP_VERSION
@@ -565,6 +633,7 @@ class ReplicaPage(QWidget):
         self._card_widgets = []
         self._image_widgets = []
         self._url_workers = []
+        self._label_fits = []
         self._layout_mode = None
         self._layout_call = CoalescedCall(self, self._reflow, 80)
         self._save_timer = QTimer(self)
@@ -764,6 +833,10 @@ class ReplicaPage(QWidget):
             frame.action_button.setObjectName(action_object_name or 'replicaEmptyAction')
             frame.action_button.setMinimumHeight(px(28))
             frame.action_button.setIcon((action_icon or FIF.ADD).icon())
+        # 标题/说明都开了 wordWrap：按实际宽度兜住高度，避免窄列下折行后被裁。
+        frame.label_fits = [_WrappedLabelFit(frame.title_label),
+                            _WrappedLabelFit(frame.subtitle_label)]
+        self._label_fits.extend(frame.label_fits)
         layout.addWidget(inner, 1)
         return frame
 
@@ -1027,6 +1100,8 @@ class ReplicaPage(QWidget):
         self.result_preview = _AspectPreview(
             '生成结果会显示在这里\n提交后可在此预览视频', self.result_card)
         self.result_preview.setStyleSheet('QFrame#replicaPreview {border-style:dashed;}')
+        # 预览占位两行文案同样按宽度兜高度（预览高度是固定的，只补下限不撑高）。
+        self._label_fits.append(_WrappedLabelFit(self.result_preview.empty))
         self.result_empty = self._empty_state(FIF.PLAY, '生成结果会显示在这里', '提交后可在此预览视频', self.result_card,
                                               action_icon=FIF.PLAY, action_slot=self.submit_generation,
                                               action_object_name='replicaResultEmptyAction')
@@ -1977,6 +2052,9 @@ class ReplicaPage(QWidget):
         for empty in (self.video_empty, self.images_empty, self.result_empty):
             empty.title_label.setText(tr(empty.title_source))
             empty.subtitle_label.setText(tr(empty.subtitle_source))
+        # 语言切换后文案宽度变了，重新兜一次换行高度。
+        for fit in getattr(self, '_label_fits', ()):
+            fit.sync()
         self.add_images_button.setText(tr('添加图片'))
         self.video_url_edit.setPlaceholderText(tr('粘贴视频 URL'))
         self.images_url_edit.setPlaceholderText(tr('粘贴图片 URL'))
