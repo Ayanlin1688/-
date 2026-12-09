@@ -6,11 +6,20 @@ set "LOG=%TEMP%\YanlinSetup.log"
 set "APPNAME=__APPNAME__"
 set "VERSION=__VERSION__"
 
-if /i "%~1" EQU "/__inner" goto :do_install
+rem 参数：/__inner 为内部子进程标记；/SILENT 静默安装（完成后不自动启动程序）。
+rem 静默也可由环境变量 YANLIN_SILENT_INSTALL=1 指定（IExpress Setup 无法透传自定义参数）。
+if /i "%~1" EQU "/__inner" goto :inner_entry
+
+set "YANLIN_SILENT="
+if /i "%~1" EQU "/SILENT" set "YANLIN_SILENT=1"
+if /i "%~2" EQU "/SILENT" set "YANLIN_SILENT=1"
+if /i "%YANLIN_SILENT_INSTALL%" EQU "1" set "YANLIN_SILENT=1"
+set "INNERARG="
+if defined YANLIN_SILENT set "INNERARG= /SILENT"
 
 echo 正在安装 __APPNAME__ __VERSION__，请稍候...
 echo 日志：%LOG%
-cmd /c ""%~f0" /__inner" >> "%LOG%" 2>&1
+cmd /c ""%~f0" /__inner%INNERARG%" >> "%LOG%" 2>&1
 set "RC=%ERRORLEVEL%"
 if "%RC%" EQU "0" (
   echo 安装完成。
@@ -19,9 +28,17 @@ if "%RC%" EQU "0" (
 )
 endlocal & exit /b %RC%
 
+:inner_entry
+set "YANLIN_SILENT="
+if /i "%~2" EQU "/SILENT" set "YANLIN_SILENT=1"
+goto :do_install
+
 :do_install
 set "SRC=%~dp0"
+rem 目标目录优先取环境变量 YANLIN_INSTALL_DIR（支持中文+空格路径），否则回退默认位置。
 set "TARGET=%LOCALAPPDATA%\Programs\YanlinMatrix"
+if defined YANLIN_INSTALL_DIR set "TARGET=%YANLIN_INSTALL_DIR%"
+if "%TARGET:~-1%"=="\" set "TARGET=%TARGET:~0,-1%"
 set "RUNNER=%TARGET%\YanlinMatrix.exe"
 
 echo [1/7] 校验安装包完整性
@@ -105,7 +122,10 @@ if errorlevel 1 (
 )
 
 echo [7/7] 启动程序
+if defined YANLIN_SILENT goto :skip_autostart
 start "" "%RUNNER%"
+:skip_autostart
+if defined YANLIN_SILENT echo 静默模式：已跳过自动启动。
 exit /b 0
 
 :fail

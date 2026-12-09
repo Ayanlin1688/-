@@ -19,7 +19,7 @@ packaging/iexpress/
     install.cmd / uninstall.cmd / readme.txt
   installer.sed             运行时生成（GBK 编码）
 packaging/dist/
-  YanlinMatrix-Setup-<版本>.exe    最终产物
+  YanlinMatrix-Setup-<版本>-iexpress.exe    最终产物（备选形态，不与 Inno 主产物同名）
 ```
 
 ## 2. 构建
@@ -44,7 +44,7 @@ py -3.12 -X utf8 packaging/iexpress/build_iexpress.py
 [build] 版本源：core/version.py -> APP_VERSION=3.8.4
 [build] 洁净门禁通过：payload 源文件 379 个
 [build] payload SHA256：...
-[build] 产物：D:\bendihua\packaging\dist\YanlinMatrix-Setup-3.8.4.exe
+[build] 产物：D:\bendihua\packaging\dist\YanlinMatrix-Setup-3.8.4-iexpress.exe
 [build] 体积：... 字节
 [build] 产物 SHA256：...
 ```
@@ -80,6 +80,15 @@ py -3.12 -X utf8 packaging/iexpress/build_iexpress.py
 > 关键点：应用自身**不识别** `portable.flag`，只识别 `YANLIN_CONFIG_DIR`（见
 > `core/config_manager.py::default_config_path`），所以便携模式必须由 launcher 实现。
 
+补充开关：
+
+- `YANLIN_INSTALL_DIR=<绝对路径>` 可覆盖安装目录（支持中文与空格，末尾反斜杠会自动去掉）；
+  未设置时仍用 `%LOCALAPPDATA%\Programs\YanlinMatrix`。
+- `/SILENT` 参数或环境变量 `YANLIN_SILENT_INSTALL=1` 为静默安装：安装完成后不自动启动程序。
+  IExpress Setup 无法透传自定义参数，因此走环境变量通道。
+- 所有 .cmd / .sed 落盘统一 **CRLF**。LF-only 的中文 GBK 批次文件在 cp936 的 cmd.exe 上
+  会被错行解析（出现 `'ILENT' 不是内部或外部命令` 一类截断错误），`render()` 已做规范化。
+
 ## 5. 卸载行为（uninstall.cmd）
 
 - 询问「是否保留用户数据（%APPDATA%\Yanlin）？[Y/n]」，默认 Y 保留；
@@ -99,7 +108,7 @@ py -3.12 -X utf8 packaging/iexpress/build_iexpress.py
 ## 7. 验证
 
 ```bat
-certutil -hashfile packaging\dist\YanlinMatrix-Setup-3.8.4.exe SHA256
+certutil -hashfile packaging\dist\YanlinMatrix-Setup-3.8.4-iexpress.exe SHA256
 git status --short
 ```
 

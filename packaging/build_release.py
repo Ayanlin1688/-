@@ -127,7 +127,9 @@ def make_manifest(zip_path: Path) -> Path:
 
 
 def run_installer() -> None:
+    # Inno Setup 6 经 winget 安装时落在 per-user 路径（不是 Program Files），优先查找。
     candidates = [
+        Path(os.environ.get('LOCALAPPDATA', '')) / 'Programs' / 'Inno Setup 6' / 'ISCC.exe',
         Path(r'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'),
         Path(r'C:\Program Files\Inno Setup 6\ISCC.exe'),
     ]

@@ -15,6 +15,11 @@ AppPublisher=Yanlin
 DefaultDirName={autopf}\YanlinMatrix
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
+; 默认按当前用户安装，并允许在安装时选择「仅为我安装 / 为所有用户安装」。
+PrivilegesRequired=lowest
+PrivilegesRequiredOverridesAllowed=dialog
+; 始终显示「选择目标位置」页，允许用户自行指定安装目录。
+DisableDirPage=no
 Compression=lzma2
 SolidCompression=yes
 OutputDir=dist
@@ -33,7 +38,7 @@ LicenseFile=..\legal\eula.txt
 #endif
 
 [Languages]
-Name: "chinese"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
+Name: "chinese"; MessagesFile: "Languages\ChineseSimplified.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]

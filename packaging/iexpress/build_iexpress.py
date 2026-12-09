@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""构建 IExpress 自解压安装器（YanlinMatrix-Setup-<版本>.exe）。
+"""构建 IExpress 自解压安装器（YanlinMatrix-Setup-<版本>-iexpress.exe）。
 
 流程：读取 core/version.py 的唯一版本源 -> 洁净度门禁 -> PowerShell Compress-Archive
 生成 payload.zip -> 渲染 install.cmd / uninstall.cmd / readme.txt / hash.txt /
@@ -133,8 +133,11 @@ def render(template_name: str, mapping: dict[str, str], target: Path, encoding: 
     if leftovers:
         fail(f'{template_name} 存在未替换占位符：{", ".join(leftovers)}')
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(text.encode(encoding))
-    print(f'[build] 已生成 {target.name}（{encoding} 编码，{target.stat().st_size} 字节）')
+    # cmd.exe 对 UTF-8 模板渲染出的 LF-only 批次文件会错行解析（尤其中文 GBK 行），
+    # 落盘统一为 CRLF，否则 install.cmd / uninstall.cmd 在目标机无法执行。
+    payload = text.replace('\r\n', '\n').replace('\n', '\r\n').encode(encoding)
+    target.write_bytes(payload)
+    print(f'[build] 已生成 {target.name}（{encoding} 编码，CRLF，{target.stat().st_size} 字节）')
 
 
 def main() -> int:
@@ -148,7 +151,7 @@ def main() -> int:
     if not icon_source.is_file():
         fail(f'找不到图标：{icon_source}')
 
-    output_exe = DIST_DIR / f'YanlinMatrix-Setup-{version}.exe'
+    output_exe = DIST_DIR / f'YanlinMatrix-Setup-{version}-iexpress.exe'
     check_bundle_clean()
     PAYLOAD_DIR.mkdir(parents=True, exist_ok=True)
 

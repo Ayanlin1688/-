@@ -2,7 +2,7 @@ __APPNAME__ __VERSION__ 自解压安装器
 ========================================
 
 一、安装
-  1. 双击 YanlinMatrix-Setup-__VERSION__.exe，按提示完成解压与安装。
+  1. 双击 YanlinMatrix-Setup-__VERSION__-iexpress.exe，按提示完成解压与安装。
   2. 程序安装到：%LOCALAPPDATA%\Programs\YanlinMatrix（无需管理员权限）。
   3. 开始菜单会生成快捷方式「__APPNAME__」，安装完成后自动启动程序。
 
