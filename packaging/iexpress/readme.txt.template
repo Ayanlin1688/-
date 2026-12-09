@@ -1,0 +1,31 @@
+__APPNAME__ __VERSION__ 自解压安装器
+========================================
+
+一、安装
+  1. 双击 YanlinMatrix-Setup-__VERSION__.exe，按提示完成解压与安装。
+  2. 程序安装到：%LOCALAPPDATA%\Programs\YanlinMatrix（无需管理员权限）。
+  3. 开始菜单会生成快捷方式「__APPNAME__」，安装完成后自动启动程序。
+
+二、用户数据
+  默认用户数据位于 %APPDATA%\Yanlin，包含 config.json 与历史数据库；
+  覆盖安装不会删除这些数据，卸载时默认保留。
+
+三、便携模式（可选）
+  程序本身不识别 portable.flag，需要通过随安装目录生成的启动器生效：
+  1. 在 %LOCALAPPDATA%\Programs\YanlinMatrix 下新建空文件 portable.flag；
+  2. 双击同目录下的 YanlinMatrix-portable.cmd 启动。
+     该启动器每次运行都会检测 portable.flag，存在时设置
+     YANLIN_CONFIG_DIR=<安装目录>\data，用户数据改存安装目录 data 子目录。
+  3. 删除 portable.flag 后，用开始菜单快捷方式启动即回到默认模式。
+  注意：开始菜单快捷方式直接指向主程序，不进入便携模式，这是刻意设计。
+
+四、卸载
+  运行安装目录下的 uninstall.cmd，或在「设置 - 应用」中卸载。
+  默认保留用户数据；只有明确选择删除并二次确认后才会删除 %APPDATA%\Yanlin。
+  卸载会清理程序目录、开始菜单/桌面快捷方式与当前用户的卸载注册表项。
+
+五、校验
+  hash.txt 为 payload.zip 的 SHA256。安装器会在解压前校验，
+  校验失败说明文件损坏，请重新下载安装包。
+
+发布者：Yanlin | 版本：__VERSION__ | 未签名（首次运行可能触发 SmartScreen 提示）

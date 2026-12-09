@@ -52,16 +52,21 @@
 
 ## 五、内测包产物
 
-| 项 | 值 |
-|---|---|
-| 文件 | `packaging/dist/YanlinMatrix-v3.8.4-win64-portable.zip` |
-| 大小 | 103,869,049 字节（99.06 MiB） |
-| SHA256 | `2c87b40388eb309f417c25161c87a72ee622ffb20be553257597fbdc2307979d` |
-| clean 检查 | 目录/ZIP 各 379 文件，禁止分发命中 0 项 ✅ |
-| 签名 | 未配置 `YANLIN_SIGN_COMMAND`，跳过（见 R4） |
+| 产物 | 大小 | SHA256 |
+|---|---|---|
+| `packaging/dist/YanlinMatrix-Setup-3.8.4.exe`（IExpress 自解压安装器） | 103,461,888 B（98.67 MiB） | `becfc7f482f16df1576d3e8186ae73b752ca9872054538c129ade8cf16fdd809` |
+| `packaging/dist/YanlinMatrix-v3.8.4-win64-portable.zip`（免安装便携包） | 103,869,049 B（99.06 MiB） | `2c87b40388eb309f417c25161c87a72ee622ffb20be553257597fbdc2307979d` |
 
-zip 与 `update-manifest.json` 均在 `.gitignore`，不入库。
-校验：`certutil -hashfile <zip> SHA256` 应与上表一致。
+校验：`certutil -hashfile <文件> SHA256` 应与上表一致。
+两个产物与 `update-manifest.json` 均在 `.gitignore`，不入库。
+
+**两种使用方式**：
+- **安装器**：双击 Setup → 解压 → 自动装到 `%LOCALAPPDATA%\Programs\YanlinMatrix`（免 UAC），开始菜单/卸载项齐备，支持覆盖升级；
+- **便携**：解压 zip 到任意目录（含 U 盘），在目录放 `portable.flag` 后用 `YanlinMatrix-portable.cmd` 启动，配置写入同目录 `data\`，不污染 `%APPDATA%`。
+
+**未签名**：`YANLIN_SIGN_COMMAND` 未配置，Setup exe / zip 内 exe 均未签名，Windows SmartScreen 会提示「未知发布者」——内测请自行加信任，正式发布前须配置签名证书。
+**Win11 待补**：真机冒烟（界面缩放 / 断点 / 玻璃三项）尚未在 Win11 验证。
+**卸载保留数据**：卸载默认保留 `%APPDATA%\Yanlin`（用户配置与历史记录）；选「否」并二次确认才删除。
 
 ## 六、正式发布前待办
 

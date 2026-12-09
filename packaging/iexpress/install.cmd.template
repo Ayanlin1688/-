@@ -1,0 +1,114 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+rem __APPNAME__ v__VERSION__ 安装脚本。由 build_iexpress.py 渲染为 GBK 编码后随包分发。
+rem 整段安装过程在子进程的 stdout/stderr 全部写入 %TEMP%\YanlinSetup.log。
+set "LOG=%TEMP%\YanlinSetup.log"
+set "APPNAME=__APPNAME__"
+set "VERSION=__VERSION__"
+
+if /i "%~1" EQU "/__inner" goto :do_install
+
+echo 正在安装 __APPNAME__ __VERSION__，请稍候...
+echo 日志：%LOG%
+cmd /c ""%~f0" /__inner" >> "%LOG%" 2>&1
+set "RC=%ERRORLEVEL%"
+if "%RC%" EQU "0" (
+  echo 安装完成。
+) else (
+  echo 安装失败，详情见 %LOG%
+)
+endlocal & exit /b %RC%
+
+:do_install
+set "SRC=%~dp0"
+set "TARGET=%LOCALAPPDATA%\Programs\YanlinMatrix"
+set "RUNNER=%TARGET%\YanlinMatrix.exe"
+
+echo [1/7] 校验安装包完整性
+set "ACTUAL="
+for /f "usebackq skip=1 tokens=*" %%H in (`certutil -hashfile "%SRC%payload.zip" SHA256 2^>nul`) do if not defined ACTUAL set "ACTUAL=%%H"
+set "ACTUAL=%ACTUAL: =%"
+set "EXPECTED="
+set /p EXPECTED=<"%SRC%hash.txt"
+set "EXPECTED=%EXPECTED: =%"
+if /i not "%ACTUAL%"=="%EXPECTED%" (
+  set "ERR=安装包校验失败，文件可能损坏"
+  set "RC=2"
+  goto :fail
+)
+
+echo [2/7] 检查程序是否仍在运行
+taskkill /IM YanlinMatrix.exe /F >nul 2>&1
+set "STILL="
+for /f "tokens=1" %%P in ('tasklist /FI "IMAGENAME eq YanlinMatrix.exe" /NH 2^>nul') do if /i "%%P"=="YanlinMatrix.exe" set "STILL=1"
+if defined STILL (
+  set "ERR=请先退出程序，再运行安装"
+  set "RC=3"
+  goto :fail
+)
+
+echo [3/7] 解压程序文件到 "%TARGET%"
+if not exist "%TARGET%" mkdir "%TARGET%" >nul 2>&1
+if not exist "%TARGET%" (
+  set "ERR=无法创建安装目录"
+  set "RC=4"
+  goto :fail
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%SRC%payload.zip' -DestinationPath '%TARGET%' -Force -ErrorAction Stop"
+if errorlevel 1 (
+  set "ERR=解压程序文件失败"
+  set "RC=5"
+  goto :fail
+)
+if not exist "%RUNNER%" (
+  set "ERR=解压后未找到主程序"
+  set "RC=6"
+  goto :fail
+)
+
+echo [4/7] 生成便携模式启动器
+copy /Y "%SRC%uninstall.cmd" "%TARGET%\uninstall.cmd" >nul
+if errorlevel 1 (
+  set "ERR=复制卸载脚本失败"
+  set "RC=7"
+  goto :fail
+)
+copy /Y "%SRC%readme.txt" "%TARGET%\readme.txt" >nul
+> "%TARGET%\YanlinMatrix-portable.cmd" echo @echo off
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo setlocal
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo set "CFG=%%~dp0data"
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo if exist "%%~dp0portable.flag" ^(
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo if not exist "%%CFG%%" mkdir "%%CFG%%"
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo set "YANLIN_CONFIG_DIR=%%CFG%%"
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo ^)
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo start "" "%%~dp0YanlinMatrix.exe" %%*
+>> "%TARGET%\YanlinMatrix-portable.cmd" echo endlocal
+if exist "%TARGET%\portable.flag" (
+  if not exist "%TARGET%\data" mkdir "%TARGET%\data" >nul 2>&1
+  echo 检测到 portable.flag，可用 YanlinMatrix-portable.cmd 以 portable 模式启动。
+)
+
+echo [5/7] 创建开始菜单快捷方式
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=New-Object -ComObject WScript.Shell;$p=[Environment]::GetFolderPath('Programs');$f=Join-Path -Path $p -ChildPath '__APPNAME__.lnk';$l=$s.CreateShortcut($f);$l.TargetPath='%TARGET%\YanlinMatrix.exe';$l.WorkingDirectory='%TARGET%';$l.IconLocation='%TARGET%\_internal\assets\app.ico';$l.Save()"
+if errorlevel 1 (
+  set "ERR=创建开始菜单快捷方式失败"
+  set "RC=8"
+  goto :fail
+)
+
+echo [6/7] 写入卸载信息（HKCU，无需管理员权限）
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference='Stop';$k='HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YanlinMatrix';$t='%TARGET%';New-Item -Path $k -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name DisplayName -Value '__APPNAME__' -PropertyType String -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name DisplayVersion -Value '__VERSION__' -PropertyType String -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name Publisher -Value 'Yanlin' -PropertyType String -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name InstallLocation -Value $t -PropertyType String -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name DisplayIcon -Value ($t+'\_internal\assets\app.ico') -PropertyType String -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name UninstallString -Value ([char]34+$t+'\uninstall.cmd'+[char]34) -PropertyType String -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null;New-ItemProperty -LiteralPath $k -Name NoRepair -Value 1 -PropertyType DWord -Force | Out-Null"
+if errorlevel 1 (
+  set "ERR=写入卸载信息失败"
+  set "RC=9"
+  goto :fail
+)
+
+echo [7/7] 启动程序
+start "" "%RUNNER%"
+exit /b 0
+
+:fail
+echo %ERR%
+echo 安装失败，详情见 %LOG%
+exit /b %RC%

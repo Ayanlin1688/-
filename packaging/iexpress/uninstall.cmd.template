@@ -1,0 +1,43 @@
+@echo off
+setlocal EnableExtensions DisableDelayedExpansion
+rem __APPNAME__ v__VERSION__ 卸载脚本。由 build_iexpress.py 渲染为 GBK 编码后随包分发。
+rem 询问必须在控制台进程完成（不重定向 stdin/stdout），因此卸载脚本不做整段日志重定向。
+set "TARGET=%LOCALAPPDATA%\Programs\YanlinMatrix"
+set "USERDATA=%APPDATA%\Yanlin"
+set "LNKNAME=__APPNAME__.lnk"
+
+echo 正在卸载 __APPNAME__ __VERSION__...
+taskkill /IM YanlinMatrix.exe /F >nul 2>&1
+timeout /t 2 /nobreak >nul 2>&1
+
+echo 是否保留用户数据（%APPDATA%\Yanlin）？[Y/n]
+set "KEEP=Y"
+set /p "KEEP="
+if /i "%KEEP%"=="n" goto :ask_delete
+echo 保留用户数据：%USERDATA%
+goto :cleanup
+
+:ask_delete
+echo 再次确认：输入 Y 将删除 %USERDATA%，其它任意键保留。
+set "CONFIRM="
+set /p "CONFIRM="
+if /i not "%CONFIRM%"=="Y" (
+  echo 已取消删除用户数据。
+  goto :cleanup
+)
+if exist "%USERDATA%" rmdir /s /q "%USERDATA%"
+if exist "%USERDATA%" (
+  echo 警告：用户数据删除失败，请手动删除 %USERDATA%
+) else (
+  echo 已删除用户数据：%USERDATA%
+)
+
+:cleanup
+echo 清理程序目录与快捷方式...
+if exist "%TARGET%" rmdir /s /q "%TARGET%"
+if exist "%TARGET%" echo 警告：程序目录删除失败，请手动删除 %TARGET%
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$p=[Environment]::GetFolderPath('Programs');$f=Join-Path -Path $p -ChildPath '__APPNAME__.lnk';Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue;$d=[Environment]::GetFolderPath('Desktop');$g=Join-Path -Path $d -ChildPath '__APPNAME__.lnk';Remove-Item -LiteralPath $g -Force -ErrorAction SilentlyContinue;Remove-Item -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\YanlinMatrix' -Recurse -Force -ErrorAction SilentlyContinue"
+echo 卸载完成。
+endlocal
+exit /b 0

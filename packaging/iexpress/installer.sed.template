@@ -1,0 +1,36 @@
+[Version]
+Class=IEXPRESS
+SEDVersion=3
+[Options]
+PackagePurpose=InstallApp
+ShowInstallProgramWindow=1
+HideExtractAnimation=0
+UseLongFileName=1
+InsideCompressed=1
+CAB_FixedSize=0
+CAB_ResvCodeSigning=0
+RebootMode=N
+InstallPrompt=
+DisplayLicense=
+FinishMessage=
+TargetName=__TARGET_EXE__
+FriendlyName=__APPNAME__ __VERSION__ 安装程序
+AppLaunched=cmd.exe /c install.cmd
+PostInstallCmd=<None>
+AdminQuietInstCmd=cmd.exe /c install.cmd
+UserQuietInstCmd=cmd.exe /c install.cmd
+SourceFiles=SourceFiles
+[Strings]
+FILE0="payload.zip"
+FILE1="install.cmd"
+FILE2="uninstall.cmd"
+FILE3="readme.txt"
+FILE4="hash.txt"
+[SourceFiles]
+SourceFiles0=__SOURCE_DIR__
+[SourceFiles0]
+%FILE0%=
+%FILE1%=
+%FILE2%=
+%FILE3%=
+%FILE4%=
