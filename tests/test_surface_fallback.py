@@ -1,17 +1,18 @@
 """D6 护栏：glass=False 不透明兜底必须用「实底」而不是 surface tint。
 
 背景：`8f97932` 的 R10 Reduce Transparency 兜底把 ``THEME['surface']`` 的 RGB
-直接当不透明填充（alpha 抬到 255）。但 midnight / graphite / nebula / abyss /
-dusk 这 5 套玻璃皮肤的 surface 只是白色叠层 tint（alpha 8–13），于是默认配置
-（``appearance.blur = False``）下整片内容区变成 #FAFAFF，而 text1 仍是 #F2F3F8——
-设置页标题、主题卡标题全部看不见。U4-1 的强调色四球把这条路径变成「一次点击可达」
-（靛蓝 / 星云紫 / 青绿三球都会踩中）。
+直接当不透明填充（alpha 抬到 255）。v3.8.3 起主题收敛为 dark / light 两档，
+两档 surface alpha 均 ≥ 200，已不存在旧版低 alpha 玻璃皮肤；但
+``opaque_surface_rgb()`` 的 tint 分支仍必须保留，
+否则未来新增皮肤或 Reduce Transparency 路径会再次把内容区刷白。因此本文件
+用一个**合成探针皮肤**（dark 基底 + 白色 surface tint alpha=12）覆盖该分支，
+保证 glass=False 兜底逻辑不失去测试。
 
-修复口径：新增 ``materials.opaque_surface_rgb()``——alpha ≥ 200 的实底皮肤原样
-返回 RGB（dark / mist / light 等像素零变化），tint 皮肤改走与 ``_card_bg_rgb()``
-同源的合成色（bg2 上叠 surface）。本文件锁死三件事：
+修复口径：``materials.opaque_surface_rgb()``——alpha ≥ 200 的实底皮肤原样返回
+RGB（dark / light 像素零变化），tint 皮肤改走与 ``_card_bg_rgb()`` 同源的合成色
+（bg2 上叠 surface）。本文件锁死三件事：
 1. 实底皮肤回退路径与旧行为逐位一致（零视觉回归）；
-2. 10 套皮肤的兜底底色都够暗/够亮，与正文色的对比度 ≥ 4.5:1（正文不会消失）；
+2. dark / light 两档的兜底底色都够暗/够亮，与正文色的对比度 ≥ 4.5:1（正文不会消失）；
 3. GlassSurface 与设置侧栏两条绘制路径都改用了这个 token。
 """
 import os
@@ -60,21 +61,40 @@ class SurfaceFallbackTests(unittest.TestCase):
                              tuple(int(v) for v in theme['surface'][:3]),
                              '%s 的实底回退不能改色' % theme_id)
 
-    # --- 2 tint 皮肤必须保住明暗极性 ----------------------------------
-    def test_tint_skins_fallback_keeps_theme_polarity(self):
-        tint_skins = [t for t in THEME_ORDER if THEMES[t]['surface'][3] < TINT_THRESHOLD]
-        self.assertTrue(tint_skins, '应存在 tint 皮肤，否则本用例失效')
-        for theme_id in tint_skins:
+    # --- 2 兜底必须保住明暗极性（含合成 tint 探针） --------------------
+    def test_fallback_keeps_theme_polarity(self):
+        for theme_id in THEME_ORDER:
             materials.apply_theme_tokens(theme_id)
             rgb = materials.opaque_surface_rgb()
             level = _rgb_luminance(rgb)
             if THEMES[theme_id]['light']:
-                # mist/sand/aurora：surface 是白色 tint，实底应是浅色但不是纯白
+                # 浅色实底皮肤：兜底应保持浅色，不能发黑。
                 self.assertGreater(level, 0.55, '%s 兜底应保持浅色，实测 %s' % (theme_id, rgb))
             else:
                 self.assertLess(level, 0.15, '%s 兜底应为深色，实测 %s' % (theme_id, rgb))
 
-    # --- 3 正文对比度：10 套皮肤全部 ≥ 4.5:1 ---------------------------
+        # v3.8.3 已无低 alpha 皮肤，用合成探针覆盖 tint 分支：dark 基底 +
+        # 白色 surface tint(alpha=12)。opaque_surface_rgb() 必须把白色 tint
+        # 合成成深色实底，而不是直接把 (255,255,255) 抬到 alpha=255。
+        #
+        # 路径说明：把 probe 注册进 palettes.THEMES 后 resolve() 认可，但
+        # apply_theme_tokens() 会在 _apply_accent_override() 访问
+        # materials._BASE_ACCENT 时 KeyError（该表导入时只覆盖原生主题）。
+        # 因此按任务书允许的兜底路径：临时覆写 materials.THEME 直接调用
+        # opaque_surface_rgb()；tearDown 已恢复 THEME / THEME_ID / LIGHT_MODE。
+        probe = dict(THEMES['dark'])
+        probe['surface'] = (255, 255, 255, 12)
+        probe['id'] = '__tint_probe__'
+        original_theme = materials.THEME
+        materials.THEME = probe
+        self.addCleanup(setattr, materials, 'THEME', original_theme)
+        rgb = materials.opaque_surface_rgb()
+        self.assertNotEqual(rgb, (255, 255, 255),
+                            '白色 tint 不能直接当不透明填充：%s' % (rgb,))
+        self.assertLess(_rgb_luminance(rgb), 0.15,
+                        '白色 tint 必须合成成深色实底，实测 %s' % (rgb,))
+
+    # --- 3 正文对比度：dark / light 两档均 ≥ 4.5:1 ---------------------
     def test_body_text_stays_readable_on_fallback(self):
         def hex_rgb(value):
             return tuple(int(value[i:i + 2], 16) for i in (1, 3, 5))

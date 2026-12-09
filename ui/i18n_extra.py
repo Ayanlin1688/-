@@ -17,6 +17,8 @@ _EXTRA = {
     '浅色 · 默认': 'Light · Default',
     '柔和浅灰白底，适合明亮环境': 'Soft grey-white background for bright environments',
     '深色': 'Dark',
+    '浅色': 'Light',
+    '本组仅一项，无需折叠': 'Single item in this group, nothing to collapse',
     '深海军蓝底，专注夜间创作': 'Deep navy background for focused night creation',
     '跟随系统': 'Follow System',
     '自动匹配操作系统外观': 'Automatically match the operating system appearance',

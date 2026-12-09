@@ -69,7 +69,9 @@ def relative_luminance(rgb):
 
 
 def lightness_star(rgb):
-    return 116 * (max(relative_luminance(rgb), 0.0) ** (1.0 / 3.0)) - 16
+    """CIELAB 明度 L*：暗部走线性段，避免近黑区把 ΔL 高估成「假通过」。"""
+    y = max(relative_luminance(rgb), 0.0)
+    return 903.3 * y if y <= 0.008856 else 116 * (y ** (1.0 / 3.0)) - 16
 
 
 def color_distance(first, second):
@@ -153,7 +155,7 @@ class SettingsOverviewTests(_QtCase):
             self.assertEqual(tile.minimumHeight(), px(150))
             self.assertGreaterEqual(tile.height(), px(150))
         self.assertEqual(sorted(settings.accent_orbs),
-                         ['abyss', 'light', 'midnight', 'nebula'])
+                         ['blue', 'indigo', 'purple', 'teal'])
         for key, orb in settings.accent_orbs.items():
             self.assertIsInstance(orb, AccentOrb, '%s 强调色必须是自绘 AccentOrb' % key)
             self.assertEqual(orb.size(), QSize(px(52), px(74)))
@@ -180,7 +182,7 @@ class SettingsOverviewTests(_QtCase):
         self.assertEqual(row.spacing(), px(12), '球间布局间距必须是 12px')
         self.assertEqual(row.contentsMargins().left(), 0)
         orbs = [settings.accent_orbs[key]
-                for key in ('light', 'midnight', 'nebula', 'abyss')]
+                for key in ('blue', 'indigo', 'purple', 'teal')]
         card = orbs[0].parentWidget()
         margin = card.body.contentsMargins().left()
 
@@ -222,34 +224,64 @@ class SettingsOverviewTests(_QtCase):
             '窄窗下末球被卡片右边界裁切：右沿 %d / 卡宽 %d' % (right, card.width()))
 
     def test_u4_1_accent_orb_selection_resolves_auto_theme(self):
-        """U6 复核：配置 auto 时强调色球必须先 resolve 再比对选中态。
+        """V11/U6：主题卡按 raw theme 选中；强调色球按色值选中，与主题 id 脱钩。
 
-        修复前直接把配置字面值（'auto'）与皮肤 id（light/midnight/…）比较，
-        四球永远全不选中，工单要求的「外环 + 勾角标」在实拍里根本看不到。
+        v3.8.3 后「主题」与「强调色」彻底分离：主题只有 dark/light/auto，
+        强调色由 appearance.accent 覆盖色决定；旧主题 id → (明暗, 强调色) 的
+        语义迁移由 ``core/config_manager.py`` 的 r13 迁移承担，本用例只锁 UI 选中态。
         """
         from ui import palettes
         settings = self.settings
         config = self.config
 
+        def selected_theme():
+            return [key for key, tile in settings.theme_tiles.items() if tile.is_selected()]
+
+        def selected_orbs():
+            return [key for key, orb in settings.accent_orbs.items() if orb.is_selected()]
+
+        def restore():
+            materials.set_accent_override(None)
+            config.config.setdefault('appearance', {})['accent'] = ''
+            apply_ui_mode('dark')
+
+        self.addCleanup(restore)
+
+        # 1) auto 必须选中「跟随系统」卡；auto 解析出的明暗只影响主题，不影响 accent。
         config.config.setdefault('appearance', {})['theme'] = 'auto'
         settings._sync_overview_state()
-        resolved = palettes.resolve('auto')
-        selected = [key for key, orb in settings.accent_orbs.items() if orb.is_selected()]
-        self.assertEqual(selected, [resolved],
-                         'auto 必须 resolve 成 %s 并只选中该球，实际 %s' % (resolved, selected))
-        self.assertTrue(settings.theme_tiles['auto'].is_selected(), '跟随系统卡必须选中')
+        self.assertEqual(selected_theme(), ['auto'], 'auto 必须只选中跟随系统卡')
 
-        for raw in ('light', 'dark', 'midnight', 'nebula', 'abyss', 'mist'):
-            config.config.setdefault('appearance', {})['theme'] = raw
+        # 2) 显式 dark / light：对应主题卡选中，auto 卡取消。
+        for mode in ('dark', 'light'):
+            config.config.setdefault('appearance', {})['theme'] = mode
             settings._sync_overview_state()
-            picked = [key for key, orb in settings.accent_orbs.items() if orb.is_selected()]
-            if raw in settings.accent_orbs:
-                self.assertEqual(picked, [raw], '%s 应选中对应球，实际 %s' % (raw, picked))
-            else:
-                self.assertEqual(picked, [], '%s 不在四色预设内，不应有球被选中' % raw)
-            mode = 'light' if palettes.THEMES[raw]['light'] else 'dark'
-            self.assertTrue(settings.theme_tiles[mode].is_selected(),
-                            '%s 应归到 %s 主题卡' % (raw, mode))
+            self.assertEqual(selected_theme(), [mode], '%s 必须只选中对应主题卡' % mode)
+            self.assertFalse(settings.theme_tiles['auto'].is_selected(),
+                             '%s 下跟随系统卡不得选中' % mode)
+
+        # 3) 四个强调色球：点选后只选中自己，materials token 同步到球色。
+        for key, orb in settings.accent_orbs.items():
+            settings._set_accent_theme(key)
+            self.assertEqual(selected_orbs(), [key],
+                             '%s 应只选中对应球，实际 %s' % (key, selected_orbs()))
+            self.assertEqual(materials.accent_color().upper(), orb.color.upper(),
+                             '%s 的 token 强调色未同步：%s vs %s'
+                             % (key, materials.accent_color(), orb.color))
+
+        # 4) 默认态：dark 原生 accent #7893C4 不在四预设内 → 无球选中；
+        #    light 原生 accent #2563EB = blue → 只选中经典蓝。
+        materials.set_accent_override(None)
+        apply_ui_mode('dark')
+        settings._sync_overview_state()
+        self.assertEqual(selected_orbs(), [], 'dark 默认 accent 不应命中四预设')
+        materials.set_accent_override(None)
+        apply_ui_mode('light')
+        settings._sync_overview_state()
+        self.assertEqual(selected_orbs(), ['blue'], 'light 默认 accent 应选中经典蓝')
+
+        # 5) 旧 id 回落：r13 迁移负责语义转换；resolve 只保证未知值不炸。
+        self.assertEqual(palettes.resolve('midnight'), 'light')
 
     def test_u4_1_titles_and_captions_are_visible_pixels_in_both_themes(self):
         """V11 核心判据：深色下标题/说明必须真的画出可读像素（容差 ≤ 26）。"""
@@ -336,8 +368,8 @@ class StatCardFillTests(_QtCase):
         # = 6.36（bg2 仅 2.18，故不取 bg2）；卡片实际位于渐变 t≈0.18，
         # 该处插值背景 ΔL≈4.93（alpha 235 合成后 4.48），仍 ≥4。
         # 注意：bg1 基准只是「卡片锚定顶部」的代理，不保证渐变下半部；
-        # 卡片下移/页面变矮需复测。另本文件 lightness_star 缺暗部线性段，
-        # 现算 7.43 偏高；公式修正（与 test_u2_layout_fixes 同改）归 T4。
+        # 卡片下移/页面变矮需复测。lightness_star 已补 CIE 暗部线性段，
+        # 本用例实测 ΔL=6.36，阈值 ≥4 不变。
         background = hex_rgb(palette['bg1'])
         for index, card in enumerate(self.page.summary.stat_cards):
             tint = card._tint

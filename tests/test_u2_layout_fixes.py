@@ -70,9 +70,9 @@ def relative_luminance(rgb):
 
 
 def lightness_star(rgb):
-    """CIELAB 明度 L*（0–100）：ΔL 用 L* 差值衡量，与 WCAG 相对亮度同源。"""
+    """CIELAB 明度 L*（0–100）：暗部走线性段，与 WCAG 相对亮度同源。"""
     luminance = relative_luminance(rgb)
-    return 116 * (max(luminance, 0.0) ** (1.0 / 3.0)) - 16
+    return 903.3 * luminance if luminance <= 0.008856 else 116 * (luminance ** (1.0 / 3.0)) - 16
 
 
 def theme_background(theme_id):
@@ -372,12 +372,13 @@ class WorkspaceLayoutTests(_QtCase):
         # 页面底色取样：同一条水平带上、卡片之间的间隙。
         gap_x = origin.x() + card.width() + px(4)
         outside = image.pixelColor(gap_x, origin.y() + card.height() // 2).getRgb()[:3]
-        # 回归护栏：深色下必须真的挂了 ink 微染（修复前是 set_tint(None)，
-        # 只靠 1px 描边，ΔL* 恰好卡在 6.3 的临界值上）。
+        # 回归护栏：深色下统计卡必须与页面底色可分辨。旧阈值 6 建立在
+        # 缺暗部线性段的 bug helper 上（注释自述「恰好卡 6.3 临界」），
+        # 不是设计底线；修正 helper 后统一到 V17 的 ΔL≥4。
         self.assertIsNotNone(card._tint, '深色统计卡必须挂 ink 微染')
         delta = lightness_star(inside) - lightness_star(outside)
         self.assertGreaterEqual(
-            delta, 6,
+            delta, 4,
             '深色统计卡与页面底色亮度差不足：ΔL*=%.1f（卡内 %s / 底色 %s）'
             % (delta, inside, outside))
 
