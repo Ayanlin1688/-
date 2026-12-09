@@ -66,9 +66,12 @@ class EcommerceSingleLayoutTests(unittest.TestCase):
             self.assertTrue(scroll.isVisible())
             self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
             self.assertLessEqual(scroll.widget().width(), scroll.viewport().width())
-            rect = self.mapped_rect(scroll)
+            # R1 内容栅格把宿主收进 1120 并居中：坐标基准也要换成宿主，
+            # 否则 rect.right() 含居中偏移、右边却拿不含偏移的 host.width() 比较。
+            host = self.page.single_columns_host
+            rect = QRect(scroll.mapTo(host, QPoint()), scroll.size())
             self.assertGreaterEqual(rect.left(), 0)
-            self.assertLess(rect.right(), self.page.single_columns_host.width())
+            self.assertLessEqual(rect.right(), host.width())
         self.assertEqual(self.page.single_columns_scroll.horizontalScrollBar().maximum(), 0)
         self.assertEqual({s for s in self.page.single_view.findChildren(QScrollArea)
                           if s.window() is self.page.window()},

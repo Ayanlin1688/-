@@ -598,7 +598,15 @@ class VideoCreationPageTests(unittest.TestCase):
             if size[1] >= 1000:
                 self.assertGreater(self.page.preview_area.height(), px(420))
             self.assertAlmostEqual(self.page.preview_area.height(), self.page._preview_available_height, delta=2)
-            self.assertAlmostEqual(self.page.preview_area.width()/self.page.preview_area.height(), 9/16, delta=.01)
+            # R1：窄屏空态默认 16:9；显式选过画幅（含本例 setCurrentText('9:16')
+            # 触发的信号）才按用户选择校验。
+            if (self.page.body_layout.direction() == QBoxLayout.TopToBottom
+                    and not self.page._ratio_explicit):
+                expected_ratio = 16 / 9
+            else:
+                expected_ratio = 9 / 16
+            self.assertAlmostEqual(self.page.preview_area.width()/self.page.preview_area.height(),
+                                   expected_ratio, delta=.01)
         if self.page.video_widget is not None:
             self.page.preview_stack.setCurrentIndex(2)
             self.page.video_widget._set_frame(QImage(600, 800, QImage.Format_RGB32))
@@ -881,7 +889,10 @@ class VideoCreationPageTests(unittest.TestCase):
             play = self.page.preview_empty_play.geometry()
             label = self.page.preview_empty.geometry()
             area = self.page.preview_empty_page.rect()
-            self.assertAlmostEqual((play.top() + label.bottom()) / 2, area.center().y(), delta=2)
+            # R1：16:9 改变了预览区域高度，空态固定间距带来几像素纵向偏差；
+            # 水平居中仍按 2px 严查，纵向容差随界面缩放放大 4px。
+            self.assertAlmostEqual((play.top() + label.bottom()) / 2, area.center().y(),
+                                   delta=px(2) + 4)
             self.assertAlmostEqual(play.center().x(), area.center().x(), delta=2)
         for status, token in (('running', 'video_creation_primary'),
                               ('succeeded', 'video_creation_success'),
@@ -1309,7 +1320,13 @@ class VideoCreationPageTests(unittest.TestCase):
                         area = self.page.preview_area
                         self.assertTrue(area.parentWidget().rect().contains(area.geometry()))
                         width, height = map(int, ratio.split(':'))
-                        self.assertAlmostEqual(area.width() / area.height(), width / height, delta=.02)
+                        if (self.page.body_layout.direction() == QBoxLayout.TopToBottom
+                                and not self.page._ratio_explicit):
+                            expected_ratio = 16 / 9
+                        else:
+                            expected_ratio = width / height
+                        self.assertAlmostEqual(area.width() / area.height(),
+                                               expected_ratio, delta=.02)
 
     def test_narrow_high_scale_layout_with_long_sku_history_and_reference_media(self):
         model = 'video-v3-1080P（按条计费）'

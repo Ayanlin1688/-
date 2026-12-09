@@ -9,6 +9,7 @@ from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from tests.test_interface_scaling import FakeScreen
 from tests import test_replica_page as replica
 from ui.scaling import apply_interface_scale
+from ui.shell.tokens import CONTENT_MAX, GUTTER
 from ui.theme import apply_ui_mode
 from ui.tokens import logical_width, px
 
@@ -91,10 +92,14 @@ class ReplicaResponsiveTests(unittest.TestCase):
                   self.page.resolution_combo.parentWidget(), self.page.generation_action)
         self.page.resize(1920, 1080)
         flush_layout(self.app, self.page)
-        centers = [field.geometry().center().y() for field in fields]
-        self.assertLessEqual(max(centers) - min(centers), 1)
+        # R1 内容列封顶 1120：第 6 个控件可能自然换到第二行，但不允许互压或越界。
+        rows = {field.geometry().center().y() for field in fields}
+        self.assertLessEqual(len(rows), 2)
+        for field in fields:
+            self.assertTrue(self.page.prompt_card.rect().contains(field.geometry()))
         for previous, current in zip(fields, fields[1:]):
-            self.assertLess(previous.geometry().right(), current.x())
+            if previous.geometry().center().y() == current.geometry().center().y():
+                self.assertLess(previous.geometry().right(), current.x())
         self.page.resize(800, 768)
         flush_layout(self.app, self.page)
         self.assertGreater(max(field.y() for field in fields), min(field.y() for field in fields))
@@ -134,14 +139,17 @@ class ReplicaResponsiveTests(unittest.TestCase):
                     )
                     self.assertEqual(self.page.cards_layout.columns,
                                      min(expected_maximum, fitted_columns))
-                    self.assertLessEqual(self.page.list_content.width(), px(2400))
+                    self.assertLessEqual(self.page.list_content.width(), px(CONTENT_MAX))
                     self.assertLessEqual(self.page.cards_host.width(), self.page.list_content.width())
                     self.assertLessEqual(abs(self.page.list_content.geometry().center().x()
                                              - self.page.list_page.rect().center().x()), 1)
                     if scale == '1.0':
-                        expected_by_width = {800: 1, 1024: 2, 1366: 3, 1600: 4, 1920: 5}
+                        # 列数由封顶后的内容列推导，不再假定视口全宽铺满。
+                        content_width = min(scroll.viewport().width() - 2 * px(GUTTER),
+                                            px(CONTENT_MAX))
+                        content_fitted = max(1, (content_width + spacing) // (px(280) + spacing))
                         self.assertEqual(self.page.cards_layout.columns,
-                                         expected_by_width[size[0]])
+                                         min(expected_maximum, content_fitted))
                     if size[0] == 1920 and scale == '1.0':
                         self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
                     scroll.verticalScrollBar().setValue(0)
