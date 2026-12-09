@@ -36,6 +36,21 @@ def is_interactive(widget):
     return isinstance(widget, QAbstractButton) or widget.__class__.__name__ in INTERACTIVE_CLASSES[1:]
 
 
+def effective_hotzone(widget):
+    """有效热区 = 宿主矩形：向上找第一个不小于 28×28 的祖先。
+
+    qfluentwidgets 的指示器 / 滚动条箭头自身只有 10×10～42×22，指针事件由外层
+    宿主（``SwitchButton`` 整行、``ScrollBarGroove``）接收，所以豁免要看宿主是否
+    达到 28×28，而不是只看类名。找不到合格宿主时返回 ``None``，由调用方判失败。
+    """
+    host = widget.parentWidget()
+    while host is not None:
+        if host.width() >= px(28) and host.height() >= px(28):
+            return host
+        host = host.parentWidget()
+    return None
+
+
 class U8A11yTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -84,6 +99,7 @@ class U8A11yTests(unittest.TestCase):
     def test_interactive_hotzones_at_least_28(self):
         waived = []
         too_small = []
+        no_host = []
         roots = [self.window]
         dialogs = [DeleteHistoryDialog([], {}, self.window),
                    PlatformPreviewDialog(self.window, {'platforms': [], 'manifest': {'items': []}})]
@@ -101,10 +117,23 @@ class U8A11yTests(unittest.TestCase):
                 if widget.width() >= px(28) and widget.height() >= px(28):
                     continue
                 if widget.__class__.__name__ in WAIVE:
-                    waived.append((widget.__class__.__name__, widget.width(), widget.height()))
+                    # V21 / T6.3：豁免的判据不是「类名在名单里」就放行，而是
+                    # **有效热区 = 宿主矩形**——库内部件（指示器、滚动条箭头）
+                    # 的视觉尺寸可以小于 28，但它必须落在一个 ≥28×28 的宿主里，
+                    # 指针事件由该宿主接收。找不到这样的宿主就不许豁免。
+                    # 详见 docs/review/waivers-hotzone-20261209.md。
+                    host = effective_hotzone(widget)
+                    if host is None:
+                        no_host.append((widget.__class__.__name__,
+                                        widget.width(), widget.height()))
+                    else:
+                        waived.append((widget.__class__.__name__,
+                                       widget.width(), widget.height(),
+                                       host.__class__.__name__, host.width(), host.height()))
                 else:
                     too_small.append((widget.__class__.__name__, widget.width(), widget.height()))
         self.assertEqual(too_small, [], too_small[:10])
+        self.assertEqual(no_host, [], '豁免件缺少 ≥28×28 宿主：%s' % no_host[:10])
         self.assertGreaterEqual(len(waived), 4, waived)  # SwitchButton + Indicator + 2 ArrowButton
         for dialog in dialogs:
             dialog.close()

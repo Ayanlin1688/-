@@ -15,6 +15,8 @@ from PyQt5.QtCore import Qt, QRect, QRectF, QSize, QPoint, QEasingCurve, QProper
 from PyQt5.QtGui import QColor, QPainter, QFont, QPen, QFontMetrics, QMouseEvent, QDrag, QCursor
 from PyQt5.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QToolButton, QSizePolicy, QGraphicsDropShadowEffect, QApplication
 
+from core.i18n import tr
+
 from .. import materials, tokens as ui_tokens
 from ..motion import reduced_motion
 from ..tokens import px
@@ -459,9 +461,20 @@ class ShellSideBar(QWidget):
                 continue
 
     def _sync_flyout_triggers(self):
-        """R2-2：仅折叠态且组内 >=2 项时暴露浮出入口。"""
+        """R2-2：仅折叠态且组内 >=2 项时暴露浮出入口。
+
+        T6：单项目分组（如「主工作台」）不显示 ≡——三组节奏不齐容易被当成缺陷，
+        所以缺失的触发器必须在可见处给出解释：由分组标题的 tooltip 写明
+        「本组仅一项，无需折叠」。多项目分组保持原 tooltip（仅组名）。
+        """
         for title, trigger in self._group_triggers.items():
-            trigger.setVisible(not self._expanded and len(self._group_items.get(title, ())) >= 2)
+            count = len(self._group_items.get(title, ()))
+            trigger.setVisible(not self._expanded and count >= 2)
+            label = next((widget for name, widget in self._groups if name == title), None)
+            if label is None:
+                continue
+            label.setToolTip(title if count >= 2
+                             else title + ' · ' + tr('本组仅一项，无需折叠'))
 
     # ---- 构建 ----
     def add_group(self, title: str):

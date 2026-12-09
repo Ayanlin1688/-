@@ -22,6 +22,12 @@ qfluentwidgets `SpinBox` 上下按钮固定为 36×36，未触发 28px 下限；
 
 ## 二、豁免边界（只放宽什么）
 
+0. **T6.3 断言改判（`tests/test_u8_a11y.py`）**：豁免不再按「类名在 `WAIVE` 里」直接放行，
+   而是要求**有效热区 = 宿主矩形**——`effective_hotzone(widget)` 向上找第一个
+   `≥28×28` 的祖先，找到才记入 `waived`（并同时记录宿主类名与尺寸），找不到就进
+   `no_host` 并断言为空。这样「豁免」从一句名单变成一条可证伪的几何断言：
+   库内部件可以小，但它必须落在一个够大的、真正接收指针事件的宿主里。
+
 1. **只放宽指针命中尺寸判定**：仅 `test_interactive_hotzones_at_least_28` 中，上述类名
    小于 28×28 时记入 `waived`，不计入 `too_small`。
 2. **不豁免可访问名**：`test_accessible_names_all_pages_and_titlebar` 仍要求所有可见
