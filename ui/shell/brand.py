@@ -1,8 +1,10 @@
 """W1.7 侧栏品牌区：logo + 短名 + 折叠入口。
 
-展开态（240px）h=56：logo 24 + 「LIN AIGC」短名 + 折叠箭头（‹）；
-折叠态（64px）竖排 logo 与箭头（›）。折叠按钮热区 ≥ HIT_MIN(28)，
+展开态（240px）h=56：logo 24 + 「LIN AIGC」短名 + 矢量 chevron（向左）；
+折叠态（64px）竖排 logo 与 chevron（向右）。折叠按钮热区恒为 32×32，
 tooltip / accessibleName 在「收起侧栏 / 展开侧栏」间切换（走 tr，R11）。
+v3.8.5 R2：chevron 由字符改为 QPainterPath 矢量绘制，与分组箭头共用
+``components.brand_widgets.draw_chevron``，零字符渲染。
 
 按 HIG `sidebars.md › Desktop (macOS)`：底部只放非关键入口——本行位于
 侧栏顶部，只承载品牌与折叠控件，不承载任何关键操作。logo 用真实品牌图
@@ -15,11 +17,11 @@ from __future__ import annotations
 
 from PyQt5.QtCore import Qt, QRect, pyqtSignal
 from PyQt5.QtGui import QColor, QFont, QPainter, QFontMetrics
-from PyQt5.QtWidgets import QWidget, QToolButton, QLabel
+from PyQt5.QtWidgets import QWidget, QLabel
 
 from .. import materials
 from ..tokens import px
-from .tokens import SHELL_SPACE, SHELL_FONT, SHELL_WIDTH, HIT_MIN
+from .tokens import SHELL_SPACE, SHELL_FONT, SHELL_METRIC
 from core.i18n import tr
 
 
@@ -34,8 +36,8 @@ class ShellBrandRow(QWidget):
         self.setAttribute(Qt.WA_StyledBackground, False)
         self.setFixedHeight(px(56))
         self._expanded = bool(expanded)
-        # 审核 12-07：logo 用真实品牌图（4x 设备像素），不再画纯色圆占位。
-        from ..components.brand_widgets import logo_pixmap
+        # 审核 12-07：logo 用真实品牌图（R2：512px 源，2× DPR），不再画纯色圆占位。
+        from ..components.brand_widgets import ChevronToggleButton, logo_pixmap
         self._logo = logo_pixmap(px(24))
         self._logo_size = px(24)
         # 折叠态 logo 高 20（y=4..24），按钮高 28（y=28..56），两者不重叠。
@@ -50,13 +52,10 @@ class ShellBrandRow(QWidget):
         self._name_font.setWeight(QFont.DemiBold)
         self._name.setFont(self._name_font)
 
-        self._toggle = QToolButton(self)
+        # R2：自绘矢量 chevron 按钮，热区恒 32×32（含折叠态），没有字符文本。
+        self._toggle = ChevronToggleButton(self)
         self._toggle.setObjectName('shellBrandToggle')
-        self._toggle.setCursor(Qt.PointingHandCursor)
-        # 热区 ≥ HIT_MIN(28)：展开态 32 留呼吸，折叠态 28 与 20px logo 上下不重叠。
-        self._hit_expanded = px(max(HIT_MIN, 32))
-        self._hit_collapsed = px(HIT_MIN)
-        self._hit = self._hit_expanded
+        self._hit = px(SHELL_METRIC['chevron_hit'])
         self._toggle.clicked.connect(self.toggleRequested)
 
         self.set_expanded(self._expanded)
@@ -65,20 +64,18 @@ class ShellBrandRow(QWidget):
         """切换横排/竖排：logo、短名、折叠按钮几何与文案随态更新。"""
         self._expanded = bool(expanded)
         if self._expanded:
-            self._hit = self._hit_expanded
-            arrow, tip = '‹', tr('收起侧栏')
+            tip = tr('收起侧栏')
             lx = px(SHELL_SPACE['xs'])
             ly = (self.height() - self._logo_size) // 2
             self._name.show()
-            name_x = lx + self._logo_size + px(SHELL_SPACE['sm'])
+            name_x = lx + self._logo_size + px(SHELL_METRIC['icon_text_gap'])
             name_w = max(0, self.width() - name_x - self._hit - px(SHELL_SPACE['sm']))
             self._name.setGeometry(name_x, 0, name_w, self.height())
             self._name.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
             x = self.width() - self._hit - px(SHELL_SPACE['xs'])
             y = (self.height() - self._hit) // 2
         else:
-            self._hit = self._hit_collapsed
-            arrow, tip = '›', tr('展开侧栏')
+            tip = tr('展开侧栏')
             lx = (self.width() - self._logo_h_collapsed) // 2
             ly = px(SHELL_SPACE['xxs'])
             self._name.hide()
@@ -87,7 +84,9 @@ class ShellBrandRow(QWidget):
         self._logo_geometry = (lx, ly)
         self._toggle.setFixedSize(self._hit, self._hit)
         self._toggle.setGeometry(max(0, x), max(0, y), self._hit, self._hit)
-        self._toggle.setText(arrow)
+        # 0° 向下：+90° 左向（收起侧栏），-90° 右向（展开侧栏）。
+        # 字符渲染已删除；绘制统一走 brand_widgets.draw_chevron。
+        self._toggle.set_rotation(90.0 if self._expanded else -90.0)
         self._toggle.setToolTip(tip)
         self._toggle.setAccessibleName(tip)
         self.updateGeometry()
@@ -123,6 +122,7 @@ class ShellBrandRow(QWidget):
 
     def refresh_theme(self):
         fg = QColor(materials.palette()['text1'])
-        self._toggle.setStyleSheet('color: %s; border: 0; background: transparent;' % fg.name())
+        # chevron 按钮自绘取 palette，不能再铺 QSS 底色/边框（会盖住 hover 圆角底）。
+        self._toggle.update()
         self._name.setStyleSheet('color: %s; background: transparent;' % fg.name())
         self.update()

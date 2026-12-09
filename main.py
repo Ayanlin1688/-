@@ -68,7 +68,9 @@ def main() -> int:
     app.setApplicationName('YanlinMatrix')
     from core.version import APP_NAME
     app.setApplicationDisplayName(APP_NAME)
-    icon_path = _asset_path('app.ico')
+    # v3.8.5 R2：窗口图标与侧栏品牌行 logo 同源——都用 app-512.png 派生。
+    from ui.components.brand_widgets import BRAND_LOGO_SOURCE
+    icon_path = _asset_path(BRAND_LOGO_SOURCE)
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
     setTheme(Theme.DARK, save=False)

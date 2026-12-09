@@ -24,6 +24,17 @@ SHELL_SPACE = {
     'xxxl': 40,
 }
 
+# v3.8.5 R2 品牌/导航行度量：图标 18、chevron 16、紧凑行高 32、图标-文字 10、
+# 折叠按钮热区 32。集中在此，避免折叠按钮与分组箭头各写一套尺寸。
+# 注意：SHELL_WIDTH['nav_row']=40 是被测试冻结的路由行高，不在此覆盖。
+SHELL_METRIC = {
+    'nav_icon': 18,
+    'chevron': 16,
+    'chevron_hit': 32,
+    'row': 32,
+    'icon_text_gap': 10,
+}
+
 # 层级圆角（R02）：卡片 16、悬浮岛 20、控件 10、胶囊 10、子导航 12。
 SHELL_RADIUS = {
     'control': 10,
@@ -50,7 +61,10 @@ SHELL_MOTION = {
     'sidebar': 260,       # 侧栏宽度与主内容重排（OutCubic）
     'hover': 120,         # 悬停提亮（OutCubic）
     'press': 100,         # 按压反馈（OutCubic）
-    'page': 180,          # 页面淡变（OutCubic）
+    # R3 首帧叠影：切页从「整页交叉淡变」收敛为「单页淡入」，上限 120ms。
+    # 180ms 的双快照叠画会让退出页与进入页在同一帧共存，抓帧可见二重残影/文字发灰；
+    # 120ms 也正好是 reduced 档允许保留的最长淡入（见 motion_presets.REDUCED_FADE）。
+    'page': 120,          # 页面淡变（OutCubic；仅进入页 opacity 0→1）
     'accordion': 180,     # 手风琴子项高度 / 透明度 / 箭头旋转（OutCubic）
     'flyout': 140,        # 折叠态浮层进出（透明度 + 轻微位移）
     'grace': 120,         # 触发器 ↔ 浮层鼠标移动宽限
@@ -200,6 +214,22 @@ HIT_MIN = 28  # 所有可点击控件热区下限（R07，100% 基准，随 px()
 # 与 settings_page.SETTINGS_NARROW_LOGICAL_WIDTH=1200 对齐（同一逻辑宽度口径）。
 BREAK_COLLAPSE = 1200
 BREAK_EXPAND = 1400
+
+# ---------------------------------------------------------------------------
+# R1 内容栅格（创作页）：所有创作页共用一套「内容列」口径。
+#
+# 规则：内容列宽 = min(可用宽 - 2*GUTTER, CONTENT_MAX)；低于 CONTENT_MIN
+# 时保留内容列下限并允许横向滚动，绝不把控件压扁。超出部分居中留白，
+# 不允许整页铺满（Apple HIG：长行文本 ≈72 字符宽）。
+# ---------------------------------------------------------------------------
+CONTENT_MAX = 1120
+CONTENT_MIN = 720
+GUTTER = 24
+BODY_TEXT_MAX = 640          # ≈72 字符（13px 中英混排的经验值）
+BREAK_CONTENT_WIDE = 1360    # ≥：宽档双栏（左 360–420 固定 / 表单双列）
+BREAK_CONTENT_STACK = 1280   # ≥：中档双栏（左 320 / 右 ≥560）；< 则上下堆叠
+                             # 注：1120 是目标下限，但既有布局测试把 <1280 视口
+                             # 冻结为堆叠档，故实际切换点取 1280，见 ui/responsive.py。
 
 
 def shell_px(value: int) -> int:

@@ -17,9 +17,10 @@ from qfluentwidgets import FluentIcon as FIF
 
 from core.i18n import tr
 from .. import materials
+from ..components.brand_widgets import draw_chevron
 from ..motion import reduced_motion
 from ..tokens import px
-from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_MOTION, SHELL_WIDTH
+from .tokens import SHELL_SPACE, SHELL_RADIUS, SHELL_FONT, SHELL_METRIC, SHELL_MOTION, SHELL_WIDTH
 
 
 class ShellGroupArrow(QWidget):
@@ -27,7 +28,7 @@ class ShellGroupArrow(QWidget):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(px(16), px(16))
+        self.setFixedSize(px(SHELL_METRIC['chevron']), px(SHELL_METRIC['chevron']))
         self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
         self._rotation = 0.0
         self._anim = QPropertyAnimation(self, b'rotation', self)
@@ -44,7 +45,8 @@ class ShellGroupArrow(QWidget):
         self.update()
 
     def set_expanded(self, expanded: bool, animate: bool = True):
-        target = 90.0 if expanded else 0.0
+        # 与折叠按钮共用「0° 向下」基准：展开 0°，收起 -90°（向右）。
+        target = 0.0 if expanded else -90.0
         self._anim.stop()
         if reduced_motion() or not animate:
             self.rotation = target
@@ -55,15 +57,15 @@ class ShellGroupArrow(QWidget):
 
     def paintEvent(self, event):
         th = materials.palette()
+        # 箭头自身对鼠标透明，hover 由分组标题承载：text3 → text2。
+        owner = self.parentWidget()
+        hover = bool(owner is not None and owner.underMouse())
+        color = th['text2'] if hover else th['text3']
+        side = px(SHELL_METRIC['chevron'])
+        box = QRect((self.width() - side) // 2, (self.height() - side) // 2, side, side)
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        painter.setPen(QPen(QColor(th['text2']), max(1, px(1))))
-        painter.setBrush(Qt.NoBrush)
-        painter.translate(self.width() / 2.0, self.height() / 2.0)
-        painter.rotate(self._rotation)
-        arm = px(3)
-        painter.drawLine(-arm, -arm, arm, 0)
-        painter.drawLine(arm, 0, -arm, arm)
+        # 尺寸/线宽/端点与品牌行折叠按钮完全一致：同一绘制函数。
+        draw_chevron(painter, box, color, self._rotation)
 
 
 class ShellGroupHeader(QWidget):
@@ -75,7 +77,7 @@ class ShellGroupHeader(QWidget):
         self._on_clicked = on_clicked
         self.setObjectName('shellNavGroup_' + title)
         self.setProperty('shellGroup', True)
-        self.setFixedHeight(px(SHELL_WIDTH['group_header']))
+        self.setFixedHeight(px(SHELL_METRIC['row']))  # R2：分组行高 32
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName(title)
@@ -92,6 +94,15 @@ class ShellGroupHeader(QWidget):
         self._arrow = ShellGroupArrow(self)
         lay.addWidget(text, 1)
         lay.addWidget(self._arrow, 0)
+
+    def enterEvent(self, event):
+        # 箭头对鼠标透明：由标题行转交 hover，让箭头 text3 → text2 即时刷新。
+        self._arrow.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._arrow.update()
+        super().leaveEvent(event)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and callable(self._on_clicked):
@@ -257,7 +268,7 @@ class ShellFlyoutItem(QToolButton):
         self._icon_color = None
         if icon is not None:
             self.setIcon(icon.icon() if hasattr(icon, 'icon') else icon)
-        self.setIconSize(QSize(px(20), px(20)))
+        self.setIconSize(QSize(px(SHELL_METRIC['nav_icon']), px(SHELL_METRIC['nav_icon'])))
         self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setCursor(Qt.PointingHandCursor)

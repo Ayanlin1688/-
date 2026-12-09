@@ -106,7 +106,8 @@ class ShellInteractionTests(unittest.TestCase):
         _wait(SHELL_MOTION['accordion'] + 30)
         self.assertTrue(bar.group_expanded('创作'))
         self.assertEqual(stack.height(), stack._full_height)
-        self.assertEqual(int(header.arrow_rotation), 90)
+        # v3.8.5 R2 最终令：展开 0° / 收起 -90°（旧契约 90° 已废弃）。
+        self.assertEqual(int(header.arrow_rotation), 0)
 
         bar.toggle_group('创作')
         self.assertFalse(bar.group_expanded('创作'))
