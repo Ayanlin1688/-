@@ -19,7 +19,7 @@ from ..components.motion_toast import install as install_toast
 from ..components.custom_widgets import make_card
 from ..widgets.workspace_surface import label
 from ..widgets.status_dot import Dot, dot_icon
-from ..theme import SettingSurface
+from ..theme import SettingSurface, apply_switch_text, apply_switch_texts
 from .. import materials
 from core.background import BackgroundJobs
 from core.api_client import ApiClient
@@ -213,13 +213,22 @@ class JsonComboBoxSettingCard(ResponsiveSettingCard, SettingSurface, ComboBoxSet
 
 
 class StudioSwitchSettingCard(ResponsiveSettingCard, SettingSurface, SwitchSettingCard):
+    """开关设置卡：文案统一走 ``theme.apply_switch_text``（P3）。
+
+    qfluentwidgets 的 ``SwitchSettingCard.setValue()`` 会把开关文案直接写成
+    ``self.tr('On') / self.tr('Off')``，绕过 ``onText/offText``；用户拨动一次
+    开关，中文界面就会出现 On 与 关 并存。因此这里在 ``super()`` 之后补一次
+    统一回写，构建期也走同一个 helper。
+    """
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        # V8：开关文案统一「开 / 关」（走 tr，英文环境回 On / Off）。
-        # 设置页所有开关都经此类构造，一处改动全覆盖。
-        self.switchButton.setOnText(tr('开'))
-        self.switchButton.setOffText(tr('关'))
+        apply_switch_text(self.switchButton)
         self._prepare_responsive_card()
+
+    def setValue(self, isChecked):
+        super().setValue(isChecked)
+        apply_switch_text(self.switchButton)
 
 
 class CustomSettingCard(ResponsiveSettingCard, SettingSurface, SettingCard):
@@ -260,6 +269,51 @@ class RepositorySyncSettingCard(SettingSurface, SettingCard):
         super().resizeEvent(event)
         if event.size().width() != event.oldSize().width() and not self._fit_timer.isActive():
             self._fit_timer.start()
+
+
+class _FlatGroup(QWidget):
+    """透明分组容器（P4）：接口与 ``SettingsCardGroup`` 一致，但不画白卡。
+
+    用途：模型池每个类别已经嵌在外层分组卡里，再套一层分组卡就会形成
+    「外层卡 > 分组卡 > 分组卡 > 行卡」四层白卡（r=12 夹在 r=16 之间，
+    正是半径断层的来源）。这里只做纵向排列，标题与全部控件保留。
+    """
+
+    def __init__(self, title='', parent=None):
+        super().__init__(parent)
+        self.setObjectName('settingsFlatGroup')
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setAutoFillBackground(False)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(px(12))
+        self.cardLayout = root  # 兼容 SettingsCardGroup 的旧接口
+        self.titleLabel = QLabel(title or '', self)
+        self.titleLabel.setObjectName('settingsFlatGroupTitle')
+        self.titleLabel.setWordWrap(True)
+        root.addWidget(self.titleLabel)
+        materials.register_theme_callback(self._apply_style)
+        self._apply_style()
+
+    def addWidget(self, card):
+        card.setParent(self)
+        self.cardLayout.addWidget(card)
+
+    def addSettingCard(self, card):
+        self.addWidget(card)
+
+    def setTitle(self, title):
+        self.titleLabel.setText(title)
+
+    def _apply_style(self):
+        """标题字号/字重与分组卡标题一致（18px / 600），不缩字号。"""
+        try:
+            th = materials.palette()
+            self.titleLabel.setStyleSheet(
+                'color:%s; font-size:18px; font-weight:600; background:transparent;'
+                % th['text2'])
+        except RuntimeError:
+            pass
 
 
 class _ResultInfoBar(InfoBar):
@@ -704,7 +758,12 @@ class SettingsPage(QWidget):
         for key, checked in switches:
             switch = getattr(self, 'overview_switches', {}).get(key)
             if switch is not None and switch.isChecked() != checked:
+                # 回读配置 → 只同步控件状态，不得反过来写配置：SwitchButton 的
+                # checkedChanged 会连到 _overview_switch_changed → config.update →
+                # save_config，构建期就会凭空生成 config.json（旧缺陷）。
+                blocker = QSignalBlocker(switch)
                 switch.setChecked(checked)
+                del blocker
 
     def _set_theme_mode(self, mode):
         """浅色 / 深色 / 跟随系统：复用外观设置页同一配置路径。"""
@@ -761,6 +820,8 @@ class SettingsPage(QWidget):
     def _refresh_overview_style(self):
         try:
             self._sync_overview_state()
+            # P3：主题切换后概览页开关可能被重绘/重设，文案同步回当前语言。
+            apply_switch_texts(self)
             widgets = (list(getattr(self, 'theme_tiles', {}).values())
                        + list(getattr(self, 'accent_orbs', {}).values())
                        + list(getattr(self, 'overview_pref_rows', [])))
@@ -1953,7 +2014,10 @@ class SettingsPage(QWidget):
             page = QWidget()
             page_layout = QVBoxLayout(page)
             page_layout.setContentsMargins(0, 0, 0, 0)
-            section = SettingsCardGroup(tr(title), page)
+            # P4：模型池外层已经是分组卡（pool_group），这里若再套一层
+            # SettingsCardGroup 就是「分组卡套分组卡」四层白卡。改用透明分组
+            # 容器：接口与分组卡一致，只去掉白卡底，标题与控件全部保留。
+            section = _FlatGroup(tr(title), page)
             self.pool_sections[kind] = section
             enabled = self._switch(section, '启用模型池' if kind == 'video' else tr('启用模型池'),
                                    (config_key, 'enabled'), FIF.SYNC)
@@ -1970,9 +2034,11 @@ class SettingsPage(QWidget):
                 self.pool_enabled, self.strategy, self.failover, self.cooldown = enabled, strategy, failover, cooldown
                 self.pool_enabled.setToolTip(tr('关闭时使用工作台所选单模型。运行期间修改设置将在下一批任务生效。'))
 
-            card = make_card()
+            # P4 容器层级：模型列表容器不再自绘白卡（旧实现是「外层卡 > 分组卡 >
+            # 列表卡 > 模型行卡」四层叠罗汉）；容器透明后模型行是唯一一层行卡。
+            card = QWidget()
             layout = QVBoxLayout(card)
-            layout.setContentsMargins(20, 20, 20, 20)
+            layout.setContentsMargins(0, 0, 0, 0)
             layout.setSpacing(12)
             hint_text = ('模型列表 · 列表顺序即优先级；修改在下一批生效'
                          if kind == 'video' else tr('模型列表 · 列表顺序即优先级；修改在下一批生效'))
@@ -2008,6 +2074,9 @@ class SettingsPage(QWidget):
         host_layout.addWidget(self.pool_stack)
         host._content_height = ContentHeight(host)
         self.pool_category_card = CustomSettingCard('', host, FIF.LIBRARY)
+        # P4：这是纯布局包装卡（类别标签 + 分段 + 列表），不自绘白卡，
+        # 层级收敛为「外层容器 + 分组卡 + 模型行卡」。
+        self.pool_category_card.setProperty('studioFlatContainer', True)
         self.pool_category_card.iconLabel.hide()
         self.pool_category_card.iconLabel.setFixedSize(0, 0)
         self.pool_group.addWidget(self.pool_category_card)
@@ -2728,8 +2797,9 @@ class SettingsPage(QWidget):
     def retranslate_ui(self):
         """语言切换后重翻设置页全部文案，并刷新动态状态（幂等，可重复调用）。"""
         retranslate_tree(self)
-        # V8：SwitchButton 的 on/off 文本不进 retranslate_tree，这里显式重设，
-        # 保证语言切换后已建开关仍是「开 / 关」（英文环境为 On / Off）。
+        # V8/P3：SwitchButton 的 on/off 文案不进 retranslate_tree（它只改内嵌
+        # QLabel），这里显式重设，保证语言切换后已建开关仍是「开 / 关」
+        # （英文环境 On / Off），取值判断集中在 theme.apply_switch_text。
         self._retranslate_switches()
         # 下拉设置卡的「配置值 → 显示文案」映射随选项文本同步更新，
         # 否则后续 setValue 仍会用旧语言文本去找选项。
@@ -2790,13 +2860,12 @@ class SettingsPage(QWidget):
             pass
 
     def _retranslate_switches(self):
-        """设置页全部开关（SettingCard 内建 switchButton + 概览偏好开关）统一「开 / 关」。"""
-        for switch in self.findChildren(SwitchButton):
-            try:
-                switch.setOnText(tr('开'))
-                switch.setOffText(tr('关'))
-            except RuntimeError:
-                continue
+        """设置页全部开关（SettingCard 内建 switchButton + 概览偏好开关）统一文案。
+
+        取值逻辑集中在 ``ui.theme.apply_switch_text``：中文「开 / 关」、英文
+        ``On / Off``。这里只负责遍历，避免文案判断散落在多个调用点。
+        """
+        apply_switch_texts(self)
 
     def refresh_task_settings(self, *_):
         for widget, key in ((self.max_retry, 'max_retries'), (self.fail_threshold, 'failure_skip_threshold')):

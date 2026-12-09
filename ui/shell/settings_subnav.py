@@ -5,13 +5,16 @@
 - 选中项字重 600 + text1，未选中 text2；
 - 选中胶囊由 ``ui.components.glass_surface.SlidingIndicator`` 提供，
   240ms OutCubic、reduced_motion 0ms、快速连点自动 stop 旧动画；
-- 容器为 ``surface.card.subtle``：主题 surface 低透明度叠加 + 1px border；
+- **容器透明（P4）**：旧实现自带 surface.card.subtle 白卡（r=12），与外层内容
+  大卡片（r=16）叠成两层白卡、且内层半径小于外层形成半径断层。现在容器不画
+  底与描边，只保留条目 + 滑动胶囊；层级收敛为「外层容器 + 行卡」两级；
+- 条目 hover/press/焦点环由 ``_SubNavButton`` 自绘，不依赖容器底；
 - 颜色全部取 ``ui.materials.palette()`` / ``is_light()``，零硬编码色值。
 """
 from __future__ import annotations
 
 from PyQt5.QtCore import QEvent, Qt, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PyQt5.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen
 from PyQt5.QtWidgets import (
     QBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget, QWIDGETSIZE_MAX,
 )
@@ -293,25 +296,9 @@ class SettingsSubNav(QWidget):
         self._move_indicator(False)
 
     def paintEvent(self, event):
-        if self.width() <= 0 or self.height() <= 0:
-            return
-        th = materials.palette()
-        surface = th['surface']
-        border = th['border']
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.Antialiasing)
-        rect = self.rect().adjusted(0, 0, -1, -1)
-        radius = px(SHELL_RADIUS['subnav'])
+        """P4：容器透明——不画白卡底与描边，避免与外层内容大卡片叠成两层。
 
-        path = QPainterPath()
-        path.addRoundedRect(float(rect.x()), float(rect.y()), float(rect.width()),
-                            float(rect.height()), radius, radius)
-        alpha = 255 if not materials.glass_enabled() else int(
-            surface[3] * (0.55 if materials.is_light() else 0.72))
-        # glass=False 的 255 必须配「实底」RGB：tint 皮肤（surface 是白色 @8–13%）
-        # 直接用会让侧栏整块发白，与内容区同源缺陷。
-        rgb = materials.opaque_surface_rgb() if alpha >= 255 else surface[:3]
-        painter.fillPath(path, QColor(rgb[0], rgb[1], rgb[2], alpha))
-        painter.setPen(QPen(QColor(border[0], border[1], border[2], border[3]), 1))
-        painter.setBrush(Qt.NoBrush)
-        painter.drawPath(path)
+        选中态由 ``SlidingIndicator`` 胶囊提供、hover/press 由条目自绘，
+        因此容器不再需要任何底。保留方法体为空实现，方便后续按需加分隔线。
+        """
+        return

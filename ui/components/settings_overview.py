@@ -4,10 +4,14 @@
 色值），深色主题下标题与说明几乎不可读。这里改成全部由 ``ui.materials`` 的
 主题 token 自绘：
 
-* ``OverviewCard``      总览页容器卡（surface.card：16 圆角 + 1px 描边 + 上缘高光）
+* ``OverviewCard``      总览页容器卡（**透明容器**：只做分组与内边距，不再画白卡，
+                        避免「外层卡片 > 分组卡 > 行卡」三层白卡叠罗汉）
 * ``ThemeChoiceCard``   主题三选一卡（预览色块 + 选中 2px 主色描边 + 右上 ✓ 角标）
 * ``AccentOrb``         强调色球（⌀32 实心圆 + 外环 + 选中 ✓ + 12px 标签）
 * ``OverviewSwitchRow`` 开关行（固定 56 高 + hover 提亮 + 右侧 SwitchButton）
+
+开关文案统一走 ``ui.theme.apply_switch_text``（中文「开 / 关」、英文 On / Off），
+本模块不再自行 ``setOnText(tr('开'))``，避免出现 On 与 关 并存的混排。
 
 文本一律经 ``_ThemedLabel`` 走 ``palette()['text1'/'text2'/'text3']`` 双色对，
 因此浅色 / 深色主题都保持可读；本模块不出现任何十六进制色值。
@@ -19,11 +23,10 @@ from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF
 from PyQt5.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 from qfluentwidgets import SwitchButton
 
-from core.i18n import tr
-
 from .. import materials
 from ..motion import reduced_motion
 from ..shell.tokens import SHELL_MOTION
+from ..theme import apply_switch_text
 from ..tokens import px
 
 
@@ -79,19 +82,27 @@ def _draw_check(painter, center, radius, color):
 
 
 class OverviewCard(QFrame):
-    """总览页容器卡：``materials.paint_surface`` 自绘，内容放进 ``body``。"""
+    """总览页分组容器：**透明**（只保留分组与内边距），内容放进 ``body``。
+
+    P4 容器层级：外层内容大卡片（surface.card）之下只允许一层行卡。旧实现让
+    本容器再画一张 16 圆角白卡，于是「外层卡 > 分组卡 > 主题选卡」三层白卡
+    叠在一起，出现半径断层。现在容器不画底，分组卡层级消失，主题选卡就是
+    唯一一层行卡。
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName('overviewCard')
+        self.setAttribute(Qt.WA_StyledBackground, False)
+        self.setAutoFillBackground(False)
         self.body = QVBoxLayout(self)
         self.body.setContentsMargins(px(16), px(16), px(16), px(16))
         self.body.setSpacing(px(12))
         materials.register_theme_callback(self.update)
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        materials.paint_surface(self, painter, elevated=False)
+        """透明容器：不画任何底/描边（层级收敛，P4）。"""
+        return
 
 
 class ThemeChoiceCard(QWidget):
@@ -323,10 +334,14 @@ class OverviewSwitchRow(QWidget):
         column.addWidget(self.caption_label)
         layout.addLayout(column, 1)
         self.switch = SwitchButton(self)
-        self.switch.setOnText(tr('开'))
-        self.switch.setOffText(tr('关'))
+        # P3：文案走唯一 helper（中文「开 / 关」、英文 On / Off），不再各处 tr。
+        apply_switch_text(self.switch)
         layout.addWidget(self.switch, 0, Qt.AlignVCenter)
         materials.register_theme_callback(self.update)
+
+    def retranslate_ui(self):
+        """语言切换钩子：开关文案随当前语言刷新（幂等）。"""
+        apply_switch_text(self.switch)
 
     def _animate_hover(self, target):
         """hover 提亮过渡；减弱动效下（时长 0）直接跳变，不跑 0ms 动画。"""

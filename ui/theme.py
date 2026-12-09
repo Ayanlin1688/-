@@ -9,14 +9,82 @@ from PyQt5.QtWidgets import (QWidget, QApplication, QToolButton, QStyledItemDele
                              QCheckBox, QRadioButton, QListWidget)
 from qfluentwidgets import (
     setCustomStyleSheet, Theme, setTheme, MenuAnimationType,
-    setThemeColor,
+    setThemeColor, SwitchButton,
 )
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from qfluentwidgets.components.widgets.acrylic_label import isAcrylicAvailable
+from core.i18n import current_language
 from . import materials, motion_presets
 from .materials import ACCENT, SECONDARY, paint_surface
 from .tokens import RADIUS
 from .fonts import css_font_families
+
+
+# ---------------------------------------------------------------------------
+# P3：开关 on/off 文案的唯一取值点
+# ---------------------------------------------------------------------------
+# 为什么需要这一层：qfluentwidgets 的 ``SwitchSettingCard.setValue()`` 会绕过
+# ``onText/offText`` 直接 ``setText(self.tr('On') / self.tr('Off'))``。因此只要
+# 用户拨动一次开关（或代码调 ``setChecked``），中文界面就会冒出 On/Off，而没被
+# 拨动过的开关仍是「开 / 关」——这就是「On 与 关 并存」的成因。
+# 这里把文案集中成一处判断，构建 / 语言切换 / 主题切换三条路径都调它。
+_SWITCH_TEXT_ZH = ('开', '关')
+_SWITCH_TEXT_EN = ('On', 'Off')
+
+
+def switch_text():
+    """当前语言下的 (on, off) 文案；中文为源语言。"""
+    return _SWITCH_TEXT_EN if current_language() == 'en-US' else _SWITCH_TEXT_ZH
+
+
+def apply_switch_text(switch):
+    """把单个 SwitchButton 的 on/off 文案统一到当前语言。
+
+    返回 True 表示本次真的改写了文案（便于统计与断言）。约定：
+    * 显式把 on/off 文案置空（``setOnText('')`` + ``setOffText('')``）的开关
+      表示「只留滑块、不显示文案」，保持原样不写回；
+    * 文案与显示已经一致时直接返回，不触发 ``adjustSize`` 带来的无谓重排。
+    """
+    if switch is None:
+        return False
+    try:
+        on_text, off_text = switch.getOnText(), switch.getOffText()
+    except (AttributeError, RuntimeError):
+        return False
+    if on_text == '' and off_text == '':
+        return False
+    on, off = switch_text()
+    expected = on if switch.isChecked() else off
+    try:
+        # text 是 pyqtProperty（getText/setText），读属性、写方法。
+        if (on_text, off_text) == (on, off) and switch.text == expected:
+            return False
+    except (AttributeError, RuntimeError):
+        return False
+    try:
+        switch.setOnText(on)
+        switch.setOffText(off)
+        # setOnText/setOffText 已按 checked 刷新过文本，这里再写一次防止
+        # 库内 setValue 的直写残留（幂等，代价是一次 adjustSize）。
+        switch.setText(expected)
+    except (AttributeError, RuntimeError):
+        return False
+    return True
+
+
+def apply_switch_texts(root):
+    """把 root 及其后代的所有开关文案统一到当前语言，返回改写数量。"""
+    if root is None:
+        return 0
+    count = 1 if apply_switch_text(root) else 0
+    try:
+        switches = root.findChildren(SwitchButton)
+    except (AttributeError, RuntimeError):
+        return count
+    for switch in switches:
+        if apply_switch_text(switch):
+            count += 1
+    return count
 
 
 def _rgba_str(color, alpha):
@@ -431,6 +499,9 @@ def apply_ui_mode(theme_id='auto'):
     if app is not None:
         for widget in app.topLevelWidgets():
             try:
+                # P3：主题切换后开关可能被重建/重绘（库内 setValue 会直写 On/Off），
+                # 这里统一回写当前语言文案，再整窗重绘一次。
+                apply_switch_texts(widget)
                 widget.update()
             except Exception:
                 pass
@@ -438,8 +509,15 @@ def apply_ui_mode(theme_id='auto'):
 
 
 class SettingSurface:
-    """Palette-only paint override; all interaction/layout comes from Fluent."""
+    """Palette-only paint override; all interaction/layout comes from Fluent.
+
+    ``studioFlatContainer`` 属性用于「只做布局、不再画白卡」的容器卡（P4 容器
+    层级收敛到两级）：置位后 paintEvent 直接返回，容器变透明，内容与交互不变。
+    """
+
     def paintEvent(self, event):
+        if self.property('studioFlatContainer'):
+            return
         painter = QPainter(self)
         paint_surface(self, painter, hover=getattr(getattr(self, '_studio_motion', None), 'amount', 0))
         # 浅色主题下补一层柔白：设置卡与色彩背景拉开层级（贴合设计稿的白卡质感）。
@@ -480,9 +558,14 @@ def _apply_extra_focus_rule(widget):
 
 
 def style_controls(root):
-    """控件皮肤唯一入口（U9）：转发到 control_skin，保持对外签名不变。"""
+    """控件皮肤唯一入口（U9）：转发到 control_skin，保持对外签名不变。
+
+    皮肤遍历同时兜住开关文案（P3）：各页自建的 SwitchButton（工作台「生成音频」、
+    电商「思考模式」等）不在设置页的开关集合里，靠这里统一到当前语言。
+    """
     from .components.control_skin import control_skin
     control_skin(root)
+    apply_switch_texts(root)
 
 
 def _page_stylesheet(page, opaque_window):
