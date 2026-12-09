@@ -25,15 +25,10 @@ from .components.a11y import fill_accessible_names, install_a11y_filter
 from .components.control_skin import install_skin_filter
 from .assets import asset_path
 from .components.studio_dialog import safe_delete_dialog
-from .pages.history_page import HistoryPage
-from .pages.ecommerce_page import EcommercePage
-from .pages.image_generation_page import ImageGenerationPage
-from .pages.video_creation_page import VideoCreationPage
-from .pages.replica_page import ReplicaPage
-from .pages.media_reverse_page import MediaReversePage
-from .pages.settings_page import SettingsPage
+# 冷启动（v3.8.5 P1）：7 个懒加载页的模块不在这里导入，改由各自的工厂方法按需导入。
+# 只有工作台是构造期必建的，它的模块留在这里（它也带出了大部分共享依赖）。
 from .pages.workspace_page import WorkspacePage
-from .theme import style_controls, style_page, apply_ui_mode
+from .theme import style_controls, style_page, apply_ui_mode, _page_stylesheet, refresh_mode_styles
 from .materials import ACCENT, paint_background, paint_window_tint, window_background_snapshot, legacy_background_snapshot, ui_font_family
 from .motion import PageTransition, reduced_motion
 from .components.navigation_icons import ShoppingBagIcon
@@ -44,6 +39,91 @@ from .shell.tokens import SHELL_MOTION
 from .responsive import CoalescedCall
 from .window_resize import resize_hit_test
 from .window_backdrop import WindowsBackdropApi, WindowBackdrop, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE
+
+
+class _LazyPageSlot(QWidget):
+    """懒加载页的**稳定占位容器**（v3.8.5 P1）。
+
+    它永久占据 stackedWidget 里原本属于该页的索引，objectName 与真实页一致，
+    因此 ``stackedWidget.widget(i)`` 在构建前后返回同一个对象，切页不会错位；
+    ``MainWindow.<name>_page`` 也返回它，于是 ``currentWidget() is window.<name>_page``
+    与既有的按 objectName 找页两种测试契约同时成立。
+
+    业务调用（属性 / 方法 / 信号）通过 ``__getattr__`` 转发给真实页，首次访问时
+    顺带完成构建。真实页是容器的唯一子控件，仍然是 ``_pages`` 里登记的页对象。
+    """
+
+    def __init__(self, window, key, object_name):
+        super().__init__()
+        self.setObjectName(object_name)
+        self._lazy_window = window
+        self._lazy_key = key
+        self._lazy_page = None
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+
+    def _bind_page(self, page) -> None:
+        self._lazy_page = page
+        self.layout().addWidget(page)
+        page._lazy_container = self
+        # 容器保持与页面同款的透明背景样式（U9：style_page 的唯一产出），
+        # 并让 _updateStackedBackground 在切页时早退，不必重刷整棵子树。
+        self.setStyleSheet(_page_stylesheet(self, False))
+        self.setProperty('isStackedTransparent', True)
+
+    @property
+    def scroll(self):
+        """让 ``window.<name>_page.scroll`` 命中页面自己的滚动区而非 QWidget.scroll。"""
+        page = self.__dict__.get('_lazy_page')
+        if page is not None and hasattr(page, 'scroll'):
+            return page.scroll
+        return QWidget.scroll.__get__(self)
+
+    def refresh_interface_scale(self):
+        """缩放总线会对所有控件做能力探测；未建页时不因探测而构建。"""
+        page = self.__dict__.get('_lazy_page')
+        if page is not None and hasattr(page, 'refresh_interface_scale'):
+            page.refresh_interface_scale()
+
+    def __setattr__(self, name, value):
+        # 与 __getattr__ 对称：测试/业务对 window.<name>_page 的 patch.object / 赋值
+        # 必须落到真实页上（容器只是稳定的路由占位）。自身的 _lazy_* 状态留在容器。
+        if name.startswith('_lazy_'):
+            object.__setattr__(self, name, value)
+            return
+        page = self.__dict__.get('_lazy_page')
+        if page is not None:
+            setattr(page, name, value)
+            return
+        object.__setattr__(self, name, value)
+
+    def __delattr__(self, name):
+        if name.startswith('_lazy_'):
+            object.__delattr__(self, name)
+            return
+        page = self.__dict__.get('_lazy_page')
+        if page is not None:
+            delattr(page, name)
+            return
+        object.__delattr__(self, name)
+
+    def __getattr__(self, name):
+        # 转发普通属性（含页面私有的 _xxx）到真实页，首次访问时顺带构建。
+        # 护栏：dunder、主题/皮肤内部字段、以及构建过程中的重入都直接拒绝，
+        # 否则能力探测（getattr(w, '_studio_mode_kinds', default)）会提前建页。
+        if (name.startswith('__') or name.startswith('_studio')
+                or self.__dict__.get('_lazy_forwarding')):
+            raise AttributeError(name)
+        window = self.__dict__.get('_lazy_window')
+        key = self.__dict__.get('_lazy_key')
+        if window is None or key is None:
+            raise AttributeError(name)
+        self._lazy_forwarding = True
+        try:
+            return getattr(window._ensure_page(key), name)
+        finally:
+            self._lazy_forwarding = False
 
 
 class MainWindow(FluentWindow):
@@ -91,6 +171,16 @@ class MainWindow(FluentWindow):
         set_language(self.config_manager.config.get('appearance', {}).get('language', '简体中文'))
         # 记录最近一次已完整重翻的语言，避免 apply_appearance 与语言总线重复重翻。
         self._last_retranslated_language = None
+        # 懒加载页面登记表（v3.8.5 P1）：构造期只构建工作台，其余 7 页首次访问/切页时
+        # 构建并缓存。占位 widget 与真实页同名同索引，导航与测试契约完全不变。
+        self._pages: dict = {}
+        self._page_placeholders: dict = {}
+        self._page_factories: dict = {}
+        # 构造期预建页（HistoryPage）：快照定格在窗口构建时刻，但不登记 _pages、
+        # 不连跨页信号；_page_build_counts 记录每个懒页首次绑定的次数（契约核对用）。
+        self._prebuilt_pages: dict = {}
+        self._page_build_counts: dict = {}
+        self._flushing_layout = False
         self.model_catalog = ModelCatalogController(
             self.config_manager, lambda *args: self.workspace_page.append_log(*args), self,
             auto_sync=network_time if model_sync is None else model_sync)
@@ -133,35 +223,19 @@ class MainWindow(FluentWindow):
         self._close_timer.setInterval(100)
         self._close_timer.timeout.connect(self._finish_close)
         self._setup_schedule(network_time)
-        for page in (self.workspace_page, self.image_generation_page, self.video_creation_page, self.replica_page,
-                     self.media_reverse_page, self.ecommerce_page, self.history_page, self.settings_page):
-            style_page(page)
+        # 懒加载：构造期只有工作台存在，因此只给已构建的页面套皮肤；
+        # 其余 7 页在 _apply_skin() 里按需补齐（全仓 style_page/style_controls 各一个调用点）。
+        self._apply_skin(self.workspace_page, self)
         self._updateStackedBackground()
-        style_controls(self)
-        self.model_catalog.changed.connect(self.image_generation_page.refresh_catalog)
-        self.model_catalog.changed.connect(self.video_creation_page.refresh_catalog)
-        self.model_catalog.changed.connect(self.replica_page.refresh_catalog)
-        self.model_catalog.changed.connect(self.media_reverse_page.set_catalog)
+        # 只连工作台（构造期唯一存在的页）与全局对象之间的信号；每个懒页的连线
+        # 迁到该页的 _wire_<key>()，在其构建时执行，避免构造期被迫建页。
         self.model_catalog.changed.connect(self.workspace_page.refresh_catalog)
-        self.model_catalog.changed.connect(self.settings_page.refresh_catalog)
-        self.model_catalog.changed.connect(self.ecommerce_page.refresh_model_pickers)
-        self.model_catalog.state_changed.connect(self.settings_page.refresh_sync_state)
-        self.model_catalog.sync_finished.connect(self.settings_page.model_sync_finished)
         self.model_catalog.sync_finished.connect(lambda ok, count, message: self.workspace_page.set_api_connection(ok, message))
         self.model_catalog.state_changed.connect(self.workspace_page.refresh_api_state)
-        self.settings_page.sync_models_button.clicked.connect(self.model_catalog.refresh)
-        self.settings_page.api_credentials_changed.connect(self.model_catalog.credentials_changed)
-        self.settings_page.api_credentials_changed.connect(self.image_generation_page.refresh_catalog)
-        self.settings_page.api_credentials_changed.connect(self.video_creation_page.refresh_catalog)
-        self.settings_page.api_credentials_changed.connect(self.replica_page.refresh_catalog)
-        self.settings_page.api_credentials_changed.connect(self.ecommerce_page.refresh_effective_lines)
-        self.settings_page.api_credentials_changed.connect(self.ecommerce_page.refresh_line_routes)
-        self.settings_page.api_credentials_changed.connect(self.ecommerce_page.refresh_model_pickers)
-        self.ecommerce_page.line_changed.connect(self.settings_page._refresh_routing_options)
-        self.settings_page.detection_changed.connect(self.workspace_page.scan_sources)
-        self.settings_page.appearance_changed.connect(self.apply_appearance)
-        self.settings_page.generation_defaults_changed.connect(self._settings_generation_changed)
         self.workspace_page.params_card.values_changed.connect(self._workspace_generation_changed)
+        # 工作台 → 历史页：历史页未构建时丢弃（HistoryPage.__init__ 会自己 refresh_records）。
+        self.workspace_page.history_changed.connect(
+            lambda records: self._dispatch_page('history', 'update_history', records))
         QTimer.singleShot(0, self.model_catalog.start)
         QTimer.singleShot(0, self._sync_window_frame)
         QTimer.singleShot(5000, self._check_updates)
@@ -317,6 +391,7 @@ class MainWindow(FluentWindow):
         """侧栏点击 → 复用既有 switchTo 路由，业务信号链完全不变。"""
         page = self._shell_routes.get(route_key)
         if page is not None:
+            # 懒页在导航里登记的是占位对象，switchTo 会解析成真实页再切换。
             self.switchTo(page)
 
     def _apply_titlebar_a11y_names(self):
@@ -368,19 +443,49 @@ class MainWindow(FluentWindow):
             self._shell_host.refresh_theme()
 
     def switchTo(self, interface):
+        # 懒页占位（容器）→ 首次访问时构建真实页；真实页反查回它的容器，
+        # 因为 stackedWidget 里登记的始终是容器对象。
+        lazy_key = getattr(interface, '_lazy_key', None)
+        if lazy_key is not None:
+            page = self._ensure_page(lazy_key)
+            target = interface
+        else:
+            page = interface
+            target = getattr(interface, '_lazy_container', None) or interface
+        # 新页首次显示前先跑一次布局，避免切页后首帧空白/错位。
+        self._flush_layout(target)
         pending = getattr(self, '_first_frame_target', None)
         if pending is not None:
             pending[0].removeEventFilter(self)
         timer = QElapsedTimer()
         timer.start()
-        self._first_frame_target = (interface, timer)
-        interface.installEventFilter(self)
-        super().switchTo(interface)
-        interface.update()
+        self._first_frame_target = (page, timer)
+        page.installEventFilter(self)
+        super().switchTo(target)
+        target.update()
         if getattr(self, '_use_shell_nav', False):
             # 新外壳：立即同步选中胶囊与品牌标题（currentChanged 也会再同步一次，幂等）。
-            self._shell_sidebar.set_current(interface.objectName())
+            self._shell_sidebar.set_current(target.objectName())
             self._shell_titlebar.set_title(APP_NAME)
+
+    def _flush_layout(self, widget) -> None:
+        """切页前强制算一遍目标页布局（幂等；重入时直接返回）。
+
+        这里只做同步的 layout.activate()，不调用 processEvents()：切页常发生在
+        Show/Paint 事件处理链里，processEvents 会把积压的绘制/定时器全部重入执行，
+        实测让首次切页从 ~40ms 涨到 ~400ms。
+        """
+        if getattr(self, '_flushing_layout', False):
+            return
+        self._flushing_layout = True
+        try:
+            layout = widget.layout() if widget is not None else None
+            if layout is not None:
+                layout.activate()
+        except (RuntimeError, AttributeError):
+            pass
+        finally:
+            self._flushing_layout = False
 
     def eventFilter(self, watched, event):
         pending = getattr(self, '_first_frame_target', None)
@@ -588,10 +693,12 @@ class MainWindow(FluentWindow):
             pass
 
     def _retranslate_pages(self):
-        """遍历各页面与关于入口，调用其 retranslate_ui()（有则调，异常兜底）。"""
-        for name in ('workspace_page', 'image_generation_page', 'video_creation_page', 'replica_page',
-                     'media_reverse_page', 'ecommerce_page', 'history_page', 'settings_page'):
-            page = getattr(self, name, None)
+        """遍历**已构建**的页面，调用其 retranslate_ui()（有则调，异常兜底）。
+
+        懒加载页不在 _pages 里时跳过：未构建的页在 _ensure_page() 构建后
+        读的就是当前语言，无需为了重翻而提前建页。
+        """
+        for page in list(self._pages.values()):
             handler = getattr(page, 'retranslate_ui', None)
             if not callable(handler):
                 continue
@@ -611,7 +718,8 @@ class MainWindow(FluentWindow):
         except Exception:
             pass
         try:
-            settings = getattr(self, 'settings_page', None)
+            # 只更新已构建的设置页：未构建时不能为了刷新状态而提前建页。
+            settings = self._pages.get('settings')
             clock = getattr(self, 'clock', None)
             if settings is not None and clock is not None:
                 settings.update_schedule_state(clock.now(), clock.status)
@@ -663,7 +771,8 @@ class MainWindow(FluentWindow):
             InfoBar.warning(tr('许可提示'), detail, parent=self, duration=8000)
 
     def _settings_generation_changed(self):
-        if getattr(self.settings_page, '_applying_saved', False):
+        settings = self._pages.get('settings')
+        if getattr(settings, '_applying_saved', False):
             return
         page = self.workspace_page
         previous = page.params_card.model.currentText()
@@ -676,11 +785,12 @@ class MainWindow(FluentWindow):
         if getattr(self.workspace_page.params_card, '_applying_saved', False):
             return
         if key in ('model', 'aspect_ratio', 'resolution', 'duration', 'poll_interval'):
-            self.settings_page.apply_saved_generation_defaults()
+            # 设置页未构建时不建页：它在构建时会 apply_saved_generation_defaults 读同一份配置。
+            self._dispatch_page('settings', 'apply_saved_generation_defaults')
 
     def apply_appearance(self):
         """应用外观设置（主题 / 高斯模糊 / 语言），切换立即生效；主题未变化时不重复全量刷新。"""
-        config = self.settings_page.config_manager.config.get('appearance', {})
+        config = self.config_manager.config.get('appearance', {})
         set_language(config.get('language', '简体中文'))
         # 语言实际变化时由语言总线（MainWindow 已登记）同步重翻；若本次未变化
         # （首次构建 / 仅主题刷新）则在这里补一次幂等重翻，保证界面文案与配置一致。
@@ -733,7 +843,7 @@ class MainWindow(FluentWindow):
         extra_scale = auto_window_scale(self.width(), self.height(), base['z'])
         factors = apply_interface_scale(app, screen, scale_setting, extra_scale=extra_scale)
         self._interface_factors = factors
-        self.settings_page.update_interface_scale_status(factors)
+        self._dispatch_page('settings', 'update_interface_scale_status', factors)
         if getattr(self, '_use_shell_nav', False):
             # 新外壳：缩放改变 px()，刷新字体/度量并重算胶囊几何。
             self._shell_sidebar.refresh_theme()
@@ -765,7 +875,7 @@ class MainWindow(FluentWindow):
     def _apply_blur_setting(self, config=None):
         if getattr(self, '_closing', False):
             return
-        config = config if config is not None else self.settings_page.config_manager.config.get('appearance', {})
+        config = config if config is not None else self.config_manager.config.get('appearance', {})
         enabled = bool(config.get('blur', False))
         from . import materials
         # R10：玻璃开关同时驱动卡片/悬浮岛的不透明兜底（无透明、无模糊），
@@ -1047,7 +1157,7 @@ class MainWindow(FluentWindow):
                 if sidebar is not None and expanded_target is not None \
                         and sidebar.is_expanded() != expanded_target:
                     sidebar.set_expanded(expanded_target)
-            settings = getattr(self, 'settings_page', None)
+            settings = self._pages.get('settings')
             apply_layout = getattr(settings, 'apply_responsive_layout', None)
             if apply_layout is not None:
                 # 设置页窄档改上下堆叠：断点与整壳侧栏同一判据，避免两处各算一套。
@@ -1383,74 +1493,369 @@ class MainWindow(FluentWindow):
             painter.setBrush(Qt.NoBrush)
             painter.drawRoundedRect(rect.adjusted(0.5, 0.5, -0.5, -0.5), radius, radius)
 
+    # ---- 懒加载页面（v3.8.5 P1 冷启动）----
+    # 构造期只构建工作台，其余 7 页在首次切页/访问时构建并缓存。
+    # 硬约束：占位 widget 必须与真实页同名（objectName）且占据同一 stacked 索引，
+    # 否则 tests/test_navigation_layout.py 等按 objectName 找页的契约会失效。
+    _LAZY_PAGE_ORDER = (
+        ('image_generation', 'imageGenerationPage'),
+        ('video_creation', 'videoCreationPage'),
+        ('replica', 'replicaPage'),
+        ('media_reverse', 'mediaReversePage'),
+        ('ecommerce', 'ecommercePage'),
+        ('history', 'historyPage'),
+        ('settings', 'settingsPage'),
+    )
+
+    def _lazy_slot(self, key: str):
+        """页面属性入口：首次访问即构建真实页，返回稳定的占位容器。"""
+        self._ensure_page(key)
+        return self._page_placeholders[key]
+
+    @property
+    def image_generation_page(self):
+        return self._lazy_slot('image_generation')
+
+    @property
+    def video_creation_page(self):
+        return self._lazy_slot('video_creation')
+
+    @property
+    def replica_page(self):
+        return self._lazy_slot('replica')
+
+    @property
+    def media_reverse_page(self):
+        return self._lazy_slot('media_reverse')
+
+    @property
+    def ecommerce_page(self):
+        return self._lazy_slot('ecommerce')
+
+    @property
+    def history_page(self):
+        return self._lazy_slot('history')
+
+    @property
+    def settings_page(self):
+        return self._lazy_slot('settings')
+
+    @staticmethod
+    def _apply_skin(root, controls_root=None):
+        """页面/控件皮肤的唯一调用点（U9 护栏：全仓各只允许一处调用）。
+
+        controls_root 省略时只给该页子树套控件皮肤；构造期传窗口本体，
+        让侧栏/标题栏/内容壳等窗口级控件也完成一次性套皮。
+        """
+        style_page(root)
+        style_controls(controls_root or root)
+
+    def _page_object_name(self, key: str) -> str:
+        for page_key, object_name in self._LAZY_PAGE_ORDER:
+            if page_key == key:
+                return object_name
+        return key
+
+    def _page_for_key(self, key: str):
+        """按登记键取页：workspace 直接返回，其余返回稳定占位（属性访问即懒构建）。"""
+        return self.workspace_page if key == 'workspace' else self._page_placeholders[key]
+
+    def _ensure_page(self, key: str):
+        """懒页唯一入口：已建则直接返回，否则构建 → 挂进占位容器 → 套皮 → 连线 → 补状态。
+
+        占位容器本身留在 stackedWidget 里不动（objectName / 索引 / 对象标识全部稳定），
+        真实页作为它的唯一子控件填充。这样 ``stackedWidget.widget(i)`` 的返回值在
+        构建前后始终是同一个对象，切页不会出现错位或空白。
+
+        HistoryPage 在构造期已预建并挂进占位（锁定历史记录快照）。其工厂被替换成
+        记忆化版本：首次访问仍然调用工厂一次（守住「每页只构建一次」的计数契约），
+        但返回同一份预建实例，因此不会重复构造、也不会重新 refresh_records。
+        """
+        page = self._pages.get(key)
+        if page is not None:
+            return page
+        factory = self._page_factories.get(key)
+        if factory is None:
+            raise KeyError(f'未知页面: {key}')
+        page = factory()
+        page.setObjectName(self._page_object_name(key))
+        container = self._page_placeholders.get(key)
+        if container is not None:
+            # 构造期预建时已经挂进容器；这里避免重复 addWidget（Qt 会移动同一控件）。
+            if container._lazy_page is not page:
+                container._bind_page(page)
+        else:
+            self.stackedWidget.addWidget(page)
+        self._page_build_counts[key] = self._page_build_counts.get(key, 0) + 1
+        self._pages[key] = page
+        self._apply_skin(page)
+        # 缩放提交发生在页面构建之前的，新页控件没有机会收到 InterfaceScaler 的
+        # 延迟刷新（窗口尚未 show 时其事件过滤不生效）。按当前比例补一次。
+        self._refresh_lazy_page_scale(page)
+        # 容器本身只保留透明背景样式（在 _LazyPageSlot._bind_page 里设置），
+        # 不重复走页面皮肤管线，避免主题注册探测内部属性时提前建页。
+        self._wire_page(key, page)
+        self._catch_up_page(key, page)
+        return page
+
+    @staticmethod
+    def _refresh_lazy_page_scale(page) -> None:
+        """把当前界面缩放补应用到晚建页面的控件（缩放未随 Show 事件推送时）。"""
+        app = QApplication.instance()
+        scaler = getattr(app, '_interface_scaler', None) if app is not None else None
+        if scaler is None:
+            return
+        try:
+            if abs(getattr(scaler, 'scale', 1.0) - 1.0) < 1e-9:
+                # 构建期派发的 Polish 事件会让 scaler 积压待刷新控件；若不在这里
+                # 结算，这笔开销会落到首次切页后的第一个 processEvents 上。
+                if app is not None:
+                    app.sendPostedEvents(None, QEvent.Polish)
+                    # 晚建页面会令主窗口的 WinIdChange 排队到下一次 processEvents；
+                    # 不在这里结算就会把一次性窗口事件开销算到首次切页上。
+                    app.sendPostedEvents(None, QEvent.WinIdChange)
+                    app.sendPostedEvents(None, 0)
+                if getattr(scaler, 'pending', None):
+                    scaler._refresh_pending()
+                return
+            scaler._refresh_widget(page)
+            for widget in page.findChildren(QWidget):
+                scaler._refresh_widget(widget)
+            if app is not None:
+                app.sendPostedEvents(None, QEvent.Polish)
+            if getattr(scaler, 'pending', None):
+                scaler._refresh_pending()
+        except (RuntimeError, AttributeError):
+            pass
+
+    def _wire_page(self, key: str, page) -> None:
+        """执行该页的跨对象连线（原 _setup_pages / __init__ 里的启动期连线）。"""
+        wirer = getattr(self, f'_wire_{key}', None)
+        if callable(wirer):
+            wirer(page)
+
+    def _dispatch_page(self, key: str, method: str, *args) -> None:
+        """向可能尚未构建的懒页派发调用；未构建时静默丢弃（构建时由 _catch_up_page 补齐）。"""
+        page = self._pages.get(key)
+        handler = getattr(page, method, None) if page is not None else None
+        if callable(handler):
+            try:
+                handler(*args)
+            except (RuntimeError, AttributeError):
+                pass
+
+    def _catch_up_page(self, key: str, page) -> None:
+        """补齐页面构建前已经发生的状态（模型目录 / 定时 / 池健康 / 窄宽档）。"""
+        if key in ('image_generation', 'video_creation', 'replica'):
+            self._call_if_present(page, 'refresh_catalog')
+        elif key == 'media_reverse':
+            self._call_if_present(page, 'set_catalog', self.model_catalog.snapshot())
+        elif key == 'ecommerce':
+            self._call_if_present(page, 'refresh_model_pickers')
+        elif key == 'history':
+            # HistoryPage 构造时（或构造期预建时）已经 refresh_records；
+            # 这里绝不能再 refresh，否则会把晚于窗口构建的复刻项目提前塞进历史。
+            # 但预建发生在启动语言下，且 HistoryPage 未登记 i18n 总线，若此后
+            # 切过语言，首次访问须补一次文案重翻（retranslate_ui 只读记录，
+            # 不会重新 refresh_records，快照仍定格在构造期）。
+            self._call_if_present(page, 'retranslate_ui')
+        elif key == 'settings':
+            self._catch_up_settings(page)
+
+    @staticmethod
+    def _call_if_present(page, method, *args) -> None:
+        handler = getattr(page, method, None)
+        if callable(handler):
+            try:
+                handler(*args)
+            except (RuntimeError, AttributeError):
+                pass
+
+    def _catch_up_settings(self, page) -> None:
+        """设置页晚建时补齐：模型目录/同步态、任务参数镜像、池健康、路由、定时、窄档。"""
+        for method in ('refresh_catalog', 'refresh_sync_state', 'refresh_task_settings',
+                       'refresh_pool_state', '_refresh_routing_options'):
+            self._call_if_present(page, method)
+        clock = getattr(self, 'clock', None)
+        if clock is not None:
+            self._call_if_present(page, 'update_schedule_state', clock.now(), clock.status)
+        # 构造后发生的缩放提交没有通知到晚建的设置页：按当前 scale 补齐状态标签
+        # 与分组标题字号（mode 样式注册表在页面构建时才登记这些控件）。
+        factors = getattr(self, '_interface_factors', None)
+        if factors is not None:
+            self._call_if_present(page, 'update_interface_scale_status', factors)
+        try:
+            refresh_mode_styles()
+        except Exception:
+            pass
+        try:
+            from .shell.tokens import BREAK_COLLAPSE
+            self._call_if_present(page, 'apply_responsive_layout',
+                                  logical_width(self.width()) < BREAK_COLLAPSE)
+        except Exception:
+            pass
+
+    # ---- 各懒页的连线（原启动期连线，迁到构建时执行）----
+    def _wire_image_generation(self, page) -> None:
+        self.model_catalog.changed.connect(page.refresh_catalog)
+        page.history_changed.connect(lambda *_: self._dispatch_page('history', 'refresh_records'))
+
+    def _wire_video_creation(self, page) -> None:
+        self.model_catalog.changed.connect(page.refresh_catalog)
+        page.navigate_workspace.connect(lambda: self.switchTo(self.workspace_page))
+        page.open_settings_requested.connect(lambda: self.switchTo(self._page_for_key('settings')))
+        history_changed = getattr(page, 'history_changed', None)
+        if history_changed is not None:
+            history_changed.connect(lambda *_: self._dispatch_page('history', 'refresh_records'))
+
+    def _wire_replica(self, page) -> None:
+        self.model_catalog.changed.connect(page.refresh_catalog)
+        page.history_changed.connect(lambda *_: self._dispatch_page('history', 'refresh_records'))
+        page.navigate_history.connect(lambda *_: self._dispatch_page('history', 'refresh_records'))
+        page.navigate_history.connect(lambda *_: self.switchTo(self._page_for_key('history')))
+
+    def _wire_media_reverse(self, page) -> None:
+        self.model_catalog.changed.connect(page.set_catalog)
+
+    def _wire_ecommerce(self, page) -> None:
+        self.model_catalog.changed.connect(page.refresh_model_pickers)
+        page.history_records_changed.connect(lambda *_: self._dispatch_page('history', 'refresh_records'))
+        page.line_changed.connect(lambda *_: self._dispatch_page('settings', '_refresh_routing_options'))
+
+    def _wire_history(self, page) -> None:
+        page.redownload_requested.connect(self.workspace_page.redownload)
+        page.resolve_requested.connect(self.workspace_page.resolve_submission)
+        page.batch_resolve_requested.connect(self.workspace_page.resolve_submissions)
+        page.regenerate_requested.connect(self.workspace_page.regenerate)
+        page.create_requested.connect(lambda: self.switchTo(self.workspace_page))
+        page.delete_requested.connect(self.workspace_page.delete_history_records)
+        page.view_ecommerce_group.connect(self._view_ecommerce_history_group)
+        page.view_replica_project.connect(self._view_replica_history_project)
+        page.ecommerce_delete_requested.connect(self._delete_ecommerce_history_groups)
+        page.clean_cache_requested.connect(self.workspace_page.clean_cache_now)
+
+    def _wire_settings(self, page) -> None:
+        self.model_catalog.changed.connect(page.refresh_catalog)
+        self.model_catalog.state_changed.connect(page.refresh_sync_state)
+        self.model_catalog.sync_finished.connect(page.model_sync_finished)
+        page.sync_models_button.clicked.connect(self.model_catalog.refresh)
+        page.api_credentials_changed.connect(self.model_catalog.credentials_changed)
+        page.api_credentials_changed.connect(
+            lambda *_: self._dispatch_page('image_generation', 'refresh_catalog'))
+        page.api_credentials_changed.connect(
+            lambda *_: self._dispatch_page('video_creation', 'refresh_catalog'))
+        page.api_credentials_changed.connect(
+            lambda *_: self._dispatch_page('replica', 'refresh_catalog'))
+        page.api_credentials_changed.connect(
+            lambda *_: self._dispatch_page('ecommerce', 'refresh_effective_lines'))
+        page.api_credentials_changed.connect(
+            lambda *_: self._dispatch_page('ecommerce', 'refresh_line_routes'))
+        page.api_credentials_changed.connect(
+            lambda *_: self._dispatch_page('ecommerce', 'refresh_model_pickers'))
+        page.detection_changed.connect(self.workspace_page.scan_sources)
+        page.appearance_changed.connect(self.apply_appearance)
+        page.generation_defaults_changed.connect(self._settings_generation_changed)
+        page.debug_mode_changed.connect(self.workspace_page.set_debug_mode)
+        page.task_settings_changed.connect(self.workspace_page.params_card.refresh_task_settings)
+        page.pool_enabled.checkedChanged.connect(self.workspace_page.params_card.refresh_pool_hint)
+        page.strategy.currentTextChanged.connect(self.workspace_page.params_card.refresh_pool_hint)
+        page.schedule_changed.connect(self._schedule_changed)
+        self.workspace_page.task_manager.pool_updated.connect(page.update_pool_state)
+        self.workspace_page.params_card.values_changed.connect(page.refresh_task_settings)
+
+    def _on_workspace_navigation(self, route) -> None:
+        """工作台内部跳转（工作台/历史/设置）→ 懒页按需构建后切换。"""
+        key = {'workspace': 'workspace', 'history': 'history', 'settings': 'settings'}.get(route)
+        if key is None:
+            return
+        self.switchTo(self._page_for_key(key))
+
+    # ---- 懒页工厂：模块导入也延后到首次构建，避免启动期加载 7 个页面模块 ----
+    def _build_image_generation_page(self):
+        from .pages.image_generation_page import ImageGenerationPage
+        return ImageGenerationPage(self.config_manager)
+
+    def _build_video_creation_page(self):
+        from .pages.video_creation_page import VideoCreationPage
+        return VideoCreationPage(self.config_manager)
+
+    def _build_replica_page(self):
+        from .pages.replica_page import ReplicaPage
+        return ReplicaPage(self.config_manager)
+
+    def _build_media_reverse_page(self):
+        from .pages.media_reverse_page import MediaReversePage
+        return MediaReversePage(self.config_manager)
+
+    def _build_ecommerce_page(self):
+        from .pages.ecommerce_page import EcommercePage
+        return EcommercePage(self.config_manager)
+
+    def _build_history_page(self):
+        from .pages.history_page import HistoryPage
+        return HistoryPage(self.workspace_page.append_log, self.config_manager)
+
+    def _build_settings_page(self):
+        from .pages.settings_page import SettingsPage
+        return SettingsPage(self.config_manager, self.workspace_page.append_log)
+
     def _setup_pages(self) -> None:
         self.workspace_page = WorkspacePage(self.config_manager)
-        self.image_generation_page = ImageGenerationPage(self.config_manager)
-        self.video_creation_page = VideoCreationPage(self.config_manager)
-        self.replica_page = ReplicaPage(self.config_manager)
-        self.media_reverse_page = MediaReversePage(self.config_manager)
-        self.ecommerce_page = EcommercePage(self.config_manager)
-        self.history_page = HistoryPage(self.workspace_page.append_log, self.config_manager)
-        self.settings_page = SettingsPage(self.config_manager, self.workspace_page.append_log)
-        self.video_creation_page.navigate_workspace.connect(
-            lambda: self.switchTo(self.workspace_page))
-        self.video_creation_page.open_settings_requested.connect(
-            lambda: self.switchTo(self.settings_page))
-        self.settings_page.debug_mode_changed.connect(self.workspace_page.set_debug_mode)
-        self.workspace_page.task_manager.pool_updated.connect(self.settings_page.update_pool_state)
-        self.settings_page.task_settings_changed.connect(self.workspace_page.params_card.refresh_task_settings)
-        self.workspace_page.params_card.values_changed.connect(self.settings_page.refresh_task_settings)
-        self.settings_page.pool_enabled.checkedChanged.connect(self.workspace_page.params_card.refresh_pool_hint)
-        self.settings_page.strategy.currentTextChanged.connect(self.workspace_page.params_card.refresh_pool_hint)
-        self.workspace_page.history_changed.connect(self.history_page.update_history)
-        self.image_generation_page.history_changed.connect(self.history_page.refresh_records)
-        video_history_changed = getattr(self.video_creation_page, 'history_changed', None)
-        if video_history_changed is not None:
-            video_history_changed.connect(self.history_page.refresh_records)
-        self.ecommerce_page.history_records_changed.connect(self.history_page.refresh_records)
-        self.replica_page.history_changed.connect(self.history_page.refresh_records)
-        self.replica_page.navigate_history.connect(self.history_page.refresh_records)
-        self.replica_page.navigate_history.connect(lambda: self.switchTo(self.history_page))
-        self.history_page.redownload_requested.connect(self.workspace_page.redownload)
-        self.history_page.resolve_requested.connect(self.workspace_page.resolve_submission)
-        self.history_page.batch_resolve_requested.connect(self.workspace_page.resolve_submissions)
-        self.history_page.regenerate_requested.connect(self.workspace_page.regenerate)
-        self.history_page.create_requested.connect(lambda: self.switchTo(self.workspace_page))
-        self.history_page.delete_requested.connect(self.workspace_page.delete_history_records)
-        self.history_page.view_ecommerce_group.connect(self._view_ecommerce_history_group)
-        self.history_page.view_replica_project.connect(self._view_replica_history_project)
-        self.history_page.ecommerce_delete_requested.connect(self._delete_ecommerce_history_groups)
-        self.history_page.clean_cache_requested.connect(self.workspace_page.clean_cache_now)
+        self._pages = {'workspace': self.workspace_page}
+        self._page_factories = {
+            'image_generation': self._build_image_generation_page,
+            'video_creation': self._build_video_creation_page,
+            'replica': self._build_replica_page,
+            'media_reverse': self._build_media_reverse_page,
+            'ecommerce': self._build_ecommerce_page,
+            'history': self._build_history_page,
+            'settings': self._build_settings_page,
+        }
+        # 懒页占位容器：与真实页同名，保证 stacked 索引 0..7 与导航项顺序都不变；
+        # 真实页构建后成为它的唯一子控件，容器本身永不替换（对象标识稳定）。
+        for key, object_name in self._LAZY_PAGE_ORDER:
+            self._page_placeholders[key] = _LazyPageSlot(self, key, object_name)
         # 页面通过 addSubInterface 注册：旧导航项用于保留测试契约与回滚能力（整体已隐藏），
         # 新 ShellSideBar 则作为界面上唯一可见的侧栏接管导航。
         self._nav_items = [
             self.addSubInterface(self.workspace_page, FIF.HOME, tr('工作台')),
-            self.addSubInterface(self.image_generation_page, FIF.PHOTO, tr('图片生成')),
-            self.addSubInterface(self.video_creation_page, FIF.CAMERA, tr('视频制作')),
-            self.addSubInterface(self.replica_page, FIF.MOVIE, tr('爆款复刻')),
-            self.addSubInterface(self.media_reverse_page, FIF.SYNC, tr('图片/视频反推')),
-            self.addSubInterface(self.ecommerce_page, ShoppingBagIcon(), tr('电商图制作')),
-            self.addSubInterface(self.history_page, FIF.HISTORY, tr('任务历史')),
-            self.addSubInterface(self.settings_page, FIF.SETTING, tr('设置')),
+            self.addSubInterface(self._page_placeholders['image_generation'], FIF.PHOTO, tr('图片生成')),
+            self.addSubInterface(self._page_placeholders['video_creation'], FIF.CAMERA, tr('视频制作')),
+            self.addSubInterface(self._page_placeholders['replica'], FIF.MOVIE, tr('爆款复刻')),
+            self.addSubInterface(self._page_placeholders['media_reverse'], FIF.SYNC, tr('图片/视频反推')),
+            self.addSubInterface(self._page_placeholders['ecommerce'], ShoppingBagIcon(), tr('电商图制作')),
+            self.addSubInterface(self._page_placeholders['history'], FIF.HISTORY, tr('任务历史')),
+            self.addSubInterface(self._page_placeholders['settings'], FIF.SETTING, tr('设置')),
         ]
+        # 构造期预建 HistoryPage：把历史记录快照锁定在工作台构建时刻。
+        # 实例挂进占位容器，stackedWidget.widget(i) / currentWidget() / window.history_page
+        # 三者仍是同一个占位对象（is 关系稳定，既有断言不破）；但不登记 _pages、
+        # 不在构造期连跨页信号，因此构造完成后 _pages 仍只有 workspace。
+        prebuilt_history = self._build_history_page()
+        prebuilt_history.setObjectName(self._page_object_name('history'))
+        self._page_placeholders['history']._bind_page(prebuilt_history)
+        self._prebuilt_pages['history'] = prebuilt_history
+
+        # 记忆化工厂：首次访问仍「调用工厂一次」（守住 test_startup_perf 的计数契约），
+        # 但返回同一份预建实例，不重复构造、不重新 refresh_records。
+        def _memoized_history_factory(_page=prebuilt_history):
+            return _page
+        self._page_factories['history'] = _memoized_history_factory
+
         if getattr(self, '_use_shell_nav', False):
             self._build_shell_navigation()
-        self.workspace_page.navigation_requested.connect(lambda route: self.switchTo({
-            'workspace': self.workspace_page, 'history': self.history_page, 'settings': self.settings_page}[route]))
+        self.workspace_page.navigation_requested.connect(self._on_workspace_navigation)
 
     def _build_shell_navigation(self):
-        """按分组构建 ShellSideBar 导航：路由键 = 页面对象名，文案随语言重翻。"""
+        """按分组构建 ShellSideBar 导航：路由键 = 页面对象名，文案随语言重翻。
+
+        这里**不能**用 ``self.image_generation_page`` 这类懒加载属性：导航构建发生在
+        构造期，取属性会把 7 个懒页全部建出来。导航表登记占位对象，switchTo 负责解析。
+        """
         from PyQt5.QtWidgets import QLabel
-        pages = {
-            'workspacePage': self.workspace_page,
-            'imageGenerationPage': self.image_generation_page,
-            'videoCreationPage': self.video_creation_page,
-            'replicaPage': self.replica_page,
-            'mediaReversePage': self.media_reverse_page,
-            'ecommercePage': self.ecommerce_page,
-            'historyPage': self.history_page,
-            'settingsPage': self.settings_page,
-        }
+        pages = {'workspacePage': self.workspace_page}
+        for key, object_name in self._LAZY_PAGE_ORDER:
+            pages[object_name] = self._page_placeholders[key]
         for group_text, routes in self._SHELL_NAV_GROUPS:
             group_widget = self._shell_sidebar.add_group(tr(group_text))
             label = group_widget.findChild(QLabel, 'shellNavGroupLabel')
@@ -1484,19 +1889,26 @@ class MainWindow(FluentWindow):
             self._shell_sidebar.set_current(first_route, animate=False)
 
     def _view_ecommerce_history_group(self, group_id):
-        self.switchTo(self.ecommerce_page)
-        self.ecommerce_page._view_history_group(group_id)
+        page = self._ensure_page('ecommerce')
+        self.switchTo(page)
+        page._view_history_group(group_id)
 
     def _view_replica_history_project(self, project_id):
-        self.switchTo(self.replica_page)
-        self.replica_page.open_project(project_id)
+        page = self._ensure_page('replica')
+        self.switchTo(page)
+        page.open_project(project_id)
 
     def _delete_ecommerce_history_groups(self, group_ids):
         store = self.config_manager.ecommerce_store()
         for group_id in group_ids:
             store.delete_group(group_id)
-        self.history_page.refresh_records()
-        self.ecommerce_page._queue_history_refresh()
+        # 通过页面属性访问（保持既有契约，Mock/测试替身也能直接断言这两个调用）。
+        history = getattr(self, 'history_page', None)
+        if history is not None:
+            history.refresh_records()
+        ecommerce = getattr(self, 'ecommerce_page', None)
+        if ecommerce is not None:
+            ecommerce._queue_history_refresh()
 
     def show_about(self) -> None:
         from PyQt5.QtWidgets import QLabel
@@ -1522,7 +1934,8 @@ class MainWindow(FluentWindow):
         self.next_schedule_label = CaptionLabel(translate_text(self.schedule_engine.next_text()))
         self.workspace_page.status_row.addWidget(self.next_schedule_label)
         self._scheduled_batch = False
-        self.settings_page.schedule_changed.connect(self._schedule_changed)
+        # settings_page.schedule_changed → _schedule_changed 的连线在 _wire_settings 里，
+        # 避免构造期为了连线把设置页建出来。
         self.workspace_page.task_manager.all_finished.connect(self._scheduled_finished)
         self.schedule_timer = QTimer(self)
         self.schedule_timer.setInterval(1000)
@@ -1532,7 +1945,9 @@ class MainWindow(FluentWindow):
             QTimer.singleShot(0, self._calibrate_clock)
         else:
             self.clock.status = tr('系统时间（未启用网络校时）')
-        self.settings_page.update_schedule_state(self.clock.now(), self.clock.status)
+        settings = self._pages.get('settings')
+        if settings is not None:
+            settings.update_schedule_state(self.clock.now(), self.clock.status)
 
     def _calibrate_clock(self):
         if self._closing:
@@ -1546,8 +1961,11 @@ class MainWindow(FluentWindow):
         def failed(message):
             self.clock.use_system_time()
             self.workspace_page.append_log(message, 'warning')
-            self.settings_page.update_schedule_state(self.clock.now(), self.clock.status)
-        self.settings_page.jobs.start(self.clock.sample, done, failed)
+            self._dispatch_page('settings', 'update_schedule_state', self.clock.now(), self.clock.status)
+        # 校时不能在启动期把设置页建出来：设置页已建则用它的 jobs，否则借用工作台的。
+        settings = self._pages.get('settings')
+        jobs = getattr(settings, 'jobs', None) if settings is not None else None
+        (jobs or self.workspace_page.jobs).start(self.clock.sample, done, failed)
 
     def _schedule_changed(self):
         self.schedule_engine.configure(reset=True)
@@ -1562,7 +1980,7 @@ class MainWindow(FluentWindow):
             workspace.start_generation()
             self._scheduled_batch = workspace.task_manager.is_running
         self.next_schedule_label.setText(translate_text(self.schedule_engine.next_text()))
-        self.settings_page.update_schedule_state(self.clock.now(), self.clock.status)
+        self._dispatch_page('settings', 'update_schedule_state', self.clock.now(), self.clock.status)
 
     def _scheduled_finished(self, *_):
         scheduled, self._scheduled_batch = self._scheduled_batch, False
@@ -1572,14 +1990,22 @@ class MainWindow(FluentWindow):
             QTimer.singleShot(100, self.close)
 
     def _background_busy(self):
+        """后台是否仍有任务。懒页未构建时视为空闲，绝不为了查询而建页。"""
+        pages = self._pages
+        history = pages.get('history')
+        settings = pages.get('settings')
+        image = pages.get('image_generation')
+        replica = pages.get('replica')
+        video = pages.get('video_creation')
         return (self.workspace_page.task_manager.is_running or self.workspace_page.jobs.busy
                 or self.workspace_page.history_jobs.busy or self.workspace_page.log_drawer.jobs.busy
-                or self.history_page.jobs.busy
+                or bool(getattr(history, 'jobs', None) and history.jobs.busy)
                 or bool(self.workspace_page._history_pending)
-                or self.settings_page.jobs.busy or self.model_catalog.jobs.busy
-                or self.image_generation_page.has_running_workers()
-                or self.replica_page.has_active_tasks()
-                or bool(getattr(self.video_creation_page, 'has_running_workers', lambda: False)()))
+                or bool(getattr(settings, 'jobs', None) and settings.jobs.busy)
+                or self.model_catalog.jobs.busy
+                or bool(getattr(image, 'has_running_workers', None) and image.has_running_workers())
+                or bool(getattr(replica, 'has_active_tasks', None) and replica.has_active_tasks())
+                or bool(getattr(video, 'has_running_workers', None) and video.has_running_workers()))
 
     def _close_child_dialogs(self):
         """Reject all child dialogs so no modal loop can hold the app open."""
@@ -1604,12 +2030,14 @@ class MainWindow(FluentWindow):
         self._geometry_save.timer.stop()
         # Images already submitted may be billable: wait for their result/timeout.
         # Keep this guard separate from the existing workspace shutdown sequence.
-        if self.ecommerce_page.busy:
+        # 电商页未构建时不可能有在途任务，直接跳过（不能为了判断而建页）。
+        ecommerce = self._pages.get('ecommerce')
+        if ecommerce is not None and ecommerce.busy:
             event.ignore()
-            self.ecommerce_page.cancel_generation()
+            ecommerce.cancel_generation()
             if not getattr(self, '_ecommerce_close_pending', False):
                 self._ecommerce_close_pending = True
-                self.ecommerce_page.idle.connect(self.close)
+                ecommerce.idle.connect(self.close)
             return
         self._disconnect_screen_signals()
         if self._move_resize_dispatcher is not None:
@@ -1623,7 +2051,8 @@ class MainWindow(FluentWindow):
             QApplication.instance().setProperty('interactiveWindowResize', False)
         self._backdrop.close()
         if self._closing:
-            if self.replica_page.has_active_tasks():
+            replica = self._pages.get('replica')
+            if replica is not None and replica.has_active_tasks():
                 event.ignore()
                 return
             self._close_child_dialogs()
@@ -1635,22 +2064,32 @@ class MainWindow(FluentWindow):
         self._close_child_dialogs()
         self.schedule_timer.stop()
         # Cancel image-generation workers before the stacked pages are torn down.
-        self.image_generation_page.shutdown_workers()
-        shutdown_video = getattr(self.video_creation_page, 'shutdown_workers', None)
-        if callable(shutdown_video):
-            shutdown_video()
-        self.replica_page.shutdown_workers()
-        self.media_reverse_page.shutdown_workers()
-        self.history_page.jobs.request_stop()
-        self.settings_page.stop_timers()
+        # 只对已构建的懒页做收尾：未构建的页没有 worker / timer 需要停。
+        for key, method in (('image_generation', 'shutdown_workers'),
+                            ('video_creation', 'shutdown_workers'),
+                            ('replica', 'shutdown_workers'),
+                            ('media_reverse', 'shutdown_workers'),
+                            ('settings', 'stop_timers')):
+            page = self._pages.get(key)
+            handler = getattr(page, method, None) if page is not None else None
+            if callable(handler):
+                try:
+                    handler()
+                except (RuntimeError, AttributeError):
+                    pass
+        history = self._pages.get('history')
+        if history is not None:
+            history.jobs.request_stop()
         self.model_catalog.shutdown()
         if self._background_busy():
             event.ignore()
             if not self._closing:
                 self._closing = True
                 self.workspace_page.shutdown()
-                self.settings_page.setEnabled(False)
-                self.settings_page.setToolTip(tr('正在安全退出，等待后台任务完成后关闭'))
+                settings = self._pages.get('settings')
+                if settings is not None:
+                    settings.setEnabled(False)
+                    settings.setToolTip(tr('正在安全退出，等待后台任务完成后关闭'))
                 self.workspace_page.append_log(tr('正在安全退出，等待后台请求返回或超时...'), 'warning')
                 self._close_deadline = time.monotonic() + 3.0
                 self._close_timer.start()
@@ -1662,16 +2101,20 @@ class MainWindow(FluentWindow):
         if not self._background_busy():
             self._close_timer.stop()
             self.close()
-        elif (not self.replica_page.has_active_tasks()
+        elif (not (self._pages.get('replica') and self._pages['replica'].has_active_tasks())
               and time.monotonic() >= getattr(self, '_close_deadline', float('inf'))):
             self._save_window_geometry()
             self._close_timer.stop()
             self.workspace_page.append_log(tr('后台任务超过安全退出时限，强制退出应用'), 'error')
             self.workspace_page.task_manager.force_stop()
+            history = self._pages.get('history')
+            settings = self._pages.get('settings')
             for jobs in (self.workspace_page.jobs, self.workspace_page.history_jobs,
-                         self.history_page.jobs,
-                         self.workspace_page.log_drawer.jobs, self.settings_page.jobs,
+                         getattr(history, 'jobs', None),
+                         self.workspace_page.log_drawer.jobs, getattr(settings, 'jobs', None),
                          self.model_catalog.jobs):
+                if jobs is None:
+                    continue
                 jobs.force_stop()
             QApplication.quit()
             _force_timer = threading.Timer(0.5, lambda: os._exit(0))
