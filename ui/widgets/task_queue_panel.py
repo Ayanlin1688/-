@@ -12,11 +12,14 @@ from core.prompt_detector import short_model_name, SOURCE_TEXT
 from core.model_catalog import builtin_models
 from ..components.model_selector import usable, model_label
 
-from PyQt5.QtWidgets import QListWidget, QListWidgetItem, QGridLayout, QWidget, QVBoxLayout, QHBoxLayout, QSizePolicy
+from PyQt5.QtWidgets import (QListWidget, QListWidgetItem, QGridLayout, QWidget, QVBoxLayout,
+                             QHBoxLayout, QSizePolicy)
 from qfluentwidgets import IconWidget, FluentIcon as FIF, RoundMenu, Action, PushButton, InfoBar
 
+from .. import materials
+from ..tokens import px, RADIUS
 from ..components.custom_widgets import BodyLabel, ComboBox, CaptionLabel, StrongBodyLabel, make_card
-
+from ..components.empty_state import EmptyStateWidget
 
 FILTER_KEYS = ['全部', '等待中', '生成中', '上传中', '提交中', '下载中', '重试中', '等待冷却',
                '已暂停', '已完成', '失败', '重复', '提交待确认', '已跳过', '已取消']
@@ -27,8 +30,13 @@ class TaskQueueRow(QWidget):
 
     def __init__(self, number: int, name: str, status: str, color: str, parent=None, model='', source='') -> None:
         super().__init__(parent)
+        # U7-c：数据行最小高 38（px 随界面缩放），内容仍按自然高度排布，
+        # 125%/150% 下两行（标题 + 模型）不会被固定高度裁切。
+        self.setMinimumHeight(px(38))
         layout = QHBoxLayout(self)
-        layout.setContentsMargins(10, 6, 10, 6)
+        # 上下 5px：38px 行内仍留 28px 给「标题 + 模型」两行，
+        # 100%/125%/150% 下均不会出现 1px 文字挤压。
+        layout.setContentsMargins(10, 5, 10, 5)
         layout.setSpacing(8)
         dot = StatusDot(color, active=status in {'生成中', '上传中', '提交中', '下载中'})
         dot.setTextColor(color, color)
@@ -57,6 +65,8 @@ class TaskQueueRow(QWidget):
 class TaskGroupHeader(QWidget):
     def __init__(self, product, task_count, collapsed=False, parent=None):
         super().__init__(parent)
+        # U7-c：分组头与任务行同一最小高，切主题时徽章底色随 token 重刷。
+        self.setMinimumHeight(px(38))
         layout = QHBoxLayout(self)
         layout.setContentsMargins(10, 7, 10, 7)
         layout.setSpacing(7)
@@ -64,9 +74,26 @@ class TaskGroupHeader(QWidget):
         self.indicator.setFixedSize(12, 12)
         self.title = StrongBodyLabel(product)
         self.count = CaptionLabel(f'{task_count} {tr("个任务")}')
+        self.count.setObjectName('taskGroupCountBadge')
+        self.count.setAlignment(Qt.AlignCenter)
+        self.count.setFixedHeight(px(20))
+        self.count.setMinimumWidth(px(20))
+        self._apply_badge_style()
+        materials.register_theme_callback(self._apply_badge_style)
         layout.addWidget(self.indicator)
         layout.addWidget(self.title, 1)
         layout.addWidget(self.count)
+
+    def _apply_badge_style(self):
+        """分组计数徽章：20px 高，填充与圆角只从 materials/token 取。"""
+        try:
+            fill = materials.rgba(materials.card_fill().getRgb())
+            border = materials.rgba(materials.surface_border().getRgb())
+            self.count.setStyleSheet(
+                'background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:0 %dpx;'
+                % (fill, materials.palette()['text2'], border, px(6), px(6)))
+        except RuntimeError:
+            pass
 
 
 class TaskQueuePanel(QWidget):
@@ -83,15 +110,22 @@ class TaskQueuePanel(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 8, 0)
         root.setSpacing(10)
+        # V18：标题与筛选/重置按钮同处一行、垂直居中，消除跨行基线漂移。
+        toolbar = QHBoxLayout()
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(8)
         self.heading = StrongBodyLabel(tr('任务队列'))
-        root.addWidget(self.heading)
+        toolbar.addWidget(self.heading, 0, Qt.AlignVCenter)
+        toolbar.addStretch(1)
         self.filter_box = ComboBox()
         self.filter_box.addItems([tr(key) for key in FILTER_KEYS])
-        root.addWidget(self.filter_box)
+        toolbar.addWidget(self.filter_box, 0, Qt.AlignVCenter)
         self.reset_models_button = PushButton(FIF.SYNC, tr('重置模型识别'))
         self.reset_models_button.setToolTip(tr('全部重置为自动识别'))
         self.reset_models_button.clicked.connect(self.reset_models_requested)
-        root.addWidget(self.reset_models_button)
+        toolbar.addWidget(self.reset_models_button, 0, Qt.AlignVCenter)
+        root.addLayout(toolbar)
+        self.toolbar = toolbar
         self.list = QListWidget()
         self.list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.list.setSelectionMode(QListWidget.SingleSelection)
@@ -106,6 +140,22 @@ class TaskQueuePanel(QWidget):
         self.list.customContextMenuRequested.connect(self._show_model_menu)
         self.filter_box.currentTextChanged.connect(self._filter)
         root.addWidget(self.list, 1)
+        # 空态：复用统一 EmptyStateWidget，替代裸空 QListWidget。
+        # list 与信号链始终保留，只切换可见性；不重建控件，select_task/_filter 不受影响。
+        self.empty_state = EmptyStateWidget(
+            icon=FIF.FOLDER,
+            title=tr('暂无任务'),
+            caption=tr('选择分镜提示词目录后会自动扫描并匹配参考图'),
+            parent=self, icon_size=40)
+        self.empty_state.setObjectName('taskQueueEmptyPanel')
+        # 基类没有「选择目录」业务入口，隐藏按钮避免出现无响应的死控件。
+        self.empty_state.action_button.setVisible(False)
+        root.addWidget(self.empty_state, 1)
+        root.setAlignment(self.empty_state, Qt.AlignTop)
+        # 基类空态默认隐藏：只有基类自己的 update_tasks([]) 才切换显示，
+        # 子类 WorkspaceTaskTable 完全接管空态，不受此处默认态影响。
+        self.empty_state.setVisible(False)
+        self.list.setVisible(False)
         self._current_product = ''
         self._product_progress = (0, 0)
         self.current_product_label = CaptionLabel(tr('当前产品') + ' —')
@@ -139,17 +189,19 @@ class TaskQueuePanel(QWidget):
         self._collapsed = set()
 
     def _apply_list_style(self):
-        from ..materials import is_light, palette, rgba
-        from ..tokens import RADIUS
-        th = palette()
-        bg = 'rgba(15,26,52,0.04)' if is_light() else 'rgba(0,0,0,0.15)'
-        border = rgba(th['border'])
+        th = materials.palette()
+        # surface.card：列表容器底色与描边只从 materials token 取。
+        bg = materials.rgba(materials.card_fill().getRgb())
+        border = materials.rgba(th['border'])
         ar, ag, ab = th['accent_rgb']
         self.list.setStyleSheet(
             f"QListWidget {{ background: {bg}; border: 1px solid {border}; border-radius: {RADIUS['container']}px; }}"
             f"QListWidget::item {{ background: transparent; border-radius: {RADIUS['control']}px; }}"
             f"QListWidget::item:selected {{ background: qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 rgba({ar},{ag},{ab},0.38),stop:1 rgba({ar},{ag},{ab},0.14)); }}"
         )
+        # 6px 细滚动条：直接复用工作台任务表的唯一实现，避免第四份颜色副本。
+        from .workspace_task_table import _thin_scrollbar_style
+        self.list.verticalScrollBar().setStyleSheet(_thin_scrollbar_style())
 
     def _refresh_list_style(self):
         try:
@@ -176,6 +228,8 @@ class TaskQueuePanel(QWidget):
         self._tasks = list(tasks)
         self._task_items = {}
         self._group_items = {}
+        self.list.setVisible(bool(tasks))
+        self.empty_state.setVisible(not tasks)
         self.list.blockSignals(True)
         self.list.clear()
         grouped_counts = {}
@@ -334,6 +388,8 @@ class TaskQueuePanel(QWidget):
             self.reset_models_button.setText(tr('重置模型识别'))
             self.reset_models_button.setToolTip(
                 tr('队列运行中，完成后可重置模型') if not self.models_editable else tr('全部重置为自动识别'))
+            self.empty_state.set_texts(
+                tr('暂无任务'), tr('选择分镜提示词目录后会自动扫描并匹配参考图'))
             for label, key in self.stat_title_labels:
                 label.setText(tr(key))
             if self._current_product:

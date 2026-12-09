@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import QApplication
 from PyQt5.QtCore import QCoreApplication, QEvent, Qt
 from core.config_manager import ConfigManager
 from core.model_catalog import builtin_models
+from ui.tokens import px
 from test_model_catalog import CatalogServer
 from test_task_manager import wait_until
 
@@ -121,11 +122,11 @@ class ModelUiTests(unittest.TestCase):
             id='jt-image-2.5-sunburst', kind='image', available=True)},
             'jt-image-2.5-sunburst', kind='image')
         self.assertEqual(combo.sizeHint().width(), 260)
-        self.assertEqual(combo.sizeHint().height(), 33)
+        self.assertEqual(combo.sizeHint().height(), px(28))
         self.assertGreaterEqual(combo.minimumSizeHint().width(), 140)
-        self.assertEqual(combo.minimumSizeHint().height(), 33)
+        self.assertEqual(combo.minimumSizeHint().height(), px(28))
         combo.show()
-        combo.resize(140, 33)
+        combo.resize(140, px(28))
         self.app.processEvents()
         self.assertEqual(combo.value(), 'jt-image-2.5-sunburst')
         self.assertEqual(combo.toolTip(), 'jt-image-2.5-sunburst')

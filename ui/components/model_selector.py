@@ -2,11 +2,53 @@
 import re
 
 from PyQt5.QtCore import Qt, QSignalBlocker, QSize
+from PyQt5.QtGui import QColor, QFont
 from PyQt5.QtWidgets import QAction, QSizePolicy
 from qfluentwidgets import ComboBox, EditableComboBox
 from qfluentwidgets.components.widgets.combo_box import ComboBoxMenu
 from core.model_catalog import builtin_models, classify_model, normalize_model_id, resolve_model_id
 from core.i18n import translate_text, tr
+
+from .. import materials
+from ..tokens import px
+from .control_skin import metric
+
+
+def _selected_weight_font(font):
+    """下拉项选中态字重 600（DemiBold），其余属性保持原样。"""
+    updated = QFont(font)
+    if updated.weight() < QFont.DemiBold:
+        updated.setWeight(QFont.DemiBold)
+    return updated
+
+
+def _style_combo_menu(combo):
+    """弹层走 surface.card.subtle：低 alpha 卡片底 + input_radius 圆角。
+
+    颜色全部取 materials；在下拉打开时与主题切换后各刷新一次，兼容
+    control_skin 运行期替换的 studio_combo_menu。
+    """
+    menu = getattr(combo, 'dropMenu', None)
+    view = getattr(menu, 'view', None)
+    if view is None:
+        return
+    fill = materials.card_fill()
+    subtle = QColor(fill)
+    subtle.setAlpha(max(24, fill.alpha() // 3))
+    border = materials.surface_border()
+    ar, ag, ab = materials.accent_rgb()
+    rules = (
+        'QListWidget {background:%s; border:1px solid %s; border-radius:%dpx;}'
+        'QListWidget::item {border-radius:%dpx;}'
+        'QListWidget::item:selected, QListWidget::item:hover {background:rgba(%d,%d,%d,0.2);}'
+        % (materials.rgba(subtle.getRgb()), materials.rgba(border.getRgb()),
+           px(metric('input_radius')), px(metric('menu_item_radius')), ar, ag, ab))
+    view.setStyleSheet(rules)
+    for index in range(view.count()):
+        item = view.item(index)
+        font = _selected_weight_font(item.font())
+        if font != item.font():
+            item.setFont(font)
 
 
 def catalog_snapshot(config_manager, capability=None):
@@ -38,6 +80,7 @@ class _ModelMenu(ComboBoxMenu):
         owner = self.parent()
         description = owner.descriptions.get(action.text(), '')
         action.setToolTip(description)
+        action.setFont(_selected_weight_font(action.font()))
         super().addAction(action)
         item = self.view.item(self.view.count() - 1)
         item.setToolTip(description)
@@ -64,12 +107,19 @@ class ModelComboBox(ComboBox):
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.setMaxVisibleItems(12)
         self.currentIndexChanged.connect(self._update_tooltip)
+        materials.register_theme_callback(self._refresh_menu_style)
+
+    def _refresh_menu_style(self):
+        try:
+            _style_combo_menu(self)
+        except RuntimeError:
+            pass
 
     def sizeHint(self):
-        return QSize(220, 33)
+        return QSize(220, px(28))
 
     def minimumSizeHint(self):
-        return QSize(80, 33)
+        return QSize(80, px(28))
 
     def currentText(self):
         return self.currentData() or ''
@@ -95,6 +145,7 @@ class ModelComboBox(ComboBox):
 
     def _showComboMenu(self):
         super()._showComboMenu()
+        _style_combo_menu(self)
         menu = getattr(self, 'dropMenu', None)
         if menu is None:
             return
@@ -195,6 +246,7 @@ class _ModelPickMenu(ComboBoxMenu):
             tooltip = self.tooltips.get(action.text())
             if tooltip:
                 action.setToolTip(tooltip)
+            action.setFont(_selected_weight_font(action.font()))
         return super().addAction(action)
 
 
@@ -225,15 +277,26 @@ class ModelPickComboBox(EditableComboBox):
         self._rendered_value = ''
         self._rendering_value = False
         self.textChanged.connect(self._edited_value_changed)
+        materials.register_theme_callback(self._refresh_menu_style)
+
+    def _refresh_menu_style(self):
+        try:
+            _style_combo_menu(self)
+        except RuntimeError:
+            pass
 
     def sizeHint(self):
-        return QSize(260, 33)
+        return QSize(260, px(28))
 
     def minimumSizeHint(self):
-        return QSize(140, 33)
+        return QSize(140, px(28))
 
     def _createComboMenu(self):
         return _ModelPickMenu(self)
+
+    def _showComboMenu(self):
+        super()._showComboMenu()
+        _style_combo_menu(self)
 
     @staticmethod
     def _model_id(value):

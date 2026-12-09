@@ -210,12 +210,28 @@ class U7cPanelTests(unittest.TestCase):
 
     # ------------------------------------------------------------- 队列空态
     def test_task_queue_empty_state_only_in_subclass(self):
+        # 归属边界：基类空态是 taskQueueEmptyPanel，默认隐藏，只由基类的
+        # update_tasks([]) 接管；子类 WorkspaceTaskTable 自己管唯一可见空态。
         base = self._track(TaskQueuePanel())
-        self.assertEqual(base.findChildren(EmptyStateWidget), [])
+        base.show()
+        self.app.processEvents()
+        base_states = [state for state in base.findChildren(EmptyStateWidget)
+                       if state.objectName() == 'taskQueueEmptyPanel']
+        self.assertEqual(len(base_states), 1)
+        base_empty = base_states[0]
+        self.assertTrue(base_empty.isHidden())
+        base.update_tasks([])
+        self.assertTrue(base_empty.isVisible())
+        base.update_tasks([dict(prompt_name='旧任务', product='', status='completed')])
+        self.assertTrue(base_empty.isHidden())
+
         table = self._track(WorkspaceTaskTable({}))
+        table.update_tasks([])
+        table.show()
+        self.app.processEvents()
         panels = table.findChildren(EmptyStateWidget)
-        self.assertEqual(len(panels), 1)
-        self.assertIs(panels[0], table.empty_panel)
+        visible_panels = [panel for panel in panels if panel.isVisible()]
+        self.assertEqual(visible_panels, [table.empty_panel])
 
 
 if __name__ == '__main__':

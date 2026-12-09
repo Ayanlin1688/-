@@ -7,13 +7,33 @@ from html import escape
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QPropertyAnimation
-from PyQt5.QtGui import QTextCursor
+from PyQt5.QtGui import QFont, QFontDatabase, QTextCursor
 from PyQt5.QtWidgets import QVBoxLayout, QWidget, QHBoxLayout, QFileDialog
 
+from .. import materials
 from ..components.custom_widgets import ComboBox, PushButton, TextBrowser, TransparentToolButton, CaptionLabel
 from core.background import BackgroundJobs
 from core.i18n import tr
-from ..tokens import MOTION
+from ..tokens import MOTION, px, RADIUS
+
+# 日志正文等宽字体候选（按平台优先级）；选择逻辑集中于此，便于测试断言。
+_MONO_CANDIDATES = ('Consolas', 'Menlo', 'DejaVu Sans Mono')
+
+
+def log_monospace_font():
+    """返回日志正文统一等宽字体：优先候选字形，缺失时回退 Qt Monospace。"""
+    font = QFont()
+    font.setStyleHint(QFont.Monospace)
+    ui_family = materials.ui_font_family()
+    try:
+        available = {str(family).casefold() for family in QFontDatabase().families()}
+    except (RuntimeError, OSError):
+        available = set()
+    family = ui_family if str(ui_family).casefold() in {name.casefold() for name in _MONO_CANDIDATES} else ''
+    if not family:
+        family = next((name for name in _MONO_CANDIDATES if name.casefold() in available), '')
+    font.setFamily(family or 'Monospace')
+    return font
 
 
 class LogDrawer(QWidget):
@@ -37,9 +57,19 @@ class LogDrawer(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(4)
         header = QWidget()
+        header.setObjectName('logDrawerHeader')
+        header.setAttribute(Qt.WA_StyledBackground, True)
+        self.header = header
+        self._apply_header_style()
+        materials.register_theme_callback(self._apply_header_style)
         header_layout = QHBoxLayout(header)
         header_layout.setContentsMargins(8, 4, 8, 4)
         self.heading = CaptionLabel(tr('执行日志'))
+        heading_font = self.heading.font()
+        heading_font.setPixelSize(px(12))
+        self.heading.setFont(heading_font)
+        self.heading.setFixedHeight(px(18))
+        self.heading.setAlignment(Qt.AlignVCenter)
         header_layout.addWidget(self.heading)
         self.toggle_button = TransparentToolButton(self._icon("UP"))
         self.toggle_button.setIcon(self._icon("UP"))
@@ -61,13 +91,30 @@ class LogDrawer(QWidget):
         root.addWidget(header)
         self.browser = TextBrowser()
         self.browser.setOpenExternalLinks(False)
+        # 日志正文等宽：字体族由 log_monospace_font() 单点决策。
+        mono = log_monospace_font()
+        self.browser.setFont(mono)
+        self.browser.document().setDefaultFont(mono)
         self.browser.setMinimumHeight(0)
         self.browser.setMaximumHeight(120)
         self.browser.document().setMaximumBlockCount(self.MAX_ENTRIES + 100)
+        from .workspace_task_table import _thin_scrollbar_style
+        self.browser.verticalScrollBar().setStyleSheet(_thin_scrollbar_style())
         root.addWidget(self.browser)
         self._animation = QPropertyAnimation(self.browser, b"maximumHeight", self)
         self._animation.setDuration(MOTION['base'])
         self._animation.finished.connect(lambda: self.browser.setVisible(self._expanded))
+
+    def _apply_header_style(self):
+        """抽屉头走 surface.card：填充/描边/圆角只从 materials 与 token 取。"""
+        try:
+            fill = materials.rgba(materials.card_fill().getRgb())
+            border = materials.rgba(materials.surface_border().getRgb())
+            self.header.setStyleSheet(
+                'QWidget#logDrawerHeader {background:%s; border:1px solid %s; border-radius:%dpx;}'
+                % (fill, border, px(RADIUS['container'])))
+        except RuntimeError:
+            pass
 
     def append_log(self, message: str, level: str = "info") -> None:
         timestamp = datetime.now().strftime("%H:%M:%S")

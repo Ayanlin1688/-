@@ -1,6 +1,7 @@
 """Workspace-only materials and image interactions; other pages keep their theme."""
 import math
 import time
+import weakref
 from functools import lru_cache
 from pathlib import Path
 
@@ -8,9 +9,10 @@ from PyQt5.QtCore import Qt, QRectF, QSize, QPoint, QPointF, QMimeData, pyqtSign
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QImageReader, QDrag, QLinearGradient, QRadialGradient
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSizePolicy
 from ..components.studio_dialog import StudioDialog
+from .. import materials
 from core.i18n import tr
 from qfluentwidgets import (CardWidget, CaptionLabel, StrongBodyLabel, ImageLabel,
-                            PushButton, TransparentToolButton, ScrollArea, FluentIcon as FIF, Theme)
+                            PushButton, TransparentToolButton, ScrollArea, FluentIcon as FIF)
 from ..motion import StatusDot, WidgetMotion
 
 BLUE = '#3b82f6'
@@ -211,9 +213,13 @@ def _read_thumbnail(path, modified, size):
         reader.setScaledSize(original_size.scaled(300, 200, Qt.KeepAspectRatio))
     pixmap = QPixmap.fromImage(reader.read())
     if pixmap.isNull():
-        pixmap = QPixmap(180, 120); pixmap.fill(QColor('#242d45'))
+        pixmap = QPixmap(180, 120)
+        pixmap.fill(QColor(materials.palette()['bg2']))
         painter = QPainter(pixmap)
-        painter.drawPixmap(70, 38, FIF.PHOTO.icon(Theme.DARK).pixmap(40, 40)); painter.end()
+        # FluentIcon 启动时固化颜色：每次生成都按当前调色板取色。
+        painter.drawPixmap(70, 38, FIF.PHOTO.icon(
+            color=QColor(materials.palette()['text2'])).pixmap(40, 40))
+        painter.end()
     return pixmap
 
 
@@ -223,6 +229,28 @@ def thumbnail(path):
         return _read_thumbnail(str(path), stat.st_mtime_ns, stat.st_size)
     except OSError:
         return _read_thumbnail(str(path), 0, 0)
+
+
+# 缺图占位 pixmap 带主题色且被 lru_cache 缓存：切主题时清缓存并把已挂载的缩略图重设一次。
+_THUMBNAIL_REGISTRY = []
+
+
+def _refresh_thumbnail_icons():
+    _read_thumbnail.cache_clear()
+    alive = []
+    for ref in _THUMBNAIL_REGISTRY:
+        widget = ref()
+        if widget is None:
+            continue
+        alive.append(ref)
+        try:
+            widget.setImage(thumbnail(widget.path))
+        except RuntimeError:
+            continue
+    _THUMBNAIL_REGISTRY[:] = alive
+
+
+materials.register_theme_callback(_refresh_thumbnail_icons)
 
 
 class ReferenceThumbnail(ImageLabel):
@@ -235,6 +263,7 @@ class ReferenceThumbnail(ImageLabel):
         self.path, self.index, self.owner, self.large = path, index, owner, large
         self._press = QPoint()
         self.editable = False
+        _THUMBNAIL_REGISTRY.append(weakref.ref(self))
         self.setProperty('studioStyled', True)
         self.setImage(thumbnail(path)); self.setFixedSize(120, 80) if large else self.setFixedSize(26, 26)
         self.setBorderRadius(6, 6, 6, 6)

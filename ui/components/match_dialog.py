@@ -8,14 +8,26 @@ from PyQt5.QtWidgets import QListWidgetItem, QSplitter, QVBoxLayout, QHBoxLayout
 from .studio_dialog import StudioDialog
 from qfluentwidgets import (
     CaptionLabel, ImageLabel, ListWidget, PrimaryPushButton, PushButton,
-    StrongBodyLabel, TransparentToolButton, FluentIcon as FIF, Theme,
+    StrongBodyLabel, TransparentToolButton, FluentIcon as FIF,
     PlainTextEdit, SegmentedWidget,
 )
 from .model_selector import ModelComboBox, catalog_snapshot
+from .. import materials
 from core.prompt_detector import annotate_tasks
 from core.prompt_converter import convert_for_model
 from core.task_state import parameters_for_model, submission_images
 from core.i18n import translate_text, tr
+
+
+def _missing_thumbnail_pixmap():
+    """缺图占位：底色与图标色都取当前调色板，切主题时重新生成。"""
+    pixmap = QPixmap(80, 80)
+    pixmap.fill(QColor(materials.palette()['bg2']))
+    painter = QPainter(pixmap)
+    painter.drawPixmap(24, 24, FIF.PHOTO.icon(
+        color=QColor(materials.palette()['text2'])).pixmap(32, 32))
+    painter.end()
+    return pixmap
 
 
 class MatchDialog(StudioDialog):
@@ -71,6 +83,7 @@ class MatchDialog(StudioDialog):
         self.picture_list = ListWidget()
         self.picture_list.setDragDropMode(ListWidget.InternalMove)
         self.picture_list.setDefaultDropAction(Qt.MoveAction)
+        materials.register_theme_callback(self._refresh_missing_icons)
         layout.addWidget(self.picture_list, 1)
         actions = QHBoxLayout()
         self.add_button = PushButton(FIF.ADD, tr("添加图片"))
@@ -169,11 +182,7 @@ class MatchDialog(StudioDialog):
         missing = pixmap.isNull()
         item.setData(Qt.UserRole + 1, missing)
         if pixmap.isNull():
-            pixmap = QPixmap(80, 80)
-            pixmap.fill(QColor("#343958"))
-            painter = QPainter(pixmap)
-            painter.drawPixmap(24, 24, FIF.PHOTO.icon(Theme.DARK).pixmap(32, 32))
-            painter.end()
+            pixmap = _missing_thumbnail_pixmap()
         else:
             pixmap = pixmap.scaled(80, 80, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
             pixmap = pixmap.copy((pixmap.width()-80)//2, (pixmap.height()-80)//2, 80, 80)
@@ -188,6 +197,20 @@ class MatchDialog(StudioDialog):
         handle.setAttribute(Qt.WA_TransparentForMouseEvents)
         row.addWidget(handle)
         self.picture_list.setItemWidget(item, host)
+
+    def _refresh_missing_icons(self):
+        """主题变化后重建所有缺图占位的图标色（QFluent 图标启动时固化颜色）。"""
+        try:
+            for row in range(self.picture_list.count()):
+                item = self.picture_list.item(row)
+                if item is None or not item.data(Qt.UserRole + 1):
+                    continue
+                host = self.picture_list.itemWidget(item)
+                thumb = host.findChild(ImageLabel) if host is not None else None
+                if thumb is not None:
+                    thumb.setImage(_missing_thumbnail_pixmap())
+        except RuntimeError:
+            pass
 
     def _refresh_picture_labels(self):
         count = self.picture_list.count()
