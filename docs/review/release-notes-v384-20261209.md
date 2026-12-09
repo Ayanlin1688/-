@@ -54,20 +54,23 @@
 
 | 产物 | 大小 | SHA256 | 形态 |
 |---|---|---|---|
-| `packaging/dist/YanlinMatrix-Setup-3.8.4.exe` | 74,898,226 B（71.43 MiB） | `3e5b25c1f2242890cc2a94e6707c2be32762fbeb444f16cbeaa88a6bc7ebc741` | **主发布**：Inno Setup 向导安装（许可/模式/路径/完成四页，简体中文 + EULA） |
-| `packaging/dist/YanlinMatrix-Setup-3.8.4-iexpress.exe` | 103,462,400 B（98.67 MiB） | `6179bbe6d44d77853235493f1a132879ec5931e4d96ad8e3687891297d4e25a3` | 备选：IExpress 自解压（免工具链，目录重定位，CRLF 修复版） |
+| `packaging/dist/YanlinMatrix-Setup-3.8.4.exe` | 74,898,226 B（71.43 MiB） | `acfdd05eac29e45132c6468672125524fe39922bbc94a82dd319cce4c66ed72f` | **主发布**：Inno Setup 向导安装（许可/模式/路径/完成四页，简体中文 + EULA） |
 | `packaging/dist/YanlinMatrix-v3.8.4-win64-portable.zip` | 103,869,049 B（99.06 MiB） | `2c87b40388eb309f417c25161c87a72ee622ffb20be553257597fbdc2307979d` | 免安装便携包 |
 
+> IExpress 备选资产（`YanlinMatrix-Setup-3.8.4-iexpress.exe`）本轮**不随 release 发布**：其自解压壳继承了 IE 版本资源，
+> 属性页显示 `Internet Explorer / 11.00.19041.4522 / Microsoft Corporation`，易被安全软件误判。待用 rcedit/verpatch
+> 修正版本资源后再考虑纳入；本机保留该产物供内部测试。
+
 校验：`certutil -hashfile <文件> SHA256` 应与上表一致。
-三个产物与 `update-manifest.json` 均在 `.gitignore`，不入库。
+两个产物与 `update-manifest.json` 均在 `.gitignore`，不入库。
 
 **两种使用方式**：
-- **向导安装（推荐）**：双击 Inno Setup exe → 四页向导（许可协议 / 安装模式 / 目标路径 / 完成页可勾选运行），默认装到 `%LOCALAPPDATA%\Programs\YanlinMatrix`（lowest 权限、无 UAC，可改路径），开始菜单/卸载项齐备，支持覆盖升级且保留用户配置；
+- **向导安装（推荐）**：双击 Inno Setup exe → 先弹「选择安装程序模式」小窗，选「仅为我安装」即可无 UAC 装到 `%LOCALAPPDATA%\Programs\YanlinMatrix`（可改路径），选「为所有用户安装」才提权 UAC；随后进入许可协议 / 目标路径 / 完成页，开始菜单/卸载项齐备，支持覆盖升级且保留用户配置；
 - **便携**：解压 zip 到任意目录（含 U 盘），在目录放 `portable.flag` 后用 `YanlinMatrix-portable.cmd` 启动，配置写入同目录 `data\`，不污染 `%APPDATA%`。
 
 **跨设备验证**：门 6-a（中文+空格路径 `D:\测试 用户\YanlinMatrix` 静默安装）+ 门 6-b（便携模式 `temp\usb_sim` 模拟 U 盘）共 9 条断言全 PASS，脚本 `scripts/check_install.ps1` 可复跑，用法见 `docs/review/gate6-manual-checklist.md`。
 
-**未签名**：`YANLIN_SIGN_COMMAND` 未配置，两个 Setup exe / zip 内 exe 均未签名，Windows SmartScreen 会提示「未知发布者」——内测请自行加信任，正式发布前须配置签名证书。
+**未签名**：`YANLIN_SIGN_COMMAND` 未配置，Setup exe 与 zip 内 exe 均未签名，Windows SmartScreen 会提示「未知发布者」——内测请自行加信任，正式发布前须配置签名证书。
 **Win11 待补**：真机冒烟（界面缩放 / 断点 / 玻璃三项）尚未在 Win11 验证。
 **卸载保留数据**：卸载默认保留 `%APPDATA%\Yanlin`（用户配置与历史记录）；选「否」并二次确认才删除。
 

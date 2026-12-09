@@ -16,7 +16,7 @@ DefaultDirName={autopf}\YanlinMatrix
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 ; 默认按当前用户安装，并允许在安装时选择「仅为我安装 / 为所有用户安装」。
-PrivilegesRequired=lowest
+PrivilegesRequired=admin
 PrivilegesRequiredOverridesAllowed=dialog
 ; 始终显示「选择目标位置」页，允许用户自行指定安装目录。
 DisableDirPage=no
