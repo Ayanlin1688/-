@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize, QItemSelectionModel
 from PyQt5.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
-from PyQt5.QtWidgets import QApplication, QAbstractItemView, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem
+from PyQt5.QtWidgets import QApplication, QAbstractItemView, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem, QSizePolicy
 from ..responsive import CoalescedCall, WrapLayout, fit_combo_width, scrollable_body
 from ..tokens import px
 from qfluentwidgets import CheckBox, ComboBox, InfoBar, LineEdit, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF
@@ -193,22 +193,22 @@ class HistoryPage(QWidget):
         self.batch_resolve_button.setToolTip(tr('当前没有待确认提交'))
         self.batch_resolve_button.clicked.connect(self._request_batch_resolve)
         header.addWidget(self.batch_resolve_button)
-        header.addWidget(self.open_button); root.addLayout(header)
-        actions = WrapLayout()
+        header.addWidget(self.open_button)
+        # F6：批量删除/清理缓存并入同一 WrapLayout，≥1280 单行、<1280 自动折到第二行，
+        # 不隐藏任何按钮（保留测试可见性与信号契约），仅靠流式布局实现断点换行。
         self.delete_button = PushButton(FIF.DELETE, tr('批量删除（0）'))
         self.delete_button.clicked.connect(self._request_delete)
         self.clean_cache_button = PushButton(FIF.SYNC, tr('清理缓存'))
         self.clean_cache_button.setToolTip(tr('清理输出、参考图目录及临时目录中超过1天的缓存；保留视频和参考图片'))
         self.clean_cache_button.clicked.connect(self.clean_cache_requested.emit)
-        actions.addWidget(self.delete_button)
-        actions.addWidget(self.clean_cache_button)
-        actions.addStretch(1)
-        root.addLayout(actions)
+        header.addWidget(self.delete_button)
+        header.addWidget(self.clean_cache_button)
+        root.addLayout(header)
         # 高保真筛选胶囊：全部 / 视频 / 图片 / 电商 / 复刻。
         from ..components import filter_pill as hf
-        pills_row = QHBoxLayout()
-        pills_row.setContentsMargins(0, 0, 0, 0)
-        pills_row.setSpacing(px(8))
+        # F6：页签从单行 QHBoxLayout 改为 WrapLayout——窄屏自动换行而非裁切，
+        # 所有页签始终可达（"可滚到最后一项"由换行保证），无需遮罩即可避免裁切。
+        pills_row = WrapLayout(spacing=px(8))
         self.type_pills = {}
         for label, value in (
                 (tr('全部'), tr('全部类型')),
@@ -220,7 +220,6 @@ class HistoryPage(QWidget):
             button.clicked.connect(lambda checked=False, v=value: self._select_type_pill(v))
             self.type_pills[value] = button
             pills_row.addWidget(button)
-        pills_row.addStretch(1)
         root.addLayout(pills_row)
         columns = ['', tr('序号'), tr('类型'), tr('产品'), tr('任务名'), tr('模型'), tr('状态'), tr('提交时间'), tr('完成时间'), tr('文件大小'), tr('操作')]
         self.table = HistoryTable()
@@ -260,6 +259,9 @@ class HistoryPage(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Fixed)
         self._selection_scale = interface_scale()
         self.table.setColumnWidth(0, px(92))
+        # F6：表格水平撑满内容区（此前 sizeHint 把它钉在 640，列宽与断点判断失真）。
+        self.table.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.table.setMinimumWidth(0)
         self.table.setMinimumHeight(240)
         self._column_relayout = CoalescedCall(self, self._fit_columns)
         root.addWidget(self.table, 1)
@@ -290,23 +292,53 @@ class HistoryPage(QWidget):
         self._column_relayout.schedule()
 
     def _fit_columns(self):
-        widths = [px(value) for value in (92, 72, 76, 120, 180, 120, 110, 166, 166, 100, 160)]
-        widths[0] = self.table.columnWidth(0)
-        extra = self.table.viewport().width() - sum(widths)
-        if extra >= 0:
-            widths[4] += extra // 2
-            widths[3] += extra - extra // 2
-        else:
-            # 窄窗：按实际视口宽度收缩文本/时间列，操作列保持完整，避免横向滚动。
-            floors = {1: px(44), 2: px(44), 3: px(56), 4: px(72), 5: px(56), 6: px(56), 7: px(80), 8: px(80), 9: px(52)}
-            deficit = -extra
-            for index in (4, 3, 5, 8, 7, 6, 9, 2, 1):
-                if deficit <= 0:
-                    break
+        # F6：断点用窗口逻辑宽度（viewport 受列宽反馈影响，不适合作断点基准）。
+        # 列索引：3=产品 4=任务名 5=模型 8=完成时间（见 columns 定义）。
+        from ui.tokens import logical_width
+        window_logical = logical_width(self.window().width() if self.window() else self.width())
+        hide_finished = window_logical < 1280        # <1280 隐藏「完成时间」
+        hide_product = window_logical < 1024         # <1024 再隐藏「产品」
+        for index, hidden in ((8, hide_finished), (3, hide_product)):
+            if self.table.isColumnHidden(index) != hidden:
+                self.table.setColumnHidden(index, hidden)
+
+        # F6：强制表格横向撑满内容区（此前 sizeHint 把 table 钉在 640，列宽反馈卡死）。
+        margins = self.layout().contentsMargins()
+        page_avail = max(320, self.width() - margins.left() - margins.right())
+        if self.table.minimumWidth() != page_avail:
+            self.table.setMinimumWidth(page_avail)
+        # 列宽分配用真实 viewport（扣掉垂直滚动条），避免 2px 横向残差。
+        avail = max(320, self.table.viewport().width())
+
+        base = [px(value) for value in (92, 72, 76, 120, 180, 120, 110, 166, 166, 100, 160)]
+        visible = [i for i in range(len(base)) if not self.table.isColumnHidden(i)]
+        floors = {0: px(60), 1: px(44), 2: px(44), 3: px(72), 4: px(80),
+                  5: px(56), 6: px(56), 7: px(80), 8: px(80), 9: px(52), 10: px(96)}
+        widths = {i: base[i] for i in visible}
+        # 收缩到可用宽（优先压文本/时间列，保留各列可读下限）。
+        deficit = sum(widths.values()) - avail
+        if deficit > 0:
+            for index in (4, 3, 8, 7, 5, 6, 9, 2, 1, 10):
+                if index not in widths or deficit <= 0:
+                    continue
                 take = min(deficit, max(0, widths[index] - floors[index]))
                 widths[index] -= take
                 deficit -= take
-        for index, width in enumerate(widths):
+        # 任务名列（4）吸收剩余宽（Stretch）。
+        remainder = avail - sum(widths.values())
+        if remainder > 0 and 4 in widths:
+            widths[4] += remainder
+        # 极端窄窗仍超宽时按比例再压，杜绝横向滚动条。
+        overflow = sum(widths.values()) - avail
+        if overflow > 0:
+            for index in sorted(widths, key=lambda i: widths[i], reverse=True):
+                cut = min(max(0, widths[index] - floors[index]), overflow)
+                if cut > 0:
+                    widths[index] -= cut
+                    overflow -= cut
+                if overflow <= 0:
+                    break
+        for index, width in widths.items():
             if self.table.columnWidth(index) != width:
                 self.table.setColumnWidth(index, width)
 
@@ -930,8 +962,10 @@ class HistoryPage(QWidget):
             if task.get('error'):
                 details.append(str(task['error']))
             return '\n'.join(details)
-        if column == 5 and task.get('kind') == 'ec':
-            return task.get('model_tooltip', '')
+        if column == 5:
+            # F6：模型列无论类型都给出完整模型名（elide 后靠 tooltip 看全名）。
+            full = task.get('model_tooltip') or task.get('model_version') or task.get('model') or ''
+            return full or (task.get('error', '') or task.get('task_id', ''))
         return task.get('error', '') or task.get('task_id', '')
 
     def _build_actions(self, task):
