@@ -10,7 +10,7 @@ import logging
 
 from PyQt5.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath
 from PyQt5.QtCore import QAbstractEventDispatcher, QElapsedTimer, QMargins, Qt, QTimer, QRect, QRectF, QEvent, QPointF, QSizeF
-from PyQt5.QtWidgets import QApplication, QStackedWidget, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QApplication, QGraphicsOpacityEffect, QStackedWidget, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, Dialog, FluentIcon as FIF, FluentWindow, InfoBar, NavigationItemPosition, Theme, setTheme, setThemeColor
 
 from core.config_manager import ConfigManager
@@ -33,7 +33,7 @@ from .materials import ACCENT, paint_background, paint_window_tint, window_backg
 from .motion import PageTransition, reduced_motion
 from .components.navigation_icons import ShoppingBagIcon
 from .model_catalog_controller import ModelCatalogController
-from .scaling import screen_factors, interface_factors, auto_window_scale, apply_interface_scale
+from .scaling import screen_factors, interface_factors, auto_window_scale, apply_interface_scale, system_dpi
 from .tokens import logical_width, px
 from .shell.tokens import SHELL_MOTION
 from .responsive import CoalescedCall
@@ -124,6 +124,37 @@ class _LazyPageSlot(QWidget):
             return getattr(window._ensure_page(key), name)
         finally:
             self._lazy_forwarding = False
+
+
+class _AboutDialog(Dialog):
+    """关于对话框（D1）：保证首帧已绘制、不出现白屏。
+
+    根因：无框 + ``WA_TranslucentBackground`` 的首帧尚未合成就被截/看，
+    表现为纯白/纯透明；若库给整窗挂了 ``QGraphicsOpacityEffect`` 且起点为 0，
+    首帧更是全透明。修复三段：
+    1. ``show()`` 前由调用方 ``ensurePolished()``；
+    2. ``showEvent`` 里把已有 opacity effect 先设为 1（不透明），再走父类动画；
+    3. ``show()`` 后 ``QTimer.singleShot(0, update)`` 强制 FirstFrame 重绘。
+    """
+
+    def showEvent(self, event):
+        # 首帧不透明：任何从 0 起的淡入都会让第一帧全白/全透，直接归 1。
+        effect = self.graphicsEffect()
+        if isinstance(effect, QGraphicsOpacityEffect):
+            effect.setOpacity(1.0)
+        super().showEvent(event)
+        # 事件循环下一拍强制重绘，确保首帧内容已合成到窗口表面。
+        QTimer.singleShot(0, self._force_first_frame)
+
+    def _force_first_frame(self):
+        try:
+            from PyQt5 import sip
+            if sip.isdeleted(self):
+                return
+        except Exception:
+            pass
+        self.update()
+        self.repaint()
 
 
 class MainWindow(FluentWindow):
@@ -953,6 +984,13 @@ class MainWindow(FluentWindow):
         base = interface_factors(screen, scale_setting)
         extra_scale = auto_window_scale(self.width(), self.height(), base['z'])
         factors = apply_interface_scale(app, screen, scale_setting, extra_scale=extra_scale)
+        # D2: 显示层用真实系统 DPI（Qt5 logicalDotsPerInch 在高 DPI 下恒为 96）。
+        # 仅注入显示字段，不触碰 dpi/z/total，避免影响缩放计算与既有精确断言。
+        try:
+            hwnd = int(self.winId()) if sys.platform == 'win32' else None
+        except Exception:
+            hwnd = None
+        factors['system_dpi'] = system_dpi(screen, hwnd=hwnd)
         self._interface_factors = factors
         self._dispatch_page('settings', 'update_interface_scale_status', factors)
         if getattr(self, '_use_shell_nav', False):
@@ -2039,7 +2077,7 @@ class MainWindow(FluentWindow):
         detail = (tr('版本 v{version}').format(version=APP_VERSION) + '\n'
                   + tr('产品批处理 · 定时执行 · GitHub同步') + '\n'
                   + tr('多模型调度 · 自动重试 · 并发生成 · 自动下载'))
-        dialog = Dialog(tr('关于') + ' ' + APP_NAME, detail, self)
+        dialog = _AboutDialog(tr('关于') + ' ' + APP_NAME, detail, self)
         dialog.setWindowIcon(self.windowIcon())
         badge = QLabel()
         badge.setPixmap(logo_pixmap(56))
@@ -2049,6 +2087,8 @@ class MainWindow(FluentWindow):
             dialog.textLayout.insertWidget(0, badge, 0, Qt.AlignHCenter)
         except Exception:
             pass
+        # D1: show()/exec_() 前先 polish，避免首帧样式未就绪的白屏。
+        dialog.ensurePolished()
         dialog.exec_()
 
     def _setup_schedule(self, network_time):

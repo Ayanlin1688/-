@@ -69,6 +69,13 @@ class _SubNavButton(QPushButton):
 
     def set_horizontal(self, horizontal: bool):
         self._horizontal = bool(horizontal)
+        # D4：横向模式下条目保持自然宽度（不 Elide/不压缩），由外层 QScrollArea
+        # 提供横向滚动；末项「定时执行」因此不会被裁切。纵向仍 Expanding 贴左。
+        if self._horizontal:
+            self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        else:
+            self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.updateGeometry()
         self.update()
 
     def enterEvent(self, event: QEvent):
@@ -119,8 +126,12 @@ class _SubNavButton(QPushButton):
         margin = px(SHELL_SPACE['sm'] if self._horizontal else SHELL_SPACE['xs'])
         text_rect = rect.adjusted(margin, 0, -margin, 0)
         flags = Qt.AlignCenter if self._horizontal else (Qt.AlignLeft | Qt.AlignVCenter)
-        text = QFontMetrics(self.font()).elidedText(self.text(), Qt.ElideRight, text_rect.width())
-        painter.drawText(text_rect, flags, text)
+        if self._horizontal:
+            # D4：横向模式整项完整绘制，不因父容器收缩而 Elide 掉末项文字。
+            painter.drawText(text_rect, flags, self.text())
+        else:
+            text = QFontMetrics(self.font()).elidedText(self.text(), Qt.ElideRight, text_rect.width())
+            painter.drawText(text_rect, flags, text)
 
 
 class SettingsSubNav(QWidget):
@@ -226,8 +237,21 @@ class SettingsSubNav(QWidget):
         button.setAccessibleName(text)
 
     # ---- 方向 ----
+    def horizontal_content_width(self) -> int:
+        """D4：横向模式全部条目的自然宽度之和（含间距与内边距）。
+
+        用于给外层 QScrollArea 提供真实的横向滚动范围，保证末项可达。
+        """
+        margins = self._layout.contentsMargins()
+        spacing = max(0, self._layout.spacing())
+        widths = [b.sizeHint().width() for b in self._buttons.values()]
+        if not widths:
+            return 0
+        return int(sum(widths) + spacing * (len(widths) - 1)
+                   + margins.left() + margins.right())
+
     def set_orientation(self, orientation: str):
-        """'vertical' 固定 200px 宽，'horizontal' 固定 56px 高。"""
+        """'vertical' 固定 200px 宽，'horizontal' 固定 56px 高、内容宽触发滚动。"""
         if orientation not in ('vertical', 'horizontal'):
             return
         self._orientation = orientation
@@ -244,10 +268,13 @@ class SettingsSubNav(QWidget):
             height = px(56)
             self.setMinimumHeight(height)
             self.setMaximumHeight(height)
-            self.setMinimumWidth(0)
+            self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self.setMaximumWidth(QWIDGETSIZE_MAX)
-            self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        # D4：先把条目切到横向（Fixed 策略/不 Elide），再据此计算内容总宽。
         self._apply_style()
+        if orientation == 'horizontal':
+            # minimumWidth=内容总宽，撑出滚动范围（末项「定时执行」可达）。
+            self.setMinimumWidth(self.horizontal_content_width())
         checked = self._buttons.get(self._checked_key)
         if checked is not None:
             self._move_indicator(False)
@@ -267,6 +294,11 @@ class SettingsSubNav(QWidget):
             button.set_horizontal(horizontal)
         for header in self._headers:
             header.setVisible(not horizontal)
+        if horizontal and self._buttons:
+            # D4：字体/语言/缩放导致 sizeHint 变化后同步刷新内容总宽。
+            content_width = self.horizontal_content_width()
+            if content_width > 0:
+                self.setMinimumWidth(content_width)
         self.update()
 
     def _move_indicator(self, animate: bool = True):

@@ -1,6 +1,7 @@
 """Extra interface scale, independent of Qt's system DPI scaling."""
 
 import math
+import sys
 import weakref
 
 from PyQt5 import sip
@@ -33,6 +34,49 @@ def screen_factors(screen) -> dict[str, float | int]:
         'available_width': available.width(),
         'available_height': available.height(),
     }
+
+
+def system_dpi(screen, hwnd=None, win32_get=None) -> int:
+    """Return the *real* system DPI as an integer (96/120/144/168 on 100/125/150/175%).
+
+    Qt5 reports ``logicalDotsPerInch() == 96`` under high-DPI scaling, so that
+    value cannot drive the "系统 DPI" readout. Resolution order:
+
+    1. ``GetDpiForWindow(hwnd)`` on Windows — the per-window effective DPI;
+    2. ``screen.physicalDotsPerInch()`` — physical panel DPI;
+    3. ``screen.logicalDotsPerInch()`` — last-resort fallback.
+
+    ``win32_get`` is an injectable callable for offscreen tests (receives hwnd).
+    Never raises: a bad handle or missing method degrades to the next source.
+    """
+    candidates = []
+    getter = win32_get
+    if getter is None and hwnd is not None and sys.platform == 'win32':
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            getter = lambda h: user32.GetDpiForWindow(int(h))
+        except Exception:
+            getter = None
+    if getter is not None:
+        try:
+            candidates.append(getter(hwnd))
+        except Exception:
+            pass
+    for method in ('physicalDotsPerInch', 'logicalDotsPerInch'):
+        try:
+            value = getattr(screen, method)()
+            candidates.append(value)
+        except Exception:
+            pass
+    for value in candidates:
+        try:
+            number = float(value)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(number) and number > 0:
+            return int(round(number))
+    return 96
 
 
 def _clamp(value, low, high):

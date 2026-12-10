@@ -2260,9 +2260,15 @@ class SettingsPage(QWidget):
             InfoBar.error(tr('界面缩放保存失败'), tr('本次已生效；请检查配置目录写入权限后重新选择'), parent=self)
 
     def update_interface_scale_status(self, factors):
+        # D2: 显示真实系统 DPI（Qt5 logicalDotsPerInch 在高 DPI 下恒为 96）。
+        # 144 DPI → 150%；界面倍率与总比例仍取 factors 的 z/total。
+        dpi_value = int(factors.get('system_dpi') or round(factors['dpi'] * 96))
+        dpi_percent = round(dpi_value / 96.0 * 100)
         self.ui_scale_status.setText(
-            tr('当前总比例 {total:.0%}（系统DPI {dpi:.0%} × 界面 {z:.0%}）').format(**factors))
-        self.ui_scale_status.setToolTip(tr('总比例包含系统DPI；字体与主布局立即生效'))
+            tr('系统 DPI {dpi}（{dpi_pct}%）× 界面缩放 {z:.0%} = 总比例 {total:.0%}').format(
+                dpi=dpi_value, dpi_pct=dpi_percent,
+                z=factors['z'], total=factors['total']))
+        self.ui_scale_status.setToolTip(tr('系统 DPI 取真实屏幕值；总比例包含系统 DPI 与界面倍率；字体与主布局立即生效'))
 
     def _build_license_section(self):
         """账号与许可：状态徽标 + 详情 + 试用进度（到期进度条式视觉）。"""

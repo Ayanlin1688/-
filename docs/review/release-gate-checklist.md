@@ -10,7 +10,7 @@
 |---|---|---|---|
 | G1 | 主题收敛 | `py -3.12 -X utf8 -c "from ui import palettes as p; assert list(p.THEMES)==['dark','light']; assert len(p.combo_choices()[0])==3"` | 退出码 0 |
 | G2 | 旧 UI 文案清零 | `grep -rn "9 套主题" ui/ core/`、`grep -rn "Theme.DARK)" ui/` | 两式命中均为 **0** |
-| G3 | 动效层回归 + F12 字形门禁 | `py -3.12 -X utf8 -m pytest tests/test_motion_tokens.py tests/test_design_tokens.py tests/test_button_audit.py tests/test_v389_glyph_icons.py -q` | 全绿（含 F12 三道：glyph 字面量清零 / QLabel 四档不溢出 / 图标非空且深浅取色不同） |
+| G3 | 动效层回归 + F12 字形门禁 + D1/D2/D4 UI 缺陷门禁 | `py -3.12 -X utf8 -m pytest tests/test_motion_tokens.py tests/test_design_tokens.py tests/test_button_audit.py tests/test_v389_glyph_icons.py tests/test_v3810_ui_fixes.py -q` | 全绿（含 F12 三道：glyph 字面量清零 / QLabel 四档不溢出 / 图标非空且深浅取色不同；含 D1 首帧×5 方差>500、D2 四档 DPI 96/120/144/168 误差0、D4 三尺寸 9 标签可达无裁切） |
 | G4 | **全量 pytest** | `QT_QPA_PLATFORM=offscreen py -3.12 -m pytest tests -q` | 失败集合 ⊆ **14 条白名单 + 已记录 flaky**，且无白名单外真回归；附 `FAILED`/`SUBFAILED` 原文；`test_startup_perf` 通过 |
 | G5 | **全键位点击巡检（每次发版必跑）** | `QT_QPA_PLATFORM=offscreen py -3.12 scripts/click_sweep.py` | 见下方「G5 判定细则」 |
 | G6 | 安装器形态 | 校验 `packaging/installer.iss`：`PrivilegesRequired=admin`、`PrivilegesRequiredOverridesAllowed=dialog`、`DisableDirPage=no`、`LicenseFile=..\legal\eula.txt` | 四页行为不变（许可/模式/路径/完成），AppId 不变 |
