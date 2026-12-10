@@ -16,7 +16,8 @@
     temp/click_sweep/report.csv
     temp/click_sweep/summary.md
 
-退出码恒为 0（P95 超标只标记不中断），便于 lead 看完整报告后再决定是否修复。
+退出码恒为 0（超阈只标记不中断），便于 lead 看完整报告后再决定是否修复。
+v3.8.7 K4 起判定口径：0 异常 / 0 意外窗口 / P95 ≤120ms / max ≤400ms（豁免项之外）。
 """
 from __future__ import annotations
 
@@ -85,6 +86,19 @@ STRUCTURAL_CONTROL_SUFFIXES = ('Indicator',)
 SETTLE_MS = 200
 SIZE_TOL = 2
 P95_LIMIT_MS = 120.0
+MAX_LIMIT_MS = 400.0
+# K4 单动作上限豁免清单，键为 (控件名, 页面)，与 report.csv 中的名称完全一致。
+# 来源：docs/review/exceptions-v387-20261210.md（v3.8.7 本轮豁免 0 项）。
+# K3 三项（匹配详情 / 模型池 SegmentedItem / TimePicker）修后均已 ≤120ms，故留空。
+# 新增豁免必须同时更新该文档与此处，禁止直接放宽 MAX_LIMIT_MS。
+EXEMPT_OVER_MAX = frozenset({
+    # ('PushButton#-[匹配详情]', 'workspacePage'),
+})
+
+
+def is_exempt_over_max(row: dict) -> bool:
+    """是否属于「允许超过 400ms」的登记豁免项。"""
+    return (row['name'], row['page']) in EXEMPT_OVER_MAX
 
 
 # ---------------------------------------------------------------------------
@@ -640,7 +654,7 @@ def build_contexts(window, app):
             yield ('settingsPage/' + key, content)
 
 
-def write_reports(sweeper: Sweeper, tracer: Tracer) -> tuple[int, int, float, float, float]:
+def write_reports(sweeper: Sweeper, tracer: Tracer) -> tuple[int, int, float, float, float, str]:
     OUT.mkdir(parents=True, exist_ok=True)
     csv_path = OUT / 'report.csv'
     md_path = OUT / 'summary.md'
@@ -660,6 +674,12 @@ def write_reports(sweeper: Sweeper, tracer: Tracer) -> tuple[int, int, float, fl
     unexpected_count = sum('意外顶层窗口' in r['note'] for r in sweeper.rows)
     new_empty_count = sum('新空控件' in r['note'] for r in sweeper.rows)
     over_limit = [r for r in sweeper.rows if r['result'] != 'SKIP' and r['ms'] > P95_LIMIT_MS]
+    # K4：max ≤400ms，仅豁免表登记项可越过该上限。
+    over_max = [r for r in over_limit
+                if r['ms'] > MAX_LIMIT_MS and not is_exempt_over_max(r)]
+    max_non_exempt = max((r['ms'] for r in sweeper.rows
+                          if r['result'] != 'SKIP' and not is_exempt_over_max(r)),
+                         default=0.0)
 
     per_page: dict[str, list[float]] = {}
     for row in sweeper.rows:
@@ -668,7 +688,8 @@ def write_reports(sweeper: Sweeper, tracer: Tracer) -> tuple[int, int, float, fl
 
     lines = ['# 全键位点击动态巡检报告', '',
              '环境：offscreen / 独立临时配置目录（%s）/ MainWindow(network_time=False, model_sync=False)' % CONFIG_DIR,
-             '断言：0 异常 / 0 意外窗口 / P95 ≤ %.0fms / 0 新空控件 / 页面尺寸不变 / 无残留 busy cursor' % P95_LIMIT_MS,
+             '断言：0 异常 / 0 意外窗口 / P95 ≤ %.0fms / max ≤ %.0fms（豁免项除外）/ 0 新空控件 / 页面尺寸不变 / 无残留 busy cursor'
+             % (P95_LIMIT_MS, MAX_LIMIT_MS),
              '', '## 总数', '',
              '- 控件动作总数：**%d**（PASS %d / FAIL %d / SKIP %d）' % (total, passes, fails, skips),
              '- 未捕获异常：**%d**；Qt 致命消息：**%d**' % (len(tracer.exceptions), len(tracer.qt_messages)),
@@ -677,6 +698,10 @@ def write_reports(sweeper: Sweeper, tracer: Tracer) -> tuple[int, int, float, fl
              '- P95 %s（限制 %.0fms）；超过 %.0fms 的控件动作 **%d** 个' % (
                  'PASS' if p95 <= P95_LIMIT_MS else '**FAIL（超标）**',
                  P95_LIMIT_MS, P95_LIMIT_MS, len(over_limit)),
+             '- 单动作 max（豁免外）**%.2fms** %s（限制 %.0fms）；超上限项 **%d** 个；豁免登记 **%d** 项' % (
+                 max_non_exempt,
+                 'PASS' if max_non_exempt <= MAX_LIMIT_MS else '**FAIL（超标）**',
+                 MAX_LIMIT_MS, len(over_max), len(EXEMPT_OVER_MAX)),
              '- 拦截调用总数：%d（文件/消息框、子进程、网络）' % len(tracer.blocked_calls),
              '', '## 各页面耗时（非 SKIP）', '',
              '| 页面 | 动作数 | P50 ms | P95 ms | max ms |', '| --- | ---: | ---: | ---: | ---: |']
@@ -697,20 +722,43 @@ def write_reports(sweeper: Sweeper, tracer: Tracer) -> tuple[int, int, float, fl
     if tracer.qt_messages:
         lines += ['', '### Qt 致命消息原文', '']
         lines.extend('- ' + item for item in tracer.qt_messages)
+    # K4：单列「超 120ms 清单」（控件名|页面|耗时|是否豁免），summary.md 与 CI 日志同源。
+    lines += ['', '## 超 120ms 清单', '',
+              '| 控件名 | 页面 | 耗时 ms | 是否豁免 |',
+              '| --- | --- | ---: | --- |']
     if over_limit:
-        lines += ['', '### P95 超标控件（> %.0fms，不中断脚本）' % P95_LIMIT_MS, '']
         for row in over_limit:
-            lines.append('- %s @ %s：%.2fms' % (row['name'], row['page'], row['ms']))
+            lines.append('| %s | %s | %.2f | %s |' % (
+                row['name'], row['page'], row['ms'],
+                '是' if is_exempt_over_max(row) else '否'))
+    else:
+        lines.append('| 无 | — | — | — |')
+    print('超 120ms 清单（控件名|页面|耗时ms|是否豁免）：')
+    if over_limit:
+        for row in over_limit:
+            print('  %s | %s | %.2f | %s' % (
+                row['name'], row['page'], row['ms'],
+                '是' if is_exempt_over_max(row) else '否'))
+    else:
+        print('  无')
     if sweeper.fatal:
         lines += ['', '### 脚本级致命错误', '', '```', sweeper.fatal, '```']
+    verdict = ('PASS' if (fails == 0 and not tracer.exceptions
+                          and not tracer.qt_messages and p95 <= P95_LIMIT_MS
+                          and not unexpected_count and not new_empty_count
+                          and not sweeper.fatal
+                          and not over_max and max_non_exempt <= MAX_LIMIT_MS)
+               else 'FAIL')
     lines += ['', '## 结论', '',
-              '**%s**' % ('PASS' if (fails == 0 and not tracer.exceptions
-                                     and not tracer.qt_messages and p95 <= P95_LIMIT_MS
-                                     and not unexpected_count and not new_empty_count
-                                     and not sweeper.fatal) else 'FAIL'), '']
+              '**%s**' % verdict,
+              '',
+              '判定口径：0 异常 / 0 意外窗口 / P95 ≤ %.0fms / max ≤ %.0fms（豁免项之外 0 项）。' % (
+                  P95_LIMIT_MS, MAX_LIMIT_MS), '']
     md_path.write_text('\n'.join(lines), encoding='utf-8')
     print('报告：%s / %s' % (csv_path, md_path))
-    return total, fails, p50, p95, max_ms
+    print('验收判定：%s（0 异常 / 0 意外窗口 / P95≤%.0f / max≤%.0f 豁免外 %d 项超标）'
+          % (verdict, P95_LIMIT_MS, MAX_LIMIT_MS, len(over_max)))
+    return total, fails, p50, p95, max_ms, verdict
 
 
 def run() -> int:
@@ -735,10 +783,10 @@ def run() -> int:
     for label, root in build_contexts(window, app):
         print('巡检 %s ...' % label)
         sweeper.sweep(label, root, window)
-    total, fails, p50, p95, max_ms = write_reports(sweeper, tracer)
-    print('控件 %d / FAIL %d / 异常 %d / Qt致命 %d / P50 %.2f / P95 %.2f / max %.2f ms'
+    total, fails, p50, p95, max_ms, verdict = write_reports(sweeper, tracer)
+    print('控件 %d / FAIL %d / 异常 %d / Qt致命 %d / P50 %.2f / P95 %.2f / max %.2f ms / 验收 %s'
           % (total, fails, len(tracer.exceptions), len(tracer.qt_messages),
-             p50, p95, max_ms))
+             p50, p95, max_ms, verdict))
     try:
         window.close()
     except Exception:
