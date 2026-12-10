@@ -307,8 +307,9 @@ class HistoryPage(QWidget):
         page_avail = max(320, self.width() - margins.left() - margins.right())
         if self.table.minimumWidth() != page_avail:
             self.table.setMinimumWidth(page_avail)
-        # 列宽分配用真实 viewport（扣掉垂直滚动条），避免 2px 横向残差。
-        avail = max(320, self.table.viewport().width())
+        # viewport().width() 是列宽反馈值（设列宽会反向改变它），不能作分配基准；
+        # 用稳定的页面可用宽减去垂直滚动条预留（px(16)），保证列宽总和 < 可视宽、横滚为 0。
+        avail = max(320, page_avail - px(16))
 
         base = [px(value) for value in (92, 72, 76, 120, 180, 120, 110, 166, 166, 100, 160)]
         visible = [i for i in range(len(base)) if not self.table.isColumnHidden(i)]
