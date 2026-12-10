@@ -1,0 +1,65 @@
+# 发版门禁清单（每次发版必跑）· v3.8.7 起生效
+
+> 生效起点：`v3.8.7`。本清单是**唯一有效的发版门禁口径**，取代散落在各 order/verdict 中的一次性门禁段。
+> 原则：**任一项为假 → 不出包**，按门号退回；不得通过改断言/删控件/缩字号/隐藏内容让门禁通过。
+> 提交纪律：不 force push、不改 origin、提交走 `scripts/sync_github.py`。
+
+## 门禁项（全部为真才允许出包）
+
+| 门号 | 门禁项 | 执行命令 | 判定标准 |
+|---|---|---|---|
+| G1 | 主题收敛 | `py -3.12 -X utf8 -c "from ui import palettes as p; assert list(p.THEMES)==['dark','light']; assert len(p.combo_choices()[0])==3"` | 退出码 0 |
+| G2 | 旧 UI 文案清零 | `grep -rn "9 套主题" ui/ core/`、`grep -rn "Theme.DARK)" ui/` | 两式命中均为 **0** |
+| G3 | 动效层回归 | `py -3.12 -X utf8 -m pytest tests/test_motion_tokens.py tests/test_design_tokens.py tests/test_button_audit.py -q` | 全绿 |
+| G4 | **全量 pytest** | `QT_QPA_PLATFORM=offscreen py -3.12 -m pytest tests -q` | 失败集合 ⊆ **14 条白名单 + 已记录 flaky**，且无白名单外真回归；附 `FAILED`/`SUBFAILED` 原文；`test_startup_perf` 通过 |
+| G5 | **全键位点击巡检（每次发版必跑）** | `QT_QPA_PLATFORM=offscreen py -3.12 scripts/click_sweep.py` | 见下方「G5 判定细则」 |
+| G6 | 安装器形态 | 校验 `packaging/installer.iss`：`PrivilegesRequired=admin`、`PrivilegesRequiredOverridesAllowed=dialog`、`DisableDirPage=no`、`LicenseFile=..\legal\eula.txt` | 四页行为不变（许可/模式/路径/完成），AppId 不变 |
+| G7 | 产物存在性 | Setup exe + 便携 zip 均存在且 >50MB | 两者齐备 |
+| G8 | 双 SHA256 + release | `certutil -hashfile <Setup> SHA256`、`certutil -hashfile <zip> SHA256`；`gh release create vX.Y.Z ... --notes-file ...` | 本地 SHA256 与 GitHub 资产 digest 一致，资产 `state=uploaded` |
+
+任一项为假 → **不出包**，按门号退回。
+
+## G5 判定细则（`scripts/click_sweep.py`）
+
+- **每次发版必跑**，无例外；报告落 `temp/click_sweep/report.csv` 与 `temp/click_sweep/summary.md`（不入库）。
+- 环境：`QT_QPA_PLATFORM=offscreen` + 独立临时配置目录，monkeypatch `QFileDialog`/子进程/网络返回空，不碰真实配置、不触发真实扣费。
+- 覆盖：8 页 + 复刻编辑器 + 电商单制作 + 设置 9 分栏的可见 `QAbstractButton`/`QComboBox`；黑名单排除破坏性按钮（开始生成/生成视频/删除/清空/卸载/退出/购买）。
+- 判定（脚本 `verdict == PASS` 且下列全真）：
+  - 未捕获异常 **0**、Qt 致命消息 **0**；
+  - 意外顶层窗口 **0**、新空控件 **0**；
+  - 页面尺寸不变、无残留 busy cursor；
+  - **P95 ≤ 120ms**；
+  - **单动作 max ≤ 400ms（豁免外）**，豁免登记 0 项；
+  - `EXEMPT_OVER_MAX` 仅允许登记在 `docs/review/exceptions-v387-20261210.md` 的项，禁止直接放宽 `MAX_LIMIT_MS`。
+- 输出必含「超 120ms 清单」（控件名|页面|耗时|是否豁免），供复核。
+
+## 14 条白名单（G4 判定基准，权威定义见 `verdict-v383-20261209.md` §5.5）
+
+1. `GlobalResponsiveLayoutTests.test_ecommerce_batch_matrix`
+2. `HistoryCleanupUiTests.test_select_all_coordinates_count_only_eligible_rows_and_filter_clears_hidden_selection`
+3. `I18nRatchetTests.test_raw_cjk_literals_under_baseline`
+4. `LanguageSwitchTests.test_switch_to_english_applies_everywhere`
+5. `ResizeFlickerTests.test_native_drag_holds_layout_and_resumes_pending_calls_once`
+6. `ResizeFlickerTests.test_settled_resizes_scale_once_without_changing_desktop_columns`
+7. `ResponsiveLayoutTests.test_minimum_window_and_large_zoom_preserve_wrapped_actions`
+8. `SettingsRepositorySyncTests.test_default_is_empty_and_source_uses_project_root_without_persisting_it`
+9. `WindowBackdropIntegrationTests.test_drag_preserves_opacity_frame_and_eight_direction_hit_testing`
+10. `WindowGeometryTests.test_avatar_is_owned_by_bottom_layout_and_remains_anchored`
+11. `WindowGeometryTests.test_small_saved_size_is_raised_to_the_supported_minimum`
+12. `WindowGeometryTests.test_tiny_work_area_preserves_minimum_size_and_centers_overflow`
+13. `WindowResizeTests.test_minimum_size_remains_800_by_560_at_large_interface_scale`
+14. `WorkspaceDashboardTests.test_summary_counts_follow_task_and_output_changes`
+
+## 已记录 flaky（G4 允许，均须附单跑举证）
+
+- `test_history_cleanup_ui::test_active_ledger_rejects_deletion_of_stale_orphan_history_without_touching_video`
+- `test_settings_card_layout::test_larger_fonts_recalculate_heading_height`
+- `test_video_creation_page::test_duration_selected_fill_follows_theme`
+- `visual_motion` long_press 时序抖动（v3.8.6 登记，单跑 13 passed ×2）
+- `ecommerce_task_list` 性能刷新长跑负载抖动（v3.8.6 登记）
+- `test_startup_perf`：预算 `CONSTRUCT_BUDGET_MS=2500`（全量长跑基准，仍低于同步构造基线 2596ms，长期登记豁免）
+
+## 仍缺条件（如实声明，不阻塞内测包）
+
+- Win11 真机冒烟（界面缩放/断点/玻璃三项）——需 Win11 机器或 VirtualBox + ISO；
+- 代码签名证书——无证书则在 release notes 声明未签名（SmartScreen 提示）。
