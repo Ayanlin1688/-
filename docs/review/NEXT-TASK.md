@@ -14,3 +14,18 @@
 6. 版本 3.8.11 → 重编 Inno（四页不变）+ 便携 zip → `gh release create v3.8.11` 双资产 + 双 SHA256。
 
 红线：不改断点数值、不改 auto 缩放公式与 `test_interface_scaling.py`；不删控件消除重叠；不缩字号掩盖截断。
+
+## ⚠ 即时核对（01:29，Phase3 进行中）
+
+审阅侧 token 检查器结果：**5 PASS / 1 FAIL**
+
+```
+PASS 21 个度量 token 存在且数值正确
+PASS 已登记进 METRICS（随 _BASE_METRICS 缩放）
+PASS 11 个颜色 token 明色齐备
+PASS 11 个颜色 token 暗色齐备
+FAIL RADIUS.badge=4        实测 {'badge': None}
+```
+
+仅剩 `RADIUS['badge'] = 4`（徽章专用圆角）未加。自查命令：
+`python -X utf8 ..\temp\check_tokens_3811.py`（放在仓库根的 temp/ 下）
