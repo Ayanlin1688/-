@@ -62,3 +62,39 @@ B) 允许装 VirtualBox + Win11 评估版 ISO（约 5–6GB，装机 1–2 小�
 若 R2 通过：版本升 4.0.0，Release notes 汇总 v3.8.0→v3.8.9 的整壳重构、主题收敛、动效、安装器、性能优化；
 双资产 + SHA256 + 变更清单；这是对外可下载的第一个"正式版"。
 ```
+
+---
+
+## 六、R1–R4 执行结果（2026-12-10 收尾）
+
+### R1 文档收尾 ✅ 完成（commit `5f71003`）
+`release-gate-checklist.md` 新增「R1 单跑证据表」，补齐 7 条 flaky 的单跑命令 + 耗时（日志 `temp/r1_flaky_probe.log`）：
+
+| 用例 | 单跑结果 | 耗时 |
+|---|---|---|
+| history::active_ledger | 1 passed | 3.73s |
+| history::full_pending_pool | 1 passed | 11.94s |
+| resize_flicker::trailing_debounce | 1 passed | 3.21s |
+| settings_card_layout::heading | 1 passed | 1.39s |
+| video_creation::duration_fill | 1 passed | 2.77s |
+| visual_motion::crossfade | 1 failed（基线同像素失败，靠基线对照定罪） | 2.59s |
+| visual_motion::long_press | 1 passed | 3.00s |
+
+6 条隔离 PASS 证明全量失败为负载/顺序抖动；crossfade 隔离仍失败但基线 `bb843e1` 同因，非本轮引入。以后不再被当回归。
+
+### R2 Win11 冒烟 ❌ 环境受阻（你选 B：装 VirtualBox + ISO）
+采纳 B 方案并实际尝试，遭遇两项环境硬阻塞，**无法在本机完成**：
+1. **无管理员权限**：当前会话 `IS_ADMIN=NO`，`winget install Oracle.VirtualBox` 的依赖项 VC++ Redistributable 请求 UAC 提权，非交互会话无法确认（退出码 5 拒绝访问）；VirtualBox 还需安装内核驱动，同样需管理员权限。
+2. **ISO 下载通道过慢**：`go.microsoft.com/fwlink/?linkid=2195404` 解析到 Win11 Enterprise LTSC 评估版 4.9GB，实测约 10KB/s，预计需 4–5 天，不现实。
+
+已清理不完整 ISO（833KB）与安装日志。**决定：发布说明继续写「Win11 待补」，不宣称已支持**。按你的前置约束，即便后续 VM 验证，玻璃效果因虚拟 GPU 无 Mica/亚克力也只记录「VM 环境不可复现」，不写「已完全支持 Win11」。需你提供已提权的 Win11 机器或远程环境方可继续（选项 A）。
+
+### R3 签名 ✅ 决定：无证书，保持未签名（commit 随本轮）
+按你的三点文案强化 `release-notes-v389-20261210.md` 发布声明：未签名属正常 / SHA256 自校方式 / 「解除锁定」运行方法 / 不发布自签版；未来升级路径（OV/EV 或 Azure Trusted Signing + `YANLIN_SIGN_COMMAND`）写入文档，本轮不做。
+
+### R4 正式版 4.0.0 ⏸ 暂缓（依赖 R2）
+**不成立**：R2 未通过（VM 方案受阻），按"若 R2 通过才升 4.0.0"的前置条件，本轮不升版本、不发 4.0.0，维持 v3.8.9 为当前发布。待提供 Win11 环境完成 5 项冒烟后，再按令汇总 v3.8.0→v3.8.9 变更清单升 4.0.0。
+
+### 仍缺条件（更新）
+- Win11 真机冒烟——**受阻于环境权限/下载通道**，非代码问题；需用户提供 Win11 机器/远程或可提权环境；
+- 代码签名证书——按 R3 决策保持未签名，release notes 已强化声明。
