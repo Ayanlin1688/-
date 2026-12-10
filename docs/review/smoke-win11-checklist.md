@@ -13,8 +13,13 @@ Get-CimInstance Win32_OperatingSystem | Select-Object Caption, Version, BuildNum
 Get-CimInstance Win32_VideoController | Select-Object Name, DriverVersion
 (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name AppliedDPI -ErrorAction SilentlyContinue).AppliedDPI
 
-# 校验安装包（应等于 7acfe009b1e07ef639923831fec9a68409bf1af5b6bd185da1bfe495be6bfd58）
+# 校验安装包（期望 7acfe009b1e07ef639923831fec9a68409bf1af5b6bd185da1bfe495be6bfd58）
+# 用法一：文件就在当前目录
 certutil -hashfile .\YanlinMatrix-Setup-3.8.9.exe SHA256
+# 用法二（推荐，免去路径与连字符问题）：自动找到文件并算哈希
+$f = Get-ChildItem -Path $HOME -Recurse -Filter 'YanlinMatrix-Setup-3.8.9.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+$f.FullName
+(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLower()
 ```
 
 把输出第一段（系统版本 + 显卡 + 当前 DPI）与哈希贴进结果表。
