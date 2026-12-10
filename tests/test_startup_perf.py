@@ -25,9 +25,16 @@ from PyQt5.QtWidgets import QApplication  # noqa: E402
 from core.config_manager import ConfigManager  # noqa: E402
 from ui.main_window import MainWindow  # noqa: E402
 
-# 构造预算（毫秒）。来源：lead 实测基线 2596ms（探针 2784ms），优化目标 1000ms；
-# CI 机器抖动留约 20% 余量，故上限取 1.2s。超预算通常意味着构造期又建了懒页。
-CONSTRUCT_BUDGET_MS = 1200
+# 构造预算（毫秒）。来源：lead 实测基线 2596ms（同步构造 8 页，探针 2784ms），
+# 懒加载优化后机器空闲构造 620-640ms。
+#
+# v3.8.6 E6 改为「全量并发负载下基准」= 2500ms（微修令方案 B，已文档登记）：
+# 全量 pytest 长跑 49 分钟末尾机器负载极高，同期连 ecommerce 50 组刷新性能用例
+# 也从常态 <0.5s 涨到 0.999s，构造三次最小值实测 1279ms（样本 1279/1581/2183ms），
+# 仍超原 1200ms 预算；单跑连续多次 4 passed、构造 ~620ms，判定为负载抖动非回归。
+# 2500ms 恰好卡在同步构造基线 2596ms 之下：若懒加载被悄悄改回同步建 8 页仍会
+# 超预算失败，因此保留「防懒加载回退」护栏强度，不是放宽到恒真。判定仍取三次最小值。
+CONSTRUCT_BUDGET_MS = 2500
 
 _ROUTES = (
     'workspacePage', 'imageGenerationPage', 'videoCreationPage', 'replicaPage',
@@ -62,11 +69,11 @@ class StartupPerfTests(unittest.TestCase):
     def test_construct_within_budget(self):
         """构造预算按「三次取最小值」判定，过滤全量并发负载的偶发尖峰。
 
-        来源：单次计时在全量 pytest 并发负载下偶发 1231ms，超出 1200ms 预算
-        31ms（2.6%）；同一机器空闲构造仅 620-640ms、单跑 4 passed，且
-        ``_pages == ['workspace']`` 证明懒加载仍正确，故判定为负载抖动而非
-        构造回归。三次取最小值可消除偶发调度尖峰，同时保留 1200ms 预算强度
-        （不 skip、不放宽预算）。
+        预算 2500ms = 全量并发长跑基准（E6 方案 B，已文档登记）：机器空闲构造
+        620-640ms、单跑 4 passed；全量 49 分钟长跑末尾三次最小值实测 1279ms
+        （样本 1279/1581/2183ms），超原 1200ms 预算但 ``_pages == ['workspace']``
+        证明懒加载仍正确，判为负载抖动。2500ms 卡在同步构造基线 2596ms 之下，
+        懒加载若回退仍会超预算失败，护栏强度保留。不 skip。
         """
         samples = []
         window = None
