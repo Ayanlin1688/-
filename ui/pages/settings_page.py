@@ -350,6 +350,10 @@ class SettingsPage(QWidget):
     task_settings_changed = pyqtSignal()
     detection_changed = pyqtSignal()
     appearance_changed = pyqtSignal()
+    # v3.8.7 K1：仅「高斯模糊玻璃 / 减弱动效」两个开关使用，走去抖重算链。
+    appearance_toggle_changed = pyqtSignal()
+    # v3.8.7 K2：并发数稳定后才写配置、刷新队列与统计卡。
+    concurrency_changed = pyqtSignal(int)
     generation_defaults_changed = pyqtSignal()
     # 连续模型同步完成事件在该窗口内合并，只展示最新一条 InfoBar。
     MODEL_SYNC_INFOBAR_DEBOUNCE = 1500
@@ -409,6 +413,12 @@ class SettingsPage(QWidget):
         self._model_sync_timer.setSingleShot(True)
         self._model_sync_timer.setInterval(self.MODEL_SYNC_INFOBAR_DEBOUNCE)
         self._model_sync_timer.timeout.connect(self._show_model_sync_infobar)
+        # v3.8.7 K2：并发数步进/输入 300ms 去抖，稳定后只应用一次。
+        self._concurrency_timer = QTimer(self)
+        self._concurrency_timer.setSingleShot(True)
+        self._concurrency_timer.setInterval(300)
+        self._concurrency_timer.timeout.connect(self._apply_max_concurrency)
+        self._pending_concurrency = None
         self.model_rows = []
         self.pool_rows = {'video': self.model_rows, 'chat': [], 'image': []}
         self.groups = []
@@ -1482,13 +1492,16 @@ class SettingsPage(QWidget):
         group.addWidget(card)
         return card.comboBox
 
-    def _spin(self, group, title, path, low, high):
+    def _spin(self, group, title, path, low, high, *, on_value=None):
         control = SpinBox()
         control.setRange(low, high)
         control.setValue(self._value(path))
         control.setMinimumWidth(120)
         control.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        control.valueChanged.connect(lambda v: self.config_manager.update(path, v))
+        if on_value is None:
+            control.valueChanged.connect(lambda v: self.config_manager.update(path, v))
+        else:
+            control.valueChanged.connect(on_value)
         group.addWidget(CustomSettingCard(tr(title), control))
         return control
 
@@ -2095,6 +2108,22 @@ class SettingsPage(QWidget):
             card.setFixedHeight(card.layout().sizeHint().height())
             card.updateGeometry()
 
+    def _queue_max_concurrency(self, value):
+        """K2：记住最后一次步进，重启 300ms 计时器；中间值不写盘、不刷页面。"""
+        self._pending_concurrency = int(value)
+        self._concurrency_timer.start(300)
+
+    def _apply_max_concurrency(self):
+        """K2：值稳定后写回 config，并只通知队列/统计卡刷新（不重建页面）。"""
+        value = self._pending_concurrency
+        if value is None:
+            return
+        self._pending_concurrency = None
+        saved = self.config_manager.update(('task_strategy', 'max_concurrency'), value)
+        if not saved:
+            InfoBar.error(tr('并发数保存失败'), tr('本次已生效；请检查配置目录写入权限'), parent=self)
+        self.concurrency_changed.emit(value)
+
     def _build_task(self):
         group = self._group("任务策略")
         self.task_group = group
@@ -2107,7 +2136,9 @@ class SettingsPage(QWidget):
         self.preserve_original_prompt = self._switch(group, '转换后保留原文', ('prompt_conversion', 'preserve_original'), FIF.DOCUMENT)
         self.preserve_original_prompt.setToolTip(tr('保留转换前的额外原文快照；关闭后仍保存实际提交文本，便于核对任务。原始 TXT 文件不改动。'))
         self.prefer_same_format = self._switch(group, '故障转移优先同格式模型', ('prompt_conversion', 'prefer_same_format'), FIF.SYNC)
-        self.max_concurrency = self._spin(group, '最大并发数', ('task_strategy', 'max_concurrency'), 1, 5)
+        self.max_concurrency = self._spin(
+            group, '最大并发数', ('task_strategy', 'max_concurrency'), 1, 5,
+            on_value=self._queue_max_concurrency)
         self.max_concurrency.setToolTip(tr('全队列最多同时处理的任务数（默认 5）；所有产品共享该并发，任务完成立即补位'))
         self.auto_retry = self._switch(group, "失败自动重试", ("task_strategy", "auto_retry"), FIF.SYNC)
         self.max_retry = self._spin(group, "最大重试次数", ("task_strategy", "max_retries"), 0, 20)
@@ -2214,9 +2245,10 @@ class SettingsPage(QWidget):
         self.reduce_motion = self._switch(group, '减弱动效', ('appearance', 'reduce_motion'), FIF.INFO)
         self.reduce_motion.setToolTip(tr('停止呼吸点与流光等循环动画，并让页面过渡即时完成（无障碍）'))
         self.theme.currentIndexChanged.connect(lambda *_: self.appearance_changed.emit())
-        self.blur.checkedChanged.connect(lambda *_: self.appearance_changed.emit())
         self.language.currentIndexChanged.connect(lambda *_: self.appearance_changed.emit())
-        self.reduce_motion.checkedChanged.connect(lambda *_: self.appearance_changed.emit())
+        # 两个开关改为只发去抖信号：本地视觉反馈由 MainWindow 的轻量槽即时完成。
+        self.blur.checkedChanged.connect(lambda *_: self.appearance_toggle_changed.emit())
+        self.reduce_motion.checkedChanged.connect(lambda *_: self.appearance_toggle_changed.emit())
 
     def _ui_scale_changed(self, index):
         if index < 0:

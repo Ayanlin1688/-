@@ -221,6 +221,13 @@ class MainWindow(FluentWindow):
         self._auto_scale_resize.setInterval(120)
         self._auto_scale_resize.timeout.connect(self._apply_auto_window_scale)
         self._material_repaint = CoalescedCall(self, self._repaint_material, 32)
+        # v3.8.7 K1：外观开关点击只做本地反馈，全站重算用 180ms 去抖合并；
+        # 构造期 / 语言总线的 apply_appearance 仍保持同步调用，不受这里影响。
+        self._appearance_timer = QTimer(self)
+        self._appearance_timer.setSingleShot(True)
+        self._appearance_timer.setInterval(180)
+        self._appearance_timer.timeout.connect(self._flush_deferred_appearance)
+        self._appearance_recomputing = False
         self._geometry_save = CoalescedCall(self, self._save_window_geometry, 500)
         self._move_resize_dispatcher = QAbstractEventDispatcher.instance(self.thread())
         if self._move_resize_dispatcher is not None:
@@ -850,8 +857,49 @@ class MainWindow(FluentWindow):
             # 设置页未构建时不建页：它在构建时会 apply_saved_generation_defaults 读同一份配置。
             self._dispatch_page('settings', 'apply_saved_generation_defaults')
 
-    def apply_appearance(self):
-        """应用外观设置（主题 / 高斯模糊 / 语言），切换立即生效；主题未变化时不重复全量刷新。"""
+    def request_appearance_refresh(self):
+        """外观开关点击入口（v3.8.7 K1）。
+
+        开关态由 qfluentwidgets 自己即时刷新；这里只做两项零重排的本地反馈
+        （动效全局开关 + 玻璃材质标记），随后把重算压进 180ms 去抖计时器。
+        连续点击只保留最后一次；重算期间忽略新的触发（此时窗口本就不可交互）。
+        """
+        if getattr(self, '_closing', False):
+            return
+        config = self.config_manager.config.get('appearance', {})
+        from .motion import reduced_motion, set_reduced_motion
+        reduced = bool(config.get('reduce_motion', False))
+        if reduced_motion() != reduced:
+            set_reduced_motion(reduced)
+        transition = getattr(self, 'page_transition', None)
+        if transition is not None:
+            transition.animation.setDuration(
+                SHELL_MOTION['reduced'] if reduced else SHELL_MOTION['page'])
+        from . import materials
+        materials.set_glass_enabled(bool(config.get('blur', False)))
+        for surface in self.findChildren(GlassSurface):
+            surface.update()
+        if self._appearance_recomputing:
+            return
+        self._appearance_timer.start(180)
+
+    def _flush_deferred_appearance(self):
+        """去抖到期后的唯一重算入口；只刷新受影响面，不做全站缩放重排。"""
+        if getattr(self, '_closing', False) or self._appearance_recomputing:
+            return
+        self._appearance_recomputing = True
+        try:
+            # 主题/语言仍走各自即时链路；开关链只需主题外壳 + 玻璃后端 + 当前页。
+            self.apply_appearance(skip_interface_scale=True)
+        finally:
+            self._appearance_recomputing = False
+
+    def apply_appearance(self, *, skip_interface_scale=False):
+        """应用外观设置（主题 / 高斯模糊 / 语言），切换立即生效；主题未变化时不重复全量刷新。
+
+        ``skip_interface_scale`` 仅由外观开关的去抖链传入：缩放值未变时全站
+        rescale 是纯重复劳动（实测占该点击耗时的 2/3），跳过不改变最终配置与布局。
+        """
         config = self.config_manager.config.get('appearance', {})
         set_language(config.get('language', '简体中文'))
         # 语言实际变化时由语言总线（MainWindow 已登记）同步重翻；若本次未变化
@@ -890,7 +938,8 @@ class MainWindow(FluentWindow):
                 self._shell_host.refresh_theme()
         except Exception:
             pass
-        self._apply_interface_scale()
+        if not skip_interface_scale:
+            self._apply_interface_scale()
         self._apply_blur_setting(config)
 
     def _apply_interface_scale(self, *, native_frame=True):
@@ -1818,14 +1867,31 @@ class MainWindow(FluentWindow):
             lambda *_: self._dispatch_page('ecommerce', 'refresh_model_pickers'))
         page.detection_changed.connect(self.workspace_page.scan_sources)
         page.appearance_changed.connect(self.apply_appearance)
+        # v3.8.7 K1：两个外观开关走轻量反馈 + 去抖重算，主题/语言/缩放仍即时。
+        page.appearance_toggle_changed.connect(self.request_appearance_refresh)
         page.generation_defaults_changed.connect(self._settings_generation_changed)
         page.debug_mode_changed.connect(self.workspace_page.set_debug_mode)
         page.task_settings_changed.connect(self.workspace_page.params_card.refresh_task_settings)
+        # v3.8.7 K2：并发稳定后只刷新队列与统计卡，不重建任何页面。
+        page.concurrency_changed.connect(self._apply_concurrency_to_workspace)
         page.pool_enabled.checkedChanged.connect(self.workspace_page.params_card.refresh_pool_hint)
         page.strategy.currentTextChanged.connect(self.workspace_page.params_card.refresh_pool_hint)
         page.schedule_changed.connect(self._schedule_changed)
         self.workspace_page.task_manager.pool_updated.connect(page.update_pool_state)
         self.workspace_page.params_card.values_changed.connect(page.refresh_task_settings)
+
+    def _apply_concurrency_to_workspace(self, _value=None):
+        """并发数去抖落地后的局部刷新：任务队列 + 统计卡/状态条。"""
+        workspace = getattr(self, 'workspace_page', None)
+        if workspace is None:
+            return
+        try:
+            workspace._update_summary()
+            queue = getattr(workspace, 'queue_panel', None)
+            if queue is not None:
+                queue.update()
+        except (RuntimeError, AttributeError):
+            pass
 
     def _on_workspace_navigation(self, route) -> None:
         """工作台内部跳转（工作台/历史/设置）→ 懒页按需构建后切换。"""

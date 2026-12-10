@@ -43,6 +43,9 @@ class PoolUiTests(unittest.TestCase):
         self.assertEqual(params.retries.value(), 7)
         params.threshold.setValue(4)
         self.assertEqual(settings.fail_threshold.value(), 4)
+        # v3.8.7 K2：并发数 300ms 去抖，稳定后才写盘；等待落盘后再核对，断言不变。
+        wait_until(lambda: ConfigManager(self.config.path).load_config()[
+            'task_strategy']['max_concurrency'] == 2, timeout=1500)
         stored = ConfigManager(self.config.path).load_config()
         self.assertTrue(stored['model_pool']['enabled'])
         self.assertEqual(stored['task_strategy']['max_concurrency'], 2)
