@@ -102,9 +102,11 @@ class ShellGroupHeader(QWidget):
         lay.setSpacing(0)
         self._title_label = QLabel(title, self._content)
         self._title_label.setObjectName('shellNavGroupLabel')
+        # v3.8.9 F11：组标题不再复用 overline 11px（中文偏小），独立取
+        # group_header 12px / 字重 600（DemiBold 等价于 600）。
         font = QFont(self._title_label.font())
-        font.setPixelSize(px(SHELL_FONT['overline'][0]))
-        font.setBold(True)
+        font.setPixelSize(px(SHELL_FONT['group_header'][0]))
+        font.setWeight(QFont.DemiBold)
         self._title_label.setFont(font)
         self._title_label.setAutoFillBackground(False)
         self._arrow = ShellGroupArrow(self._content)

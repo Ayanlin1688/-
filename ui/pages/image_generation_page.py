@@ -28,6 +28,7 @@ from .. import materials
 from ..components.image_lightbox import ImageLightbox
 from ..components.image_pickers import GalleryPickerDialog, UsedImagePickerDialog
 from ..components.empty_state import EmptyStateWidget
+from ..components.vector_glyph import VectorGlyph
 from ..components.image_upload_grid import ImageUploadGrid
 from ..components.model_selector import catalog_snapshot
 from ..responsive import (
@@ -351,11 +352,10 @@ class _ReferenceDropStrip(QFrame):
         layout.setContentsMargins(px(16), px(12), px(16), px(12))
         layout.setSpacing(px(8))
         # R2-3：四件套统一由 EmptyStateWidget 提供；外层 QFrame 保留虚线拖拽热区。
-        icon_label = QLabel('⬆', self)
+        # v3.8.9 F10：字符 '⬆' 在部分字体下渲染成彩色 emoji/方块，改用矢量图标。
+        icon_label = VectorGlyph(FIF.UP, size=18, color_role='text2', parent=self)
         icon_label.setObjectName('imageReferenceDropIcon')
-        icon_label.setAlignment(Qt.AlignCenter)
         icon_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        icon_label.setFixedWidth(px(22))
         action_button = PushButton(tr('选择图片'), self)
         action_button.setObjectName('imageReferenceDropAction')
         action_button.setMinimumHeight(px(32))
@@ -728,9 +728,17 @@ class ImageGenerationPage(QWidget):
         layout = QVBoxLayout(box)
         layout.setContentsMargins(px(16), px(14), px(16), px(16))
         layout.setSpacing(px(14))
-        self.model_section_title = QLabel(tr('🐱 模型'), box); self.model_section_title.setObjectName('sectionTitle')
+        # v3.8.9 F10：'🐱' 渲染成空方框且 retranslate 会丢 emoji；标题走纯文案 +
+        # 独立矢量前置图标，retranslate 只写 tr('模型')，不再增减任何 emoji。
+        model_title_row = QHBoxLayout(); model_title_row.setSpacing(px(8))
+        self.model_section_icon = VectorGlyph(FIF.ROBOT, size=18, color_role='text2', parent=box)
+        self.model_section_icon.setObjectName('imageModelSectionIcon')
+        self.model_section_title = QLabel(tr('模型'), box); self.model_section_title.setObjectName('sectionTitle')
         self.model_section_title.setObjectName('imageModelSectionTitle')
-        layout.addWidget(self.model_section_title)
+        model_title_row.addWidget(self.model_section_icon)
+        model_title_row.addWidget(self.model_section_title)
+        model_title_row.addStretch(1)
+        layout.addLayout(model_title_row)
         self._refresh_model_subcard_style()
 
         row1 = QGridLayout(); row1.setHorizontalSpacing(px(12)); row1.setVerticalSpacing(px(8))

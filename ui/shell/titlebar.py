@@ -6,10 +6,12 @@
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, pyqtSignal
-from PyQt5.QtGui import QFont
+from PyQt5.QtCore import Qt, QSize, pyqtSignal
+from PyQt5.QtGui import QColor, QFont
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QLabel, QToolButton, QSizePolicy
+from qfluentwidgets import FluentIcon as FIF
 
+from .. import materials
 from ..tokens import px
 from .tokens import SHELL_SPACE, SHELL_FONT, SHELL_WIDTH, HIT_MIN
 
@@ -31,11 +33,15 @@ class ShellTitleBar(QWidget):
 
         self.menu_button = QToolButton(self)
         self.menu_button.setObjectName('shellMenuButton')
-        self.menu_button.setText('☰')
+        # v3.8.9 F10：字符 '☰' 字形随字体变化，改用矢量 FIF.MENU；热区 32、
+        # 图标 16px，取色走 palette text2（随主题刷新）。
         self.menu_button.setToolTip('展开 / 收起导航')
         self.menu_button.setAccessibleName('展开或收起导航')
         self.menu_button.setCursor(Qt.PointingHandCursor)
-        self.menu_button.setMinimumSize(px(HIT_MIN), px(HIT_MIN))
+        self.menu_button.setMinimumSize(px(max(HIT_MIN, 32)), px(max(HIT_MIN, 32)))
+        self.menu_button.setIconSize(QSize(px(16), px(16)))
+        self._refresh_menu_icon()
+        materials.register_theme_callback(self._refresh_menu_icon)
         self.menu_button.clicked.connect(self.toggleRequested)
         # W1.7 补齐 12-07：折叠入口只留侧栏品牌区一个；标题栏按钮保留对象
         # （测试契约与 tooltip），默认隐藏，避免展开态出现两个折叠入口。
@@ -60,6 +66,10 @@ class ShellTitleBar(QWidget):
         self.status_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.status_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         lay.addWidget(self.status_label, 0)
+
+    def _refresh_menu_icon(self):
+        """矢量菜单图标：按 palette text2 取色，深浅主题取色不同。"""
+        self.menu_button.setIcon(FIF.MENU.icon(color=QColor(materials.palette()['text2'])))
 
     def set_title(self, title: str):
         self.title_label.setText(title)

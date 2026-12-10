@@ -52,6 +52,7 @@ from core.video_prompt_limits import prompt_limit_for
 from .. import materials
 from ..components.image_lightbox import ImageLightbox
 from ..components.empty_state import EmptyStateWidget
+from ..components.vector_glyph import VectorGlyph
 from ..components.model_selector import catalog_snapshot
 from ..responsive import (
     CoalescedCall, apply_form_content_grid, content_mode, limit_body_text, scrollable_body,
@@ -1006,7 +1007,7 @@ class VideoCreationPage(QWidget):
     def _build_preview_card(self):
         card = _VideoCard('videoPreviewCard', self.right_column)
         layout = QVBoxLayout(card); layout.setContentsMargins(px(16), px(16), px(16), px(16)); layout.setSpacing(px(10))
-        head = QHBoxLayout(); title_box = QVBoxLayout(); self.preview_title = StrongBodyLabel(tr('📄 作品预览'), card); self.preview_title.setObjectName('sectionTitle'); self.preview_caption = QLabel(tr('播放、查看自动保存的生成结果'), card); title_box.addWidget(self.preview_title); title_box.addWidget(self.preview_caption); head.addLayout(title_box, 1); self.status_badge = QLabel(self._status_badge_text(''), card); self.status_badge.setObjectName('videoStatusBadge'); self.status_badge.setAlignment(Qt.AlignCenter); head.addWidget(self.status_badge); layout.addLayout(head)
+        head = QHBoxLayout(); title_box = QVBoxLayout(); title_row = QHBoxLayout(); title_row.setSpacing(px(8)); self.preview_icon = VectorGlyph(FIF.VIDEO, size=18, color_role='text2', parent=card); self.preview_icon.setObjectName('videoPreviewTitleIcon'); self.preview_title = StrongBodyLabel(tr('作品预览'), card); self.preview_title.setObjectName('sectionTitle'); title_row.addWidget(self.preview_icon); title_row.addWidget(self.preview_title); title_row.addStretch(1); self.preview_caption = QLabel(tr('播放、查看自动保存的生成结果'), card); title_box.addLayout(title_row); title_box.addWidget(self.preview_caption); head.addLayout(title_box, 1); self.status_badge = QLabel(self._status_badge_text(''), card); self.status_badge.setObjectName('videoStatusBadge'); self.status_badge.setAlignment(Qt.AlignCenter); head.addWidget(self.status_badge); layout.addLayout(head)
         self.preview_area = QFrame(card); self.preview_area.setObjectName('videoPreviewArea'); self.preview_area.setMinimumSize(0, 0); self.preview_area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed); self.preview_area.setStyleSheet('QFrame#videoPreviewArea { background: %s; border-radius: %dpx; } QFrame#videoPreviewArea QLabel { color: %s; } QFrame#videoPreviewArea QStackedWidget { background: transparent; }' % (_color('video_creation_preview_bg'), px(8), _color('video_creation_preview_text'))); preview_layout = QVBoxLayout(self.preview_area); preview_layout.setContentsMargins(px(16), px(16), px(16), px(16)); self.preview_stack = QStackedWidget(self.preview_area)
         empty_icon = IconWidget(FIF.VIDEO)
         empty_icon.setFixedSize(px(38), px(38))

@@ -53,6 +53,9 @@ SHELL_FONT = {
     'body': (13, 20),
     'caption': (12, 18),
     'overline': (11, 16),
+    # v3.8.9 F11：侧栏组标题专用字号。overline 11px 是拉丁小标，中文偏小；
+    # 组标题独立取 12px / 行高 20 / 字重 600，不与 overline 复用。
+    'group_header': (12, 20),
 }
 
 # 动效（R10/R14/R16-R18）：毫秒 + QEasingCurve 名称。
