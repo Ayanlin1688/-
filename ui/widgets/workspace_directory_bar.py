@@ -17,9 +17,9 @@ class DirectoryCard(WorkspaceCard):
     def __init__(self, title_key, icon=FIF.FOLDER, parent=None):
         super().__init__(parent)
         # 与页头共用一条垂直基准线：页头工具条（workspace_page.toolbar）基准高 56，
-        # 这里同样固定 56（不是 minimum），两条横向带的文字中心线才对得齐，
-        # 而不是各自在行内独立居中。
-        self.setFixedHeight(px(56))
+        # 这里下限同样是 56；仅当说明文案需要折成两行时由内容抬高卡片（F2），
+        # 其余档位仍保持 56，与页头中心线对齐。
+        self.setMinimumHeight(px(56))
         self.setMinimumWidth(px(190))
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setCursor(Qt.PointingHandCursor)

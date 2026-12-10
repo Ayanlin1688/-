@@ -5,7 +5,7 @@ import weakref
 from functools import lru_cache
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, QRectF, QSize, QPoint, QPointF, QMimeData, pyqtSignal
+from PyQt5.QtCore import Qt, QRect, QRectF, QSize, QPoint, QPointF, QMimeData, pyqtSignal
 from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QPixmap, QImageReader, QDrag, QLinearGradient, QRadialGradient
 from PyQt5.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QSizePolicy
 from ..components.studio_dialog import StudioDialog
@@ -97,7 +97,12 @@ def restyle_buttons():
 
 
 class ElidedLabel(CaptionLabel):
-    """Keep the full path for copying/tooltips without widening the layout."""
+    """Keep the full path for copying/tooltips without widening the layout.
+
+    单行容得下时保持「路径省略、统计尾缀原样」；容不下时把路径与统计尾缀拆成
+    两行（路径仍优先按分隔符省略，尾缀独占一行），并按实际折行结果抬高自身，
+    避免 QFontMetrics 需要两行而控件只有一行的溢出。
+    """
     def __init__(self, text='', parent=None):
         super().__init__(parent)
         self.full_text = str(text)
@@ -106,7 +111,9 @@ class ElidedLabel(CaptionLabel):
         font = self.font(); font.setPixelSize(12); self.setFont(font)
         self.setTextColor(MUTED, MUTED)
         self.setMinimumWidth(0)
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        # 横向 Ignored 交给外层 WrapLayout 定宽；纵向必须允许随折行增长。
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Minimum)
+        self.setWordWrap(True)
         self._relayout()
 
     def setFullText(self, text, suffix=''):
@@ -115,14 +122,8 @@ class ElidedLabel(CaptionLabel):
         self.setToolTip(self.full_text + self._suffix)
         self._relayout()
 
-    def _relayout(self):
-        # 优先按路径分隔符省略：绝不把单个词或目录名切成两半。
-        metrics = self.fontMetrics()
-        width = max(20, self.width())
-        base, suffix = self.full_text, self._suffix
-        if metrics.horizontalAdvance(base + suffix) <= width:
-            self.setText(base + suffix)
-            return
+    def _elided_base(self, base, width, metrics):
+        """按路径分隔符省略 base 本身（不含尾缀），不切断单个目录名。"""
         head = ''
         rest = base
         if len(rest) > 2 and rest[1:3] in ('\\', ':/'):
@@ -131,10 +132,28 @@ class ElidedLabel(CaptionLabel):
         if len(parts) >= 2:
             for keep in range(1, len(parts) + 1):
                 candidate = head + '…\\' + '\\'.join(parts[-keep:])
-                if metrics.horizontalAdvance(candidate + suffix) <= width:
-                    self.setText(candidate + suffix)
-                    return
-        self.setText(metrics.elidedText(base, Qt.ElideMiddle, width) + suffix)
+                if metrics.horizontalAdvance(candidate) <= width:
+                    return candidate
+        return metrics.elidedText(base, Qt.ElideMiddle, width)
+
+    def _relayout(self):
+        metrics = self.fontMetrics()
+        width = max(20, self.width())
+        base, suffix = self.full_text, self._suffix
+        if metrics.horizontalAdvance(base + suffix) <= width:
+            text = base + suffix
+            self.setText(text)
+            # 单行恢复默认高度，避免窄→宽切换后仍留着两行空高。
+            self.setMinimumHeight(0)
+            return
+        # 两行：第一行放路径（按分隔符省略），第二行放统计尾缀。
+        text = self._elided_base(base, width, metrics) + '\n' + suffix.strip()
+        self.setText(text)
+        # 用与 E1/验收一致的 TextWordWrap 判据反算所需高度，保证 need <= 实际高度；
+        # 2×height 兜底（某些字体 lineSpacing < height 时 boundingRect 会略小）。
+        need = metrics.boundingRect(
+            QRect(0, 0, width, 10000), int(Qt.TextWordWrap), text).height()
+        self.setMinimumHeight(max(2 * metrics.height(), need))
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
