@@ -1251,22 +1251,15 @@ class MainWindow(FluentWindow):
         if getattr(self, '_closing', False) or self._backdrop.dragging:
             return
         try:
-            from .shell.tokens import BREAK_COLLAPSE, BREAK_EXPAND
+            from .shell.tokens import BREAK_COLLAPSE
             lw = logical_width(self.width())
-            # W5 三段滞回：窄于 1200 强制折叠，宽于 1400 恢复展开，中间保持当前状态。
-            if lw < BREAK_COLLAPSE:
-                narrow = True
-                expanded_target = False
-            elif lw > BREAK_EXPAND:
-                narrow = False
-                expanded_target = True
-            else:
-                narrow = False  # 滞回带内不改窄档语义（设置页按自身 1200 判据另算）
-                expanded_target = None
+            # v3.8.8 F8：唯一分界 <1200 折叠 / >=1200 展开，每次重算都从窗口宽度
+            # 直接推导，绝不读取历史折叠状态，消除同宽不同样。
+            narrow = lw < BREAK_COLLAPSE
+            expanded_target = not narrow
             if getattr(self, '_use_shell_nav', False):
                 sidebar = getattr(self, '_shell_sidebar', None)
-                if sidebar is not None and expanded_target is not None \
-                        and sidebar.is_expanded() != expanded_target:
+                if sidebar is not None and sidebar.is_expanded() != expanded_target:
                     sidebar.set_expanded(expanded_target)
             settings = self._pages.get('settings')
             apply_layout = getattr(settings, 'apply_responsive_layout', None)

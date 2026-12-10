@@ -8,7 +8,7 @@ from __future__ import annotations
 from PyQt5.QtCore import (
     Qt, QRect, QSize, QPoint, QEasingCurve, QPropertyAnimation, pyqtProperty, pyqtSignal, QTimer,
 )
-from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QFont
+from PyQt5.QtGui import QColor, QPainter, QPainterPath, QPen, QFont, QPalette
 from PyQt5.QtWidgets import (
     QWidget, QFrame, QToolButton, QVBoxLayout, QHBoxLayout, QLabel, QApplication,
     QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
@@ -69,7 +69,11 @@ class ShellGroupArrow(QWidget):
 
 
 class ShellGroupHeader(QWidget):
-    """可点击的分组标题：命中即切换所属分组。"""
+    """可点击的分组标题：只有 normal / hover 两态 + 按下 1px 位移。
+
+    v3.8.8 F7：组标题不是导航项，永远不进入选中态；焦点只用 1px 主色环表达，
+    不填底色，也不残留 accent 底。箭头沿用矢量 chevron，展开 0° / 收起 -90°。
+    """
 
     def __init__(self, title: str, on_clicked=None, parent=None):
         super().__init__(parent)
@@ -77,39 +81,115 @@ class ShellGroupHeader(QWidget):
         self._on_clicked = on_clicked
         self.setObjectName('shellNavGroup_' + title)
         self.setProperty('shellGroup', True)
+        self.setProperty('shellGroupState', 'normal')
         self.setFixedHeight(px(SHELL_METRIC['row']))  # R2：分组行高 32
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setAccessibleName(title)
         self.setToolTip(title)
-        lay = QHBoxLayout(self)
+        self.setAutoFillBackground(False)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        root = QHBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(0)
+        # 内容单独成层：按下只位移内容 1px，焦点环画在外层且不受 QSS 底色污染。
+        self._content = QWidget(self)
+        self._content.setAutoFillBackground(False)
+        self._content.setAttribute(Qt.WA_TranslucentBackground, True)
+        root.addWidget(self._content)
+        lay = QHBoxLayout(self._content)
         lay.setContentsMargins(px(SHELL_SPACE['sm']), 0, px(SHELL_SPACE['xs']), 0)
         lay.setSpacing(0)
-        text = QLabel(title, self)
-        text.setObjectName('shellNavGroupLabel')
-        font = QFont(text.font())
+        self._title_label = QLabel(title, self._content)
+        self._title_label.setObjectName('shellNavGroupLabel')
+        font = QFont(self._title_label.font())
         font.setPixelSize(px(SHELL_FONT['overline'][0]))
         font.setBold(True)
-        text.setFont(font)
-        self._arrow = ShellGroupArrow(self)
-        lay.addWidget(text, 1)
+        self._title_label.setFont(font)
+        self._title_label.setAutoFillBackground(False)
+        self._arrow = ShellGroupArrow(self._content)
+        lay.addWidget(self._title_label, 1)
         lay.addWidget(self._arrow, 0)
+        self._hovered = False
+        self._pressed = False
+        self._apply_title_color()
+
+    def _set_state(self, hovered: bool):
+        hovered = bool(hovered)
+        if hovered == self._hovered:
+            return
+        self._hovered = hovered
+        self.setProperty('shellGroupState', 'hover' if hovered else 'normal')
+        self._apply_title_color()
+        self._arrow.update()
+        self.update()
+
+    def _apply_title_color(self):
+        """normal=text2 / hover=text1；没有第三态，更不复用导航项选中色。"""
+        th = materials.palette()
+        palette = QPalette(self._title_label.palette())
+        palette.setColor(QPalette.WindowText, QColor(th['text1'] if self._hovered else th['text2']))
+        self._title_label.setPalette(palette)
+
+    def _apply_press_offset(self):
+        self._content.move(0, px(1) if self._pressed else 0)
 
     def enterEvent(self, event):
         # 箭头对鼠标透明：由标题行转交 hover，让箭头 text3 → text2 即时刷新。
-        self._arrow.update()
+        self._set_state(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self._arrow.update()
+        self._set_state(False)
         super().leaveEvent(event)
+
+    def focusInEvent(self, event):
+        self.update()  # 焦点环只描边，不触发 hover 底色。
+        super().focusInEvent(event)
+
+    def focusOutEvent(self, event):
+        self.update()
+        super().focusOutEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._apply_press_offset()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_press_offset()
+
+    def paintEvent(self, event):
+        """hover 低 alpha 提亮 + 可选 1px 焦点环；选中高亮一律不绘制。"""
+        if self.width() <= 0 or self.height() <= 0:
+            return
+        th = materials.palette()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        radius = px(SHELL_RADIUS['control'])
+        if self._hovered:
+            ink = th.get('ink', (255, 255, 255))
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(ink[0], ink[1], ink[2], 12))
+            painter.drawRoundedRect(self.rect(), radius, radius)
+        if self.hasFocus():
+            painter.setPen(QPen(QColor(th['accent']), 1, Qt.SolidLine))
+            painter.setBrush(Qt.NoBrush)
+            painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), radius, radius)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton and callable(self._on_clicked):
+            self._pressed = True
+            self._apply_press_offset()
             self._on_clicked()
             event.accept()
             return
         super().mousePressEvent(event)
+
+    def mouseReleaseEvent(self, event):
+        self._pressed = False
+        self._apply_press_offset()
+        super().mouseReleaseEvent(event)
 
     def keyPressEvent(self, event):
         if event.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
@@ -123,6 +203,7 @@ class ShellGroupHeader(QWidget):
         self._arrow.set_expanded(expanded, animate=animate)
 
     def refresh_theme(self):
+        self._apply_title_color()
         self._arrow.update()
         self.update()
 

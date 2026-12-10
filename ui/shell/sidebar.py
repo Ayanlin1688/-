@@ -369,6 +369,8 @@ class ShellSideBar(QWidget):
         # E1-03：分组标题 / 子项容器 / 展开态；E1-04：折叠态浮出入口。
         self._group_items: dict[str, list[ShellNavItem]] = {}
         self._group_stacks: dict[str, ShellGroupStack] = {}
+        # v3.8.8 F7：分组展开态只在当前进程内存保留，不读写 config/磁盘；
+        # add_group() 一律从全展开开始，重启/新会话自然复位。
         self._group_state: dict[str, bool] = {}
         self._group_triggers: dict[str, ShellFlyoutTrigger] = {}
         self._flyout = None

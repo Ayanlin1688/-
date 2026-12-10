@@ -54,7 +54,7 @@ from ..components.image_lightbox import ImageLightbox
 from ..components.empty_state import EmptyStateWidget
 from ..components.model_selector import catalog_snapshot
 from ..responsive import (
-    CoalescedCall, apply_content_grid, content_mode, limit_body_text, scrollable_body,
+    CoalescedCall, apply_form_content_grid, content_mode, limit_body_text, scrollable_body,
 )
 from ..shell.tokens import BREAK_CONTENT_STACK, GUTTER
 from ..tokens import logical_width, px
@@ -1110,10 +1110,12 @@ class VideoCreationPage(QWidget):
             return
         width = self.body_scroll.viewport().width()
         layout_width = logical_width(width)
-        apply_content_grid(self.body_scroll, self.body_content, layout_width)
         # 两栏/堆叠切换点仍按视口 1280（既有布局矩阵冻结了这个口径）；
-        # ≥1360 是宽档（左 372），1280–1359 是中档（左 320、右 ≥560）。
+        # ≥1360 是宽档（左 560），1280–1359 是中档（左 320、右 ≥560）。
         wide = layout_width >= BREAK_CONTENT_STACK
+        # 单列表单收进 CONTENT_FORM_MAX(840) 居中；双栏沿用 1120 内容栅格。
+        apply_form_content_grid(self.body_scroll, self.body_content, layout_width,
+                                two_column=wide)
         compact = layout_width < 900
         tier = content_mode(layout_width)
         mode = ('wide' if wide else 'compact' if compact else 'stacked')
@@ -1137,7 +1139,8 @@ class VideoCreationPage(QWidget):
             self.body_layout.setSpacing(px(24) if tier == 'wide' else px(16))
             self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
             self.header_layout.setDirection(QBoxLayout.TopToBottom if layout_width < 600 else QBoxLayout.LeftToRight)
-            left_width = px(372 if tier == 'wide' else 320) if wide else 0
+            # F9：宽档（≥1360）表单列 560 + 预览自适应；中档沿用 320。
+            left_width = px(560 if tier == 'wide' else 320) if wide else 0
             self.left_column.setMinimumWidth(left_width)
             self.left_column.setMaximumWidth(left_width if wide else 16777215)
             self.left_column.setSizePolicy(QSizePolicy.Fixed if wide else QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -1210,6 +1213,12 @@ class VideoCreationPage(QWidget):
                 size = QSize(cap_width, max(1, round(cap_width * 9 / 16)
                                             if locked_16_9 else round(cap_width / ratio)))
         self._preview_available_height = size.height()
+        # F9：宽档表单列加宽后右栏预览变矮，空态四件套需要更紧的行距才能
+        # 保持视觉中心；高预览沿用原间距，不让原有居中契约因窄预览失效。
+        empty_layout = self.preview_empty_page._layout
+        gap = px(6 if size.height() < px(300) else 10)
+        if empty_layout.spacing() != gap:
+            empty_layout.setSpacing(gap)
         if self.preview_area.size() != size:
             self.preview_area.setFixedSize(size)
 

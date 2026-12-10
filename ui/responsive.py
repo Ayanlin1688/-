@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QLayout, QSizePolicy, QSpacerItem, QScrollArea, QVBo
 from .tokens import px
 from .shell.tokens import (
     BODY_TEXT_MAX, BREAK_CONTENT_STACK, BREAK_CONTENT_WIDE,
-    CONTENT_MAX, CONTENT_MIN, GUTTER,
+    CONTENT_FORM_MAX, CONTENT_MAX, CONTENT_MIN, GUTTER,
 )
 
 
@@ -69,6 +69,30 @@ def apply_content_grid(scroll_area, content_widget, available_logical):
     column = content_column_width(available_logical)
     content_widget.setMinimumWidth(0)
     content_widget.setMaximumWidth(px(CONTENT_MAX))
+    scroll_area.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
+    scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    return column
+
+
+def form_column_width(available_logical, two_column=False):
+    """表单页内容列宽度：单列档 ≤CONTENT_FORM_MAX，双栏档沿用内容栅格上限。"""
+    available = max(0, int(available_logical))
+    cap = CONTENT_MAX if two_column else CONTENT_FORM_MAX
+    return max(0, min(available - 2 * GUTTER, cap))
+
+
+def apply_form_content_grid(scroll_area, content_widget, available_logical,
+                            two_column=False):
+    """图片生成 / 视频创作的表单列：单列 840 居中，双栏沿用 1120 栅格。
+
+    双栏档（视口 ≥BREAK_CONTENT_STACK）需要让左侧表单与右侧预览同时得到
+    足够宽度，因此沿用 ``apply_content_grid`` 的口径；其余档位一律收窄到
+    ``CONTENT_FORM_MAX`` 并在滚动区中水平居中。横向滚动始终关闭。
+    """
+    column = form_column_width(available_logical, two_column)
+    content_widget.setMinimumWidth(0)
+    cap = CONTENT_MAX if two_column else CONTENT_FORM_MAX
+    content_widget.setMaximumWidth(px(cap))
     scroll_area.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
     scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
     return column

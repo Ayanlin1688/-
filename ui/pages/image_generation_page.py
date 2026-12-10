@@ -31,7 +31,7 @@ from ..components.empty_state import EmptyStateWidget
 from ..components.image_upload_grid import ImageUploadGrid
 from ..components.model_selector import catalog_snapshot
 from ..responsive import (
-    CoalescedCall, WrapLayout, apply_content_grid, limit_body_text, scrollable_body,
+    CoalescedCall, WrapLayout, apply_form_content_grid, limit_body_text, scrollable_body,
 )
 from ..shell.tokens import GUTTER
 from ..tokens import logical_width, px
@@ -607,7 +607,9 @@ class ImageGenerationPage(QWidget):
             return
         width = self.body_scroll.viewport().width()
         layout_width = logical_width(width)
-        apply_content_grid(self.body_scroll, self.body_content, layout_width)
+        # 单列表单收进 CONTENT_FORM_MAX(840) 居中；双栏沿用 1120 内容栅格。
+        apply_form_content_grid(self.body_scroll, self.body_content, layout_width,
+                                two_column=layout_width >= 1280)
         mode = 'wide' if layout_width >= 1280 else 'compact' if layout_width < 900 else 'stacked'
         if mode == self._layout_mode:
             return
@@ -633,7 +635,8 @@ class ImageGenerationPage(QWidget):
         self.model_section_title.parentWidget().layout().setContentsMargins(
             px(10) if compact else px(16), px(10) if compact else px(14),
             px(10) if compact else px(16), px(10) if compact else px(16))
-        self.left_column.setMinimumWidth(0)
+        # F9：宽档左侧表单至少 560，右侧能力卡保持 480（既有布局测试口径）。
+        self.left_column.setMinimumWidth(px(560) if wide else 0)
         self.left_column.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.right_column.setMinimumWidth(px(480) if wide else 0)
         self.right_column.setMaximumWidth(px(480) if wide else 16777215)
