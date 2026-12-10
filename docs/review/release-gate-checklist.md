@@ -63,6 +63,22 @@
 - `test_history_cleanup_ui::test_full_pending_pool_matches_batch_rows_beyond_history_display_limit_and_logs_orphans`（v3.8.9 登记：全量长跑偶发失败，隔离单跑 1 passed、基线 `bb843e1` 同样隔离 PASS，非本轮回归，属负载/顺序抖动）
 - `test_visual_motion::test_crossfade_really_fades_out_old_transparent_page_content`（v3.8.9 登记：全量长跑抓帧像素偶发 `(235,241,249)≠(255,0,0)`，隔离与基线 `bb843e1` worktree 同样失败于相同像素值，证明为基线遗留 flaky，非 v3.8.9 引入）
 
+### R1 单跑证据表（v3.8.9 收尾补齐，防止下次被当回归）
+
+命令统一前缀 `QT_QPA_PLATFORM=offscreen py -3.12 -X utf8 -m pytest <nodeid> -q`，`耗时`为 pytest 自报墙钟（2026-12-10 本机采集，日志 `temp/r1_flaky_probe.log`）。
+
+| 用例（nodeid 省略 tests/ 前缀） | 登记版本 | 单跑结果 | 耗时 |
+|---|---|---|---|
+| `test_history_cleanup_ui.py::HistoryCleanupUiTests::test_active_ledger_rejects_deletion_of_stale_orphan_history_without_touching_video` | v3.8.6 | 1 passed | 3.73s |
+| `test_history_cleanup_ui.py::HistoryCleanupUiTests::test_full_pending_pool_matches_batch_rows_beyond_history_display_limit_and_logs_orphans` | v3.8.9 | 1 passed | 11.94s |
+| `test_resize_flicker.py::ResizeFlickerTests::test_trailing_debounce_waits_until_last_resize_event` | v3.8.8 | 1 passed | 3.21s |
+| `test_settings_card_layout.py::SettingsCardLayoutTests::test_larger_fonts_recalculate_heading_height` | v3.8.6 | 1 passed | 1.39s |
+| `test_video_creation_page.py::VideoCreationPageTests::test_duration_selected_fill_follows_theme` | v3.8.6 | 1 passed | 2.77s |
+| `test_visual_motion.py::VisualMotionTests::test_crossfade_really_fades_out_old_transparent_page_content` | v3.8.9 | 1 failed（基线同像素失败，隔离不能转 PASS，靠基线对照定罪） | 2.59s |
+| `test_visual_motion.py::VisualMotionTests::test_long_press_near_original_edge_still_clicks_once` | v3.8.6 | 1 passed | 3.00s |
+
+> 说明：6 条隔离单跑 PASS 证明全量失败为负载/顺序抖动；`crossfade` 隔离仍失败，但基线 `bb843e1` detached worktree 复跑失败于完全相同的 `(235,241,249)` 像素值，证明是基线遗留抓取时序问题，非 v3.8.9 引入——不以"单跑 PASS"豁免，而以"基线同因"定罪。另有 `ecommerce_task_list`（长跑负载抖动）、`test_startup_perf`（2500ms 预算长期豁免）、`test_theme_consistency::test_switch_and_theme_latency_without_growth`（3.095s 略超阈值）三条历史 flaky 登记见上方文字条目，非本轮 7 条核心。
+
 ## 仍缺条件（如实声明，不阻塞内测包）
 
 - Win11 真机冒烟（界面缩放/断点/玻璃三项）——需 Win11 机器或 VirtualBox + ISO；
