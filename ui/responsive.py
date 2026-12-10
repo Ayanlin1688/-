@@ -4,6 +4,7 @@ import time
 import weakref
 
 from PyQt5.QtCore import QEvent, QObject, QRect, QSize, Qt, QTimer
+from PyQt5.QtGui import QFontMetrics
 from PyQt5.QtWidgets import QLayout, QSizePolicy, QSpacerItem, QScrollArea, QVBoxLayout, QWidget
 
 from .tokens import px
@@ -33,6 +34,30 @@ def content_mode(available_logical):
     if available_logical >= BREAK_CONTENT_STACK:
         return 'medium'
     return 'stacked'
+
+
+# F3: qfluentwidgets.ComboBox 是 QPushButton 派生，没有 setSizeAdjustPolicy；
+# 文本区 = 控件宽 - 右侧下拉箭头(QSS + width()-22) - 左右内边距，实测损耗约 40px。
+# 统一按"最宽 item 文本 + COMBO_TEXT_RESERVE"设 minimumWidth，保证任意项都不被省略号截断。
+COMBO_TEXT_RESERVE = 40
+
+
+def fit_combo_width(combo, reserve=COMBO_TEXT_RESERVE):
+    """按当前语言所有 item 的最宽文本给 ComboBox 设最小宽度，避免选中项被省略号截断。
+
+    qfluentwidgets 的 ComboBox 是 QPushButton 派生，不支持 ``setSizeAdjustPolicy``，
+    且 ``sizeHint`` 只按当前文本计算，无法容纳更长 item。这里按全部 item 的
+    文本宽度 + ``reserve``（覆盖箭头与内边距）钉住最小宽度；语言切换重建 item 后
+    需再次调用。返回写入的最小宽度，便于测试与诊断复用同一口径。
+    """
+    if combo is None or combo.count() == 0:
+        return combo.minimumWidth() if combo is not None else 0
+    metrics = QFontMetrics(combo.font())
+    widest = max(metrics.width(combo.itemText(i)) for i in range(combo.count()))
+    width = int(widest) + int(reserve)
+    if combo.minimumWidth() != width:
+        combo.setMinimumWidth(width)
+    return width
 
 
 def apply_content_grid(scroll_area, content_widget, available_logical):

@@ -17,6 +17,7 @@ from PyQt5.QtWidgets import (QListWidget, QListWidgetItem, QGridLayout, QWidget,
 from qfluentwidgets import IconWidget, FluentIcon as FIF, RoundMenu, Action, PushButton, InfoBar
 
 from .. import materials
+from ..responsive import fit_combo_width
 from ..tokens import px, RADIUS
 from ..components.custom_widgets import BodyLabel, ComboBox, CaptionLabel, StrongBodyLabel, make_card
 from ..components.empty_state import EmptyStateWidget
@@ -119,6 +120,7 @@ class TaskQueuePanel(QWidget):
         toolbar.addStretch(1)
         self.filter_box = ComboBox()
         self.filter_box.addItems([tr(key) for key in FILTER_KEYS])
+        fit_combo_width(self.filter_box)
         toolbar.addWidget(self.filter_box, 0, Qt.AlignVCenter)
         self.reset_models_button = PushButton(FIF.SYNC, tr('重置模型识别'))
         self.reset_models_button.setToolTip(tr('全部重置为自动识别'))
@@ -383,6 +385,7 @@ class TaskQueuePanel(QWidget):
             self.filter_box.blockSignals(True)
             self.filter_box.clear()
             self.filter_box.addItems([tr(key) for key in FILTER_KEYS])
+            fit_combo_width(self.filter_box)
             self.filter_box.setCurrentIndex(max(0, index))
             self.filter_box.blockSignals(False)
             self.reset_models_button.setText(tr('重置模型识别'))

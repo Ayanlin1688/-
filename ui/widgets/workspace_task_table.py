@@ -16,7 +16,7 @@ from .. import materials
 from ..components.empty_state import EmptyStateWidget
 from ..components.progress_motion import install_indeterminate, install_state_glyph
 from ..tokens import px
-from ..responsive import CoalescedCall, WrapLayout
+from ..responsive import CoalescedCall, WrapLayout, fit_combo_width
 
 # ---------------------------------------------------------------------------
 # 单一列宽来源：表头与数据行共用同一组列定义与同一套解析结果，
@@ -340,7 +340,7 @@ class WorkspaceTaskTable(TaskQueuePanel):
         root=QVBoxLayout(self); root.setContentsMargins(0,0,0,0); root.setSpacing(0); self.surface=WorkspaceCard(); lay=QVBoxLayout(self.surface); lay.setContentsMargins(1,1,1,1); lay.setSpacing(0)
         tools=WrapLayout(spacing=8); tools.setContentsMargins(16,10,16,10)
         self.heading=label(tr('任务队列'),16,'#f5f5f5',True); tools.addWidget(self.heading, 0, Qt.AlignVCenter); self.count_label=label(f'0 {tr("个任务")}'); tools.addWidget(self.count_label, 0, Qt.AlignVCenter); self.product_progress_label=label(f"{tr('产品')} 0/0"); tools.addWidget(self.product_progress_label, 0, Qt.AlignVCenter); tools.addStretch(1)
-        self.filter_box=ComboBox(); self.filter_box.addItems([tr(key) for key in FILTER_KEYS]); self.filter_box.currentTextChanged.connect(self._filter); self.filter_box.setFixedHeight(32); tools.addWidget(self.filter_box, 0, Qt.AlignVCenter)
+        self.filter_box=ComboBox(); self.filter_box.addItems([tr(key) for key in FILTER_KEYS]); fit_combo_width(self.filter_box); self.filter_box.currentTextChanged.connect(self._filter); self.filter_box.setFixedHeight(32); tools.addWidget(self.filter_box, 0, Qt.AlignVCenter)
         # 低频与破坏性操作收进「更多操作」菜单，头部只留高频入口（筛选 + 匹配详情）。
         self.reset_models_button=style_button(PushButton(tr('重置模型识别'))); self.reset_models_button.setFixedHeight(32); self.reset_models_button.clicked.connect(self.reset_models_requested)
         self.params_button=style_button(PushButton(FIF.SETTING,tr('生成参数'))); self.params_button.setFixedHeight(32)
@@ -433,6 +433,7 @@ class WorkspaceTaskTable(TaskQueuePanel):
             self.filter_box.blockSignals(True)
             self.filter_box.clear()
             self.filter_box.addItems([tr(key) for key in FILTER_KEYS])
+            fit_combo_width(self.filter_box)
             self.filter_box.setCurrentIndex(max(0, index))
             self.filter_box.blockSignals(False)
             for head, txt in zip(self._header_cells, HEADERS):

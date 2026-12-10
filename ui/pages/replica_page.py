@@ -35,7 +35,7 @@ from ..components.image_lightbox import ImageLightbox
 from ..components.model_selector import ModelComboBox, catalog_snapshot
 from ..responsive import (
     CoalescedCall, ContentHeight, WrapLayout, apply_content_grid,
-    limit_body_text, scrollable_body,
+    fit_combo_width, limit_body_text, scrollable_body,
 )
 from ..shell.tokens import CONTENT_MAX, GUTTER
 from ..tokens import logical_width, px
@@ -786,6 +786,7 @@ class ReplicaPage(QWidget):
         self.status_filter.addItem(tr('进行中的项目'), userData='active')
         for key in ('draft', 'queued', 'processing', 'succeeded', 'failed', 'uncertain', 'cancelled'):
             self.status_filter.addItem(_status_text(key), userData=key)
+        fit_combo_width(self.status_filter)
         self.status_filter.currentIndexChanged.connect(self.refresh_projects)
         controls.addWidget(self.status_filter)
         self.refresh_button = PushButton(tr('刷新'), self.list_content)
@@ -2099,6 +2100,7 @@ class ReplicaPage(QWidget):
         self.status_filter.setItemText(0, tr('全部状态'))
         for index in range(1, self.status_filter.count()):
             self.status_filter.setItemText(index, _status_text(self.status_filter.itemData(index)))
+        fit_combo_width(self.status_filter)
         for label in self.parameters_card.findChildren(QLabel):
             source = label.property('replicaSourceText')
             if source:

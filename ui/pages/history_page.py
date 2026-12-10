@@ -7,7 +7,7 @@ from pathlib import Path
 from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize, QItemSelectionModel
 from PyQt5.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import QApplication, QAbstractItemView, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem
-from ..responsive import CoalescedCall, WrapLayout, scrollable_body
+from ..responsive import CoalescedCall, WrapLayout, fit_combo_width, scrollable_body
 from ..tokens import px
 from qfluentwidgets import CheckBox, ComboBox, InfoBar, LineEdit, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF
 from core.background import BackgroundJobs
@@ -185,8 +185,8 @@ class HistoryPage(QWidget):
         self.search_edit.setMaximumWidth(px(280))
         self.search_edit.textChanged.connect(lambda *_: self._filter(self.filter_box.currentText()))
         header.addWidget(self.search_edit)
-        self.filter_box = ComboBox(); self.filter_box.addItems([tr('全部状态'), tr('等待中'), tr('生成中'), tr('上传中'), tr('提交中'), tr('下载中'), tr('重试中'), tr('等待冷却'), tr('已暂停'), tr('已完成'), tr('失败'), tr('重复'), tr('提交待确认'), tr('已取消'), tr('已跳过'), tr('部分完成')]); self.filter_box.setFixedHeight(32); self.filter_box.setMaximumWidth(180); header.addWidget(self.filter_box)
-        self.type_filter_box = ComboBox(); self.type_filter_box.addItems([tr('全部类型'), tr('自动化视频'), tr('图片生成'), tr('视频制作'), tr('电商图制作'), tr('爆款复刻')]); self.type_filter_box.setFixedHeight(32); self.type_filter_box.setMaximumWidth(150); header.addWidget(self.type_filter_box)
+        self.filter_box = ComboBox(); self.filter_box.addItems([tr('全部状态'), tr('等待中'), tr('生成中'), tr('上传中'), tr('提交中'), tr('下载中'), tr('重试中'), tr('等待冷却'), tr('已暂停'), tr('已完成'), tr('失败'), tr('重复'), tr('提交待确认'), tr('已取消'), tr('已跳过'), tr('部分完成')]); fit_combo_width(self.filter_box); self.filter_box.setFixedHeight(32); header.addWidget(self.filter_box)
+        self.type_filter_box = ComboBox(); self.type_filter_box.addItems([tr('全部类型'), tr('自动化视频'), tr('图片生成'), tr('视频制作'), tr('电商图制作'), tr('爆款复刻')]); fit_combo_width(self.type_filter_box); self.type_filter_box.setFixedHeight(32); header.addWidget(self.type_filter_box)
         self.open_button = PushButton(FIF.FOLDER, tr('打开输出文件夹'))
         self.open_button.clicked.connect(self.open_output)
         self.batch_resolve_button = PushButton(FIF.INFO, tr('批量处理待确认提交'))
@@ -712,6 +712,9 @@ class HistoryPage(QWidget):
         self.title_label.setText(tr('任务历史'))
         self.page_header.set_caption(tr('查看生成记录 · 重新下载会沿用 task_id，不重复提交'))
         retranslate_tree(self)
+        # F3：语言切换后 item 文案已重翻，按最宽项重算筛选框宽度防截断。
+        fit_combo_width(self.filter_box)
+        fit_combo_width(self.type_filter_box)
         from core.version import APP_VERSION
         try:
             self.footer_right.setText(tr('显示最近 100 条') + f' · v{APP_VERSION}')
