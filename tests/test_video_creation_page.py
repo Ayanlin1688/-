@@ -14,7 +14,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QToolButton, QAbstractButton, QCheckBox,
-    QDialog, QLabel, QPlainTextEdit,
+    QComboBox, QDialog, QLabel, QPlainTextEdit, QWidget,
 )
 from PyQt5.QtGui import QPixmap
 from PyQt5.QtTest import QTest
@@ -914,6 +914,60 @@ class VideoCreationPageTests(unittest.TestCase):
                 self.assertGreater(height, px(420) if ratio == '9:16' else px(160))
                 self.assertLessEqual(height, self.page._preview_available_height)
                 self.assertAlmostEqual(width / height, value, delta=0.02)
+
+    def test_preview_card_has_no_empty_control_and_status_badge_never_blank(self):
+        """E4：空胶囊回归护栏——可见控件有label，状态徽章空闲态也有文案。"""
+        for size in ((1024, 800), (1280, 800), (1440, 900)):
+            with self.subTest(size=size):
+                self.page.resize(*size)
+                flush_layout(self.app, self.page)
+                badge = self.page.findChild(QLabel, 'videoStatusBadge')
+                self.assertIsNotNone(badge)
+                self.assertTrue(badge.isVisible())
+                self.assertTrue(badge.text().strip(), 'videoStatusBadge 不应是无字空胶囊')
+                for widget in self.page.findChildren(QWidget):
+                    if not widget.isVisible() or not isinstance(
+                            widget, (QAbstractButton, QComboBox)):
+                        continue
+                    has_text = bool(widget.text().strip())
+                    has_icon = False
+                    if hasattr(widget, 'icon'):
+                        try:
+                            has_icon = not widget.icon().isNull()
+                        except (AttributeError, TypeError):
+                            has_icon = False
+                    has_items = isinstance(widget, QComboBox) and widget.count() > 0
+                    self.assertTrue(
+                        has_text or has_icon or has_items,
+                        '%s#%s 可见但无文本/图标/条目' % (
+                            type(widget).__name__, widget.objectName()))
+        # 未知状态也必须有文案，不能退回空胶囊
+        self.page._render_task({'local_id': 'task-unknown', 'status': 'mystery'})
+        self.assertTrue(self.page.findChild(QLabel, 'videoStatusBadge').text().strip())
+
+    def test_stacked_empty_preview_locks_sixteen_nine(self):
+        """E5：窄屏空态由宽度反推高度，始终 16:9；宽屏/显式画幅不受影响。"""
+        for width in (1024, 1280):
+            with self.subTest(width=width):
+                self.page.resize(width, 800)
+                flush_layout(self.app, self.page)
+                area = self.page.preview_area
+                self.assertEqual(self.page.body_layout.direction(),
+                                 QBoxLayout.TopToBottom)
+                self.assertEqual(self.page.preview_stack.currentIndex(), 0)
+                self.assertFalse(self.page._ratio_explicit)
+                self.assertEqual(area.width(), px(720))
+                self.assertEqual(area.height(), round(area.width() * 9 / 16))
+                self.assertAlmostEqual(area.width() / area.height(), 16 / 9,
+                                       delta=16 / 9 * .01)
+                self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+        # 1920 宽档保持既有 9:16 比例，不为了 16:9 去压扁或隐藏预览
+        self.page.resize(1920, 1080)
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
+        self.assertAlmostEqual(self.page.preview_area.width() / self.page.preview_area.height(),
+                               9 / 16, delta=9 / 16 * .01)
+        self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
 
     def test_validation_disables_submit_until_prompt_and_warns(self):
         self.page.prompt_edit.clear()

@@ -993,7 +993,7 @@ class VideoCreationPage(QWidget):
     def _build_preview_card(self):
         card = _VideoCard('videoPreviewCard', self.right_column)
         layout = QVBoxLayout(card); layout.setContentsMargins(px(16), px(16), px(16), px(16)); layout.setSpacing(px(10))
-        head = QHBoxLayout(); title_box = QVBoxLayout(); self.preview_title = StrongBodyLabel(tr('📄 作品预览'), card); self.preview_title.setObjectName('sectionTitle'); self.preview_caption = QLabel(tr('播放、查看自动保存的生成结果'), card); title_box.addWidget(self.preview_title); title_box.addWidget(self.preview_caption); head.addLayout(title_box, 1); self.status_badge = QLabel('', card); self.status_badge.setObjectName('videoStatusBadge'); head.addWidget(self.status_badge); layout.addLayout(head)
+        head = QHBoxLayout(); title_box = QVBoxLayout(); self.preview_title = StrongBodyLabel(tr('📄 作品预览'), card); self.preview_title.setObjectName('sectionTitle'); self.preview_caption = QLabel(tr('播放、查看自动保存的生成结果'), card); title_box.addWidget(self.preview_title); title_box.addWidget(self.preview_caption); head.addLayout(title_box, 1); self.status_badge = QLabel(self._status_badge_text(''), card); self.status_badge.setObjectName('videoStatusBadge'); self.status_badge.setAlignment(Qt.AlignCenter); head.addWidget(self.status_badge); layout.addLayout(head)
         self.preview_area = QFrame(card); self.preview_area.setObjectName('videoPreviewArea'); self.preview_area.setMinimumSize(0, 0); self.preview_area.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed); self.preview_area.setStyleSheet('QFrame#videoPreviewArea { background: %s; border-radius: %dpx; } QFrame#videoPreviewArea QLabel { color: %s; } QFrame#videoPreviewArea QStackedWidget { background: transparent; }' % (_color('video_creation_preview_bg'), px(8), _color('video_creation_preview_text'))); preview_layout = QVBoxLayout(self.preview_area); preview_layout.setContentsMargins(px(16), px(16), px(16), px(16)); self.preview_stack = QStackedWidget(self.preview_area)
         empty_icon = IconWidget(FIF.VIDEO)
         empty_icon.setFixedSize(px(38), px(38))
@@ -1175,16 +1175,27 @@ class VideoCreationPage(QWidget):
         # the card includes this fixed-size preview and would feed back into
         # its own next measurement. Extra form content remains scrollable.
         available_height = min(px(720), max(px(440), self.body_scroll.viewport().height() - px(240)))
-        height = min(available_height, int(available_width / ratio))
-        self._preview_available_height = height
-        size = QSize(max(1, round(height * ratio)), max(1, height))
+        # E5：窄屏空态锁 16:9 —— 先用可用高反推宽度，再由最终宽度推导高度。
+        # 旧写法直接夹高度、再单独夹宽度，窄屏会出现 720×495 这类破比例尺寸。
+        locked_16_9 = (stacked and not self._ratio_explicit
+                       and self.preview_stack.currentIndex() == 0)
+        if locked_16_9:
+            width = max(1, min(available_width, int(available_height * 16 / 9)))
+            height = max(1, round(width * 9 / 16))
+        else:
+            height = min(available_height, int(available_width / ratio))
+            width = max(1, round(height * ratio))
+        size = QSize(width, height)
         if stacked:
             # 高缩放下卡片可能还留着上一次的几何缓存；再按当前视口夹一次，
             # 避免固定尺寸预览把滚动区撑出横向滚动条。
             viewport_cap = max(1, self.body_scroll.viewport().width()
                                - px(2 * GUTTER) - px(32))
             if size.width() > viewport_cap:
-                size = QSize(viewport_cap, max(1, round(viewport_cap / ratio)))
+                cap_width = viewport_cap
+                size = QSize(cap_width, max(1, round(cap_width * 9 / 16)
+                                            if locked_16_9 else round(cap_width / ratio)))
+        self._preview_available_height = size.height()
         if self.preview_area.size() != size:
             self.preview_area.setFixedSize(size)
 
@@ -1877,7 +1888,7 @@ class VideoCreationPage(QWidget):
                 self.media_controls.hide()
             self.open_video_button.hide()
         QTimer.singleShot(0, self._update_preview_geometry)
-        self.status_badge.setText({'running': tr('生成中'), 'processing': tr('生成中'), 'downloading': tr('下载中'), 'succeeded': tr('已完成'), 'completed': tr('已完成'), 'failed': tr('失败'), 'cancelled': tr('已取消')}.get(status, '')); self.status_badge.setProperty('status', status); self.status_badge.setStyleSheet(self._status_badge_style(status));
+        self.status_badge.setText(self._status_badge_text(status)); self.status_badge.setProperty('status', status); self.status_badge.setStyleSheet(self._status_badge_style(status));
         if status == 'downloading':
             progress_text = tr('下载中…')
             if progress is not None:
@@ -1893,6 +1904,16 @@ class VideoCreationPage(QWidget):
             self.progress_bar.setRange(0, 100)
             self.progress_bar.setValue(max(0, min(100, int(float(progress if progress is not None else (100 if status in {'succeeded', 'completed'} else 0))))))
         self.preview_stack.setCurrentIndex(1 if status in {'pending', 'running', 'processing', 'downloading'} else 3 if status in {'failed', 'error'} else 2 if status in {'succeeded', 'completed'} else 0); self.preview_failed.setText(str(record.get('error') or tr('视频生成失败')))
+
+    @staticmethod
+    def _status_badge_text(status):
+        """预览卡状态徽章文案：空闲态也要有语义，不留下无字空胶囊。"""
+        return {
+            'pending': tr('排队中'), 'running': tr('生成中'),
+            'processing': tr('生成中'), 'downloading': tr('下载中'),
+            'succeeded': tr('已完成'), 'completed': tr('已完成'),
+            'failed': tr('失败'), 'error': tr('失败'), 'cancelled': tr('已取消'),
+        }.get(str(status or '').lower(), tr('待生成'))
 
     def _status_badge_style(self, status):
         color = _color('video_creation_primary') if status in {'pending', 'running', 'processing', 'downloading'} else _color('video_creation_success') if status in {'succeeded', 'completed'} else _color('video_creation_error') if status in {'failed', 'error', 'cancelled'} else _color('video_creation_muted')
@@ -2214,7 +2235,7 @@ class VideoCreationPage(QWidget):
             add.setStyleSheet('QFrame#videoReferenceImageAddTile {background:%s; border:1px dashed %s; border-radius:%dpx;} QLabel {color:%s;}'
                              % (surface, border, px(8), _color('video_creation_muted')))
     def retranslate_ui(self):
-        self.title_label.setText(tr('视频制作')); self.page_header.set_caption(tr('把想法写成画面，从这里开始。')); self.workspace_link.setText(tr('AI 视频工作台')); self.settings_title.setText(tr('创作设置')); self.settings_caption.setText(tr('选择模型，描述你的画面')); self.model_label.setText(tr('视频模型')); self.api_label.setText(tr('API 连接')); self.api_status.setText(self._api_status_text()); self._style_api_status(); self.mode_label.setText(tr('生成模式')); self.text_mode_button.setText(tr('文生视频')); self.reference_mode_button.setText(tr('参考素材')); self.prompt_label.setText(tr('画面描述')); self.prompt_edit.setPlaceholderText(tr('描述你要生成的视频画面（例如：光束掠过湿润的赛博朋克街道，镜头平稳推进，雨水从黑色风衣滴落...）')); self.parameters_title.setText(tr('生成参数')); self.model_parameters_title.setText(tr('模型专属参数')); self.parameters_toggle.setToolTip(tr('收起') if self.parameters_toggle.isChecked() else tr('展开')); self.info_bar.setText(tr('视频生成后会自动保存到本地，可在任务历史中查看。')); self.reference_image_drop_zone.label.setText(tr('点击或拖入参考图片')); self.reference_hint.setText(tr('参考素材按图片、视频、音频顺序提交，可在画面描述中引用。视频单个最多200MB，超过48MB会自动压缩后上传。')); self._sync_reference_labels(rebuild=False); self._update_duration_range_label(); self._duration_changed(self.duration_spin.value()); self._count_changed(self.count_spin.value()); self._update_form_state()
+        self.title_label.setText(tr('视频制作')); self.page_header.set_caption(tr('把想法写成画面，从这里开始。')); self.workspace_link.setText(tr('AI 视频工作台')); self.settings_title.setText(tr('创作设置')); self.settings_caption.setText(tr('选择模型，描述你的画面')); self.model_label.setText(tr('视频模型')); self.api_label.setText(tr('API 连接')); self.api_status.setText(self._api_status_text()); self._style_api_status(); self.status_badge.setText(self._status_badge_text(self.status_badge.property('status'))); self.mode_label.setText(tr('生成模式')); self.text_mode_button.setText(tr('文生视频')); self.reference_mode_button.setText(tr('参考素材')); self.prompt_label.setText(tr('画面描述')); self.prompt_edit.setPlaceholderText(tr('描述你要生成的视频画面（例如：光束掠过湿润的赛博朋克街道，镜头平稳推进，雨水从黑色风衣滴落...）')); self.parameters_title.setText(tr('生成参数')); self.model_parameters_title.setText(tr('模型专属参数')); self.parameters_toggle.setToolTip(tr('收起') if self.parameters_toggle.isChecked() else tr('展开')); self.info_bar.setText(tr('视频生成后会自动保存到本地，可在任务历史中查看。')); self.reference_image_drop_zone.label.setText(tr('点击或拖入参考图片')); self.reference_hint.setText(tr('参考素材按图片、视频、音频顺序提交，可在画面描述中引用。视频单个最多200MB，超过48MB会自动压缩后上传。')); self._sync_reference_labels(rebuild=False); self._update_duration_range_label(); self._duration_changed(self.duration_spin.value()); self._count_changed(self.count_spin.value()); self._update_form_state()
         for row in self.history_list.findChildren(_HistoryRow):
             row.retranslate_ui()
         self.retry_upload_button.setText(tr('重试上传'))
