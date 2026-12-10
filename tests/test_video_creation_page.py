@@ -733,7 +733,9 @@ class VideoCreationPageTests(unittest.TestCase):
         self.page.api_status.setText('已配置')
         self.page._style_api_status()
         self.assertIn(ecommerce_color('video_creation_success').lower(), self.page.api_status.styleSheet().lower())
-        self.assertEqual(self.page.preview_title.text(), '📄 作品预览')
+        # v3.8.9 F10：标题纯文案，📄 改独立矢量前置图标。
+        self.assertEqual(self.page.preview_title.text(), '作品预览')
+        self.assertFalse(self.page.preview_icon.pixmap().isNull())
         self.assertIn('自动保存', self.page.info_bar.text())
 
     def test_generation_parameters_can_collapse(self):

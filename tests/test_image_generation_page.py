@@ -102,7 +102,8 @@ class ImageGenerationPageTests(unittest.TestCase):
         self.assertEqual(strip.objectName(), 'imageReferenceDropStrip')
         self.assertTrue(strip.isVisible())
         self.assertFalse(self.page.reference_grid.isVisible())
-        self.assertEqual(strip.icon_label.text(), '⬆')
+        # v3.8.9 F10：字符 '⬆' 已改矢量图标，断言 pixmap 非空而非文本。
+        self.assertFalse(strip.icon_label.pixmap().isNull())
         self.assertNotIn('⬆', strip.text_label.text())
         self.assertEqual(
             strip.text_label.text(),
@@ -124,7 +125,9 @@ class ImageGenerationPageTests(unittest.TestCase):
                          '＋ 继续添加 (1/8)')
 
     def test_model_version_ratio_tier_count_and_quick_prompt(self):
-        self.assertEqual(self.page.model_section_title.text(), '🐱 模型')
+        # v3.8.9 F10：标题纯文案，🐱 改独立矢量前置图标。
+        self.assertEqual(self.page.model_section_title.text(), '模型')
+        self.assertFalse(self.page.model_section_icon.pixmap().isNull())
         self.assertIsNotNone(self.page.findChild(QFrame, 'imageModelSubcard'))
         self.assertEqual(self.page.model_combo.currentData(), 'image-model')
         self.assertEqual(self.page.version_combo.count(), 2)
@@ -425,7 +428,7 @@ class ImageGenerationPageTests(unittest.TestCase):
         for language in ('zh-CN', 'en'):
             set_language(language)
             self.page.retranslate_ui()
-            self.assertEqual(strip.icon_label.text(), '⬆')
+            self.assertFalse(strip.icon_label.pixmap().isNull())
             self.assertNotIn('⬆', strip.text_label.text())
             self.assertTrue(strip.text_label.text())
 
