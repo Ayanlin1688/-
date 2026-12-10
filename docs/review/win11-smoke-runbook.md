@@ -51,7 +51,11 @@ $dpi = (Get-ItemProperty 'HKCU:\Control Panel\Desktop\WindowMetrics' -Name Appli
 
 ## 2. 取安装包并校验
 
-优先从同网段的服务下载（该服务由审阅方临时开启）：
+> ⚠️ **仓库当前是私有（private=true），Release 直链对未登录者返回 404**，远程机无法直接下载。
+> 因此本步骤只走「物理传输」：用 ToDesk/向日葵文件传输，或微信/QQ 文件传输助手，把安装包传到 `C:\Win11Smoke\`。
+> 若将来把仓库改为公开，才可用 `https://github.com/Ayanlin1688/-/releases/download/v3.8.9/YanlinMatrix-Setup-3.8.9.exe`。
+
+（可选）同网段时可由审阅方临时开启 HTTP 分发：
 
 ```powershell
 $exe = "$dir\YanlinMatrix-Setup-3.8.9.exe"
