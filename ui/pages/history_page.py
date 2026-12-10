@@ -312,6 +312,9 @@ class HistoryPage(QWidget):
         avail = max(320, page_avail - px(16))
 
         base = [px(value) for value in (92, 72, 76, 120, 180, 120, 110, 166, 166, 100, 160)]
+        # F6 回归修复：第 0 列（选择列）宽度由用户手调决定，resize 不得重置。
+        # 对齐 F6 前 widths[0] = columnWidth(0) 语义；构造时已置 px(92) 作默认。
+        base[0] = self.table.columnWidth(0)
         visible = [i for i in range(len(base)) if not self.table.isColumnHidden(i)]
         floors = {0: px(60), 1: px(44), 2: px(44), 3: px(72), 4: px(80),
                   5: px(56), 6: px(56), 7: px(80), 8: px(80), 9: px(52), 10: px(96)}
@@ -329,10 +332,12 @@ class HistoryPage(QWidget):
         remainder = avail - sum(widths.values())
         if remainder > 0 and 4 in widths:
             widths[4] += remainder
-        # 极端窄窗仍超宽时按比例再压，杜绝横向滚动条。
+        # 极端窄窗仍超宽时按比例再压，杜绝横向滚动条；第 0 列（选择列）
+        # 是用户手调宽度，跳过不压，与上面保留语义一致。
         overflow = sum(widths.values()) - avail
         if overflow > 0:
-            for index in sorted(widths, key=lambda i: widths[i], reverse=True):
+            for index in sorted((i for i in widths if i != 0),
+                                key=lambda i: widths[i], reverse=True):
                 cut = min(max(0, widths[index] - floors[index]), overflow)
                 if cut > 0:
                     widths[index] -= cut
