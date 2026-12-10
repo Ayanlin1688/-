@@ -856,6 +856,19 @@ class VideoCreationPage(QWidget):
             combo.setMinimumWidth(0)
             combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.ratio_combo.currentIndexChanged.connect(self._on_ratio_selected)
+        # 显式画幅追踪：默认画幅（9:16）被再次选中时 Qt 不发 currentIndexChanged，
+        # 但这次选择仍应算用户显式指定，空态默认 16:9 不能覆盖；配置回填和模型
+        # 能力同步会阻塞信号，不应算作用户选择。
+        _base_set_ratio_text = self.ratio_combo.setCurrentText
+
+        def _set_ratio_text_explicit(text):
+            explicit = not self.ratio_combo.signalsBlocked()
+            _base_set_ratio_text(text)
+            if explicit:
+                self._ratio_explicit = True
+                self._preview_layout_call.schedule()
+
+        self.ratio_combo.setCurrentText = _set_ratio_text_explicit
         for label in (self.settings_caption, self.preview_caption, self.history_caption,
                       self.history_detail_hint, self.progress_label, self.progress_model_label):
             label.setWordWrap(True)
@@ -1145,9 +1158,9 @@ class VideoCreationPage(QWidget):
             return
         stacked = self.body_layout.direction() == QBoxLayout.TopToBottom
         ratio_text = self.ratio_combo.currentText() or '9:16'
-        # R1：窄屏空态用横向 16:9 预览，不让竖屏默认比例把画面挤成细条；
+        # 空态一律锁横向 16:9：宽档同样会被 9:16 默认比例挤成 367×652 的竖条；
         # 用户显式选过画幅、或打开的是历史媒体，则继续尊重既有比例。
-        if stacked and not self._ratio_explicit and self.preview_stack.currentIndex() == 0:
+        if not self._ratio_explicit and self.preview_stack.currentIndex() == 0:
             ratio_text = '16:9'
         record = getattr(self, '_current_record', {}) or {}
         if self.preview_stack.currentIndex() == 2:
@@ -1175,9 +1188,10 @@ class VideoCreationPage(QWidget):
         # the card includes this fixed-size preview and would feed back into
         # its own next measurement. Extra form content remains scrollable.
         available_height = min(px(720), max(px(440), self.body_scroll.viewport().height() - px(240)))
-        # E5：窄屏空态锁 16:9 —— 先用可用高反推宽度，再由最终宽度推导高度。
+        # 空态在宽档和 stacked 下都锁 16:9 —— 先用可用高反推宽度，再由最终宽度推导高度。
+        # 旧写法只在 stacked 生效，1920 宽档走 else 分支变成 367×652 竖条；
         # 旧写法直接夹高度、再单独夹宽度，窄屏会出现 720×495 这类破比例尺寸。
-        locked_16_9 = (stacked and not self._ratio_explicit
+        locked_16_9 = (not self._ratio_explicit
                        and self.preview_stack.currentIndex() == 0)
         if locked_16_9:
             width = max(1, min(available_width, int(available_height * 16 / 9)))

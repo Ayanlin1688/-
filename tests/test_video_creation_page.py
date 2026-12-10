@@ -946,28 +946,40 @@ class VideoCreationPageTests(unittest.TestCase):
         self.assertTrue(self.page.findChild(QLabel, 'videoStatusBadge').text().strip())
 
     def test_stacked_empty_preview_locks_sixteen_nine(self):
-        """E5：窄屏空态由宽度反推高度，始终 16:9；宽屏/显式画幅不受影响。"""
-        for width in (1024, 1280):
-            with self.subTest(width=width):
-                self.page.resize(width, 800)
+        """空态四档（含 1920 宽档）都锁 16:9；显式选过的画幅仍归用户。"""
+        for width, height in ((1024, 800), (1280, 800), (1440, 900), (1920, 1080)):
+            with self.subTest(size=(width, height)):
+                self.page.resize(width, height)
                 flush_layout(self.app, self.page)
                 area = self.page.preview_area
-                self.assertEqual(self.page.body_layout.direction(),
-                                 QBoxLayout.TopToBottom)
                 self.assertEqual(self.page.preview_stack.currentIndex(), 0)
                 self.assertFalse(self.page._ratio_explicit)
-                self.assertEqual(area.width(), px(720))
-                self.assertEqual(area.height(), round(area.width() * 9 / 16))
+                self.assertGreater(area.width(), 0)
+                self.assertGreater(area.height(), 0)
+                self.assertLessEqual(area.height(), px(720))
                 self.assertAlmostEqual(area.width() / area.height(), 16 / 9,
                                        delta=16 / 9 * .01)
                 self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
-        # 1920 宽档保持既有 9:16 比例，不为了 16:9 去压扁或隐藏预览
-        self.page.resize(1920, 1080)
+                # resize 后不自愈的回归：先缩再放回，同一档必须仍是 16:9
+                self.page.resize(width - 32, height - 24)
+                flush_layout(self.app, self.page)
+                self.page.resize(width, height)
+                flush_layout(self.app, self.page)
+                self.assertAlmostEqual(area.width() / area.height(), 16 / 9,
+                                       delta=16 / 9 * .01)
+                self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+        # 显式选择 9:16 后必须尊重用户画幅，不被空态默认 16:9 覆盖
+        self.page.ratio_combo.setCurrentText('16:9')
         flush_layout(self.app, self.page)
-        self.assertEqual(self.page.body_layout.direction(), QBoxLayout.LeftToRight)
+        self.page.ratio_combo.setCurrentText('9:16')
+        flush_layout(self.app, self.page)
+        self.assertTrue(self.page._ratio_explicit)
         self.assertAlmostEqual(self.page.preview_area.width() / self.page.preview_area.height(),
                                9 / 16, delta=9 / 16 * .01)
-        self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
+        self.page.resize(1024, 800)
+        flush_layout(self.app, self.page)
+        self.assertAlmostEqual(self.page.preview_area.width() / self.page.preview_area.height(),
+                               9 / 16, delta=9 / 16 * .01)
 
     def test_validation_disables_submit_until_prompt_and_warns(self):
         self.page.prompt_edit.clear()
