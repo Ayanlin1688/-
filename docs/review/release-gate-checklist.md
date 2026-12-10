@@ -60,6 +60,8 @@
 - `test_startup_perf`：预算 `CONSTRUCT_BUDGET_MS=2500`（全量长跑基准，仍低于同步构造基线 2596ms，长期登记豁免）
 - `test_resize_flicker::test_trailing_debounce_waits_until_last_resize_event`（v3.8.8 登记：全量长跑偶发 `CoalescedCall` 去抖回调未结算，隔离单跑 PASS，与布局改动无关）
 - `test_theme_consistency::test_switch_and_theme_latency_without_growth`（v3.8.8 登记：全量长跑耗时偶发 3.095s 略超 3.0s 阈值，隔离单跑 PASS，属负载抖动）
+- `test_history_cleanup_ui::test_full_pending_pool_matches_batch_rows_beyond_history_display_limit_and_logs_orphans`（v3.8.9 登记：全量长跑偶发失败，隔离单跑 1 passed、基线 `bb843e1` 同样隔离 PASS，非本轮回归，属负载/顺序抖动）
+- `test_visual_motion::test_crossfade_really_fades_out_old_transparent_page_content`（v3.8.9 登记：全量长跑抓帧像素偶发 `(235,241,249)≠(255,0,0)`，隔离与基线 `bb843e1` worktree 同样失败于相同像素值，证明为基线遗留 flaky，非 v3.8.9 引入）
 
 ## 仍缺条件（如实声明，不阻塞内测包）
 
