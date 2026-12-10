@@ -35,3 +35,36 @@ FAIL RADIUS.badge=4        实测 {'badge': None}
 `RADIUS['badge']=4` 已存在（此前判 FAIL 是审阅脚本读错位置，已修正）。
 token 层现在 **6 PASS / 0 FAIL**：21 个度量 token 正确并随 METRICS 缩放、11 个颜色明暗齐备、RADIUS.badge=4。
 可继续 Phase3 的页面改造。
+
+## 🚨 阻塞级问题（01:36 审阅侧实测，必须先修）
+
+**爆款复刻页当前无法构造**（工作区未提交状态）：
+
+```
+File "ui/pages/replica_page.py", line 1021, in _build_editor
+AttributeError: 'QHBoxLayout' object has no attribute 'setMinimumHeight'
+```
+
+出错代码：
+
+```python
+video_header = QHBoxLayout()
+video_header.setMinimumHeight(px(tokens.DROPZONE_HEADER_H))   # ← QLayout 没有这个方法
+video_header.setMaximumHeight(px(tokens.DROPZONE_HEADER_H))
+```
+
+`QLayout` 只支持 `setContentsMargins / setSpacing / setSizeConstraint`，**高度必须设在 widget 上**。建议改法（任选其一）：
+
+1. 直接给占位 QWidget 设高并把它塞进布局（最稳）：
+```python
+video_header_spacer = QLabel(video_panel)
+video_header_spacer.setFixedHeight(px(tokens.DROPZONE_HEADER_H))
+video_header.addWidget(video_header_spacer)   # 布局高度由子控件撑开
+```
+2. 或用空白控件 + `QSpacerItem(0, px(DROPZONE_HEADER_H), QSizePolicy.Minimum, QSizePolicy.Fixed)`。
+
+同一处 `setMaximumHeight` 同理删除。修完后自检：
+```
+python -X utf8 -c "import os;os.environ['QT_QPA_PLATFORM']='offscreen';import sys;sys.path.insert(0,'.');from core.config_manager import ConfigManager;from ui.main_window import MainWindow;from pathlib import Path;import tempfile;t=tempfile.TemporaryDirectory();m=ConfigManager(Path(t.name)/'config.json');m.load_config();w=MainWindow(m,network_time=False,model_sync=False);print(type(w.replica_page).__name__)"
+```
+必须打印 `ReplicaPage`，不能是 AttributeError。
