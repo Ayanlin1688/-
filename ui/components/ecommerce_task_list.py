@@ -1223,6 +1223,7 @@ class EcommerceTaskList(QWidget):
         try:
             # InterfaceScaler 已调整现有控件的字体和布局。此时重建会让
             # px() 产生的新尺寸再次被捕获、缩放，且丢失原有卡片引用。
+            self._sync_empty_text_widths()
             for card in self.cards.values():
                 card._sync_description_height()
                 for thumb in card.thumb_labels:
@@ -1233,9 +1234,32 @@ class EcommerceTaskList(QWidget):
 
     # -- 内部：渲染 ---------------------------------------------------
     def _sync_empty_text_widths(self):
-        """空态标题 / 说明按整句给足单行宽度，避免在词组中间断行或只显示首行。"""
+        """空态标题 / 说明按整句给足单行宽度，避免在词组中间断行或只显示首行。
+
+        字体或宿主宽度变化后，单行宽度不一定能兑现（缩放、外部栅格封顶、
+        非中文语言），所以同时按 QFontMetrics 折行结果补足最小高度：宁可多
+        占一行，也不把说明文字压进 24px 的单行高度里（E1）。
+        """
         for label in (self.empty_state.title_label, self.empty_state.caption_label):
             label.setMinimumWidth(label.fontMetrics().horizontalAdvance(label.text()) + px(8))
+            self._fit_wrapped_label(label)
+
+    @staticmethod
+    def _fit_wrapped_label(label):
+        """按当前实际宽度计算折行高度，并写回 minimumHeight。"""
+        width = max(label.width(), label.minimumWidth())
+        if width <= 0 or not label.text():
+            return
+        metrics = label.fontMetrics()
+        needed = metrics.boundingRect(0, 0, width, 10000,
+                                      Qt.TextWordWrap | Qt.AlignCenter,
+                                      label.text()).height()
+        if needed > 0:
+            label.setMinimumHeight(needed)
+
+    def _sync_empty_text_heights(self):
+        for label in (self.empty_state.title_label, self.empty_state.caption_label):
+            self._fit_wrapped_label(label)
 
     def _empty_text(self):
         if not self._groups:
@@ -1367,6 +1391,8 @@ class EcommerceTaskList(QWidget):
         for card in self.cards.values():
             card.resize(card.size())
         super().resizeEvent(event)
+        # 空态 label 的宽度随栅格变化，折行高度必须跟着重算（E1）。
+        self._sync_empty_text_heights()
 
     def _sync_bottom_bar(self):
         selected = len(self.selected_ids())

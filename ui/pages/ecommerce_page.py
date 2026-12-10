@@ -337,7 +337,18 @@ class EcommercePage(QWidget):
         self.task_list.batch_create_requested.connect(self._show_batch_view)
         self.task_list.new_create_requested.connect(self._start_new_creation)
         self.task_list.preview_requested.connect(self._show_platform_preview)
-        task_layout.addWidget(self.task_list, 1)
+        # R1 内容栅格：任务列表放进独立滚动宿主，宽屏收进 1120 内容列并居中，
+        # 与单制作视图共用 apply_content_grid，避免列表页在 1920 下铺满视口。
+        self.task_scroll = QScrollArea(self.task_view)
+        self.task_scroll.setObjectName('ecommerceTaskGridScroll')
+        self.task_scroll.setFrameShape(QFrame.NoFrame)
+        self.task_scroll.setWidgetResizable(True)
+        self.task_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.task_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.task_scroll.setStyleSheet('QScrollArea{background:transparent;border:0;}')
+        self.task_scroll.setWidget(self.task_list)
+        task_layout.addWidget(self.task_scroll, 1)
+        self.task_layout = task_layout
         self.stack.addWidget(self.task_view)
 
         # 视图 1：固定页头 + 两个独立滚动区；窄窗只改变列方向。
@@ -583,6 +594,8 @@ class EcommercePage(QWidget):
         self._schedule_history_refresh()
         self.body_scroll.viewport().installEventFilter(self)
         self.single_view.installEventFilter(self)
+        self.task_view.installEventFilter(self)
+        self.task_scroll.viewport().installEventFilter(self)
         self.body_content.installEventFilter(self)
         self.result_content.installEventFilter(self)
         # R1：页面/卡片说明限制到 ≈72 字符宽，超长自动换行。
@@ -599,6 +612,7 @@ class EcommercePage(QWidget):
 
     def show_task_list(self):
         self.stack.setCurrentIndex(self.TASK_VIEW)
+        self._fit_task_columns()
         self._schedule_history_refresh()
 
     def show_single_creation(self):
@@ -881,7 +895,19 @@ class EcommercePage(QWidget):
             self._form_cards.append(card)
         return layout
 
+    def _fit_task_columns(self):
+        """任务列表页与单制作页共用 R1 内容列：封顶 1120 且水平居中。"""
+        if not hasattr(self, 'task_scroll'):
+            return
+        apply_content_grid(self.task_scroll, self.task_list,
+                           logical_width(self.task_scroll.viewport().width()))
+        # 任务列表自身有页头/按钮的最小尺寸提示；窄屏高缩放下让它跟随视口收缩，
+        # 避免出现横向滚动条（与 single_columns_host 同一策略）。
+        self.task_list.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+
     def _fit_single_columns(self):
+        # 两个视图共用一次 coalesced 重排；任务视图隐藏时也要拿到最终列宽。
+        self._fit_task_columns()
         if not hasattr(self, 'single_columns_layout'):
             return
         if QApplication.instance().property('interactiveWindowResize'):
@@ -1232,7 +1258,7 @@ class EcommercePage(QWidget):
         style.setContentsMargins(px(20), px(18), px(20), px(18))
         style.setSpacing(px(16))
         style.addLayout(self._upload_header(
-            tr('风格参考图（可选，最多3张）'), target='style', optional=True,
+            tr('风格参考图（可选，最多3张）'), target='style',
             hint=tr('可选，上传参考图来指定风格')))
         self.style_grid = ImageUploadGrid('style', 3, self, columns=4, uniform=True,
                                           add_label_provider=lambda *_: tr('上传参考图'))
@@ -1244,7 +1270,7 @@ class EcommercePage(QWidget):
         self._form_cards.extend((self.product_upload_card, self.style_upload_card))
         self._refresh_references()
 
-    def _upload_header(self, title, *, target, required=False, optional=False, hint=''):
+    def _upload_header(self, title, *, target, required=False, hint=''):
         layout = QVBoxLayout()
         layout.setSpacing(px(4))
         header = WrapLayout()
@@ -1256,10 +1282,6 @@ class EcommercePage(QWidget):
             star = QLabel('*')
             star.setStyleSheet('color: %s;' % materials.ERROR)
             header.addWidget(star)
-        if optional:
-            badge = CaptionLabel(tr('可选'))
-            badge.setStyleSheet('color: %s;' % materials.palette()['text2'])
-            header.addWidget(badge)
         hint_label = CaptionLabel(hint)
         hint_label.setWordWrap(True)
         hint_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -1489,8 +1511,8 @@ class EcommercePage(QWidget):
             pass
 
     def eventFilter(self, watched, event):
-        if watched in (self.single_view, self.body_scroll.viewport(),
-                       self.body_content, self.result_content) and event.type() in (
+        if watched in (self.single_view, self.task_view, self.task_scroll.viewport(),
+                       self.body_scroll.viewport(), self.body_content, self.result_content) and event.type() in (
                            QEvent.Resize, QEvent.LayoutRequest, QEvent.Show):
             self._single_layout_update.schedule()
         return super().eventFilter(watched, event)

@@ -14,7 +14,7 @@ from PyQt5.QtWidgets import QApplication, QAbstractButton, QBoxLayout
 
 from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
-from ui.shell.tokens import BREAK_COLLAPSE
+from ui.shell.tokens import BREAK_COLLAPSE, CONTENT_MAX
 from ui.tokens import px
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from tests.test_interface_scaling import FakeScreen
@@ -238,6 +238,23 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
             self.assert_widgets_do_not_overlap(page.body_content, (
                 page.analysis_model_picker, page.image_model_picker, page.start_button))
             self.assert_layout_does_not_overlap(page.single_columns_layout)
+
+        self.matrix(page, check)
+
+    def test_ecommerce_task_matrix(self):
+        page = self.window.ecommerce_page
+        self.window.switchTo(page)
+        page.show_task_list()
+
+        def check():
+            task_list = page.task_list
+            viewport = page.task_scroll.viewport()
+            self.assert_no_horizontal_scroll(page.task_scroll)
+            self.assertLessEqual(task_list.width(), px(CONTENT_MAX) + 1,
+                                 (task_list.width(), page.task_scroll.maximumWidth()))
+            rect = QRect(task_list.mapTo(viewport, QPoint()), task_list.size())
+            left, right = rect.left(), viewport.width() - rect.right()
+            self.assertLess(abs(left - right), 2, (rect.getRect(), viewport.size()))
 
         self.matrix(page, check)
 

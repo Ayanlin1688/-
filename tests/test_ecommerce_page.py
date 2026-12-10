@@ -853,6 +853,42 @@ class EcommercePageTests(unittest.TestCase):
         self.assertTrue(self.page.task_list.empty_label.isHidden())
         self.factory.assert_not_called()
 
+    def test_empty_state_labels_never_clip_wrapped_text(self):
+        from PyQt5.QtGui import QFontMetrics
+        from tests.qt_scale_support import flush_layout
+
+        def overflow(label):
+            metrics = QFontMetrics(label.font())
+            needed = metrics.boundingRect(0, 0, label.width(), 10000,
+                                          Qt.TextWordWrap | Qt.AlignCenter,
+                                          label.text()).height()
+            return max(0, needed - label.height())
+
+        self.page.show()
+        overflows = 0
+        for width in (1024, 1280, 1920):
+            with self.subTest(width=width):
+                self.page.resize(width, 900)
+                flush_layout(self.app, self.page)
+                labels = (self.page.task_list.empty_label,
+                          self.page.task_list.empty_caption)
+                counts = tuple(overflow(label) for label in labels)
+                self.assertEqual(counts, (0, 0),
+                                 (width, [label.text() for label in labels], counts))
+                overflows += sum(counts)
+        self.assertEqual(overflows, 0)
+
+        # 即使栅格把说明压到 218px 宽（复核实测的溢出场景），高度也要按折行撑开。
+        label = self.page.task_list.empty_label
+        previous_minimum = label.minimumWidth()
+        previous_maximum = label.maximumWidth()
+        label.setFixedWidth(218)
+        self.page.task_list._sync_empty_text_heights()
+        flush_layout(self.app, self.page)
+        self.assertEqual(overflow(label), 0, (label.width(), label.height(), label.text()))
+        label.setMinimumWidth(previous_minimum)
+        label.setMaximumWidth(previous_maximum)
+
     def test_history_view_switches_groups_without_factory_and_allows_regeneration(self):
         first, _ = self.seed_history('first-history', states=('succeeded', 'failed'))
         second, _ = self.seed_history('second-history', 'succeeded', states=('succeeded',))
@@ -1676,6 +1712,14 @@ class EcommercePageTests(unittest.TestCase):
         self.assertTrue(opener.call_args.kwargs['folder'])
         self.assertNotIn(TEST_KEY, self.ui_text())
         self.assertNotIn(self.last_worker, _LIVE_WORKERS)
+
+    def test_style_upload_title_does_not_repeat_optional_badge(self):
+        card = self.page.style_upload_card
+        titles = [label.text() for label in card.findChildren(QLabel)
+                  if '风格参考图' in label.text()]
+        self.assertEqual(titles, [tr('风格参考图（可选，最多3张）')])
+        self.assertEqual([label.text() for label in card.findChildren(QLabel)
+                          if label.text() == tr('可选')], [])
 
     def test_upload_grid_preserves_order_remove_clear_and_replace(self):
         paths = [str(self.root / name) for name in ('产品一.png', '产品二.jpg')]
