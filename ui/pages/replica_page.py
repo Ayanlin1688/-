@@ -12,10 +12,10 @@ from pathlib import Path
 from PyQt5.QtCore import (
     QEvent, QObject, QRect, QSignalBlocker, QSize, QPointF, Qt, QThread, QTimer, QUrl, pyqtSignal,
 )
-from PyQt5.QtGui import QColor, QDesktopServices, QImageReader, QPainter, QPen, QPixmap
+from PyQt5.QtGui import QColor, QDesktopServices, QFontMetrics, QImageReader, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
-    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox,
+    QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QWIDGETSIZE_MAX,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
 )
 from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, LineEdit, PrimaryPushButton, PushButton, ToolButton
@@ -38,8 +38,11 @@ from ..responsive import (
     fit_combo_width, limit_body_text, scrollable_body,
 )
 from ..shell.tokens import CONTENT_MAX, GUTTER
+from .. import tokens
 from ..tokens import logical_width, px
 from .video_creation_page import QMediaContent, QMediaPlayer, _VideoPreviewWidget
+
+from ..components.ui_visual_common import apply_selected
 
 
 _ORPHAN_WORKERS = set()
@@ -532,29 +535,33 @@ class _ProjectCard(QFrame):
         footer_row.addWidget(time_label, 1, Qt.AlignVCenter)
 
         self._actions_host = QWidget(self)
-        self._actions_host.setObjectName('replicaCardActionsHost')
+        self._actions_host.setObjectName('replicaCardActions')
         self._actions_host.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         actions = QHBoxLayout(self._actions_host)
         actions.setContentsMargins(0, 0, 0, 0)
         actions.setSpacing(px(6))
         self.continue_button = PushButton(tr('继续制作'), self._actions_host)
+        self.continue_button.setObjectName('replicaCardContinue')
         self.continue_button.setMinimumWidth(px(84))
         self.continue_button.setFixedHeight(px(30))
         self.continue_button.clicked.connect(lambda: page.open_project(project['id']))
         actions.addWidget(self.continue_button)
         self.open_button = ToolButton(FIF.DOWNLOAD, self._actions_host)
+        self.open_button.setObjectName('replicaCardOpen')
         self.open_button.setFixedSize(px(30), px(30))
         self.open_button.setToolTip(tr('打开文件'))
         self.open_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
         self.open_button.clicked.connect(lambda: page.open_result(project))
         actions.addWidget(self.open_button)
         self.copy_button = ToolButton(FIF.COPY, self._actions_host)
+        self.copy_button.setObjectName('replicaCardCopy')
         self.copy_button.setFixedSize(px(30), px(30))
         self.copy_button.setToolTip(tr('拷贝链接'))
         self.copy_button.setEnabled(bool(project.get('result_url') or project.get('result_path')))
         self.copy_button.clicked.connect(lambda: page.copy_project_result(project))
         actions.addWidget(self.copy_button)
         self.delete_button = ToolButton(FIF.DELETE, self._actions_host)
+        self.delete_button.setObjectName('replicaCardDelete')
         self.delete_button.setFixedSize(px(30), px(30))
         self.delete_button.setToolTip(tr('删除'))
         self.delete_button.setEnabled(project['id'] not in page._workers and project.get('status') not in {'uploading', 'submitting'})
@@ -569,8 +576,9 @@ class _ProjectCard(QFrame):
         self._card_shadow.setColor(QColor(15, 23, 42, 14))
         self.setGraphicsEffect(self._card_shadow)
 
+        # B1：操作行任何状态下 opacity 恒 1.0，选中态不得改变按钮可见性/几何。
         self._actions_opacity = QGraphicsOpacityEffect(self._actions_host)
-        self._actions_opacity.setOpacity(0.72)
+        self._actions_opacity.setOpacity(1.0)
         self._actions_host.setGraphicsEffect(self._actions_opacity)
 
         # 已按 px() 设定尺寸，避免全局缩放再次缩放。
@@ -580,6 +588,23 @@ class _ProjectCard(QFrame):
         self.setMaximumHeight(px(240))
         self._project_id = project['id']
         self._page = page
+        self._selected = False
+
+    def isChecked(self):
+        return self._selected
+
+    def setChecked(self, checked):
+        """B1: UNSELECTED ⇄ SELECTED，只叠加描边/浅底，不动 _actions_host。"""
+        checked = bool(checked)
+        if checked == self._selected:
+            return
+        self._selected = checked
+        # 同时写 selected 属性以兼容共用件不同版本的选择器命名。
+        self.setProperty('selected', checked)
+        apply_selected(self, checked)
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
 
     def paintEvent(self, event):
         super().paintEvent(event)
@@ -592,22 +617,28 @@ class _ProjectCard(QFrame):
         self._card_shadow.setBlurRadius(px(26))
         self._card_shadow.setOffset(0, px(8))
         self._card_shadow.setColor(QColor(37, 99, 235, 34))
-        self._actions_opacity.setOpacity(1.0)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
         self._card_shadow.setBlurRadius(px(14))
         self._card_shadow.setOffset(0, px(3))
         self._card_shadow.setColor(QColor(15, 23, 42, 14))
-        self._actions_opacity.setOpacity(0.72)
         super().leaveEvent(event)
 
     def mousePressEvent(self, event):
+        # B1：单击切换选中态；进入编辑器改由「继续制作」或双击触发。
+        if event.button() == Qt.LeftButton:
+            self.setChecked(not self._selected)
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.LeftButton:
             self._page.open_project(self._project_id)
             event.accept()
             return
-        super().mousePressEvent(event)
+        super().mouseDoubleClickEvent(event)
 
 
 class ReplicaPage(QWidget):
@@ -860,15 +891,22 @@ class ReplicaPage(QWidget):
         self.reference_preview.setVisible(has_video)
         self.images_empty.setVisible(not has_images)
         self.images_host.setVisible(has_images)
+        # A1: 空态时盒子严格 200；有缩略图时按内容增高，不裁掉已添加的商品图。
+        if has_images:
+            self.images_box.setMinimumHeight(tokens.METRICS['DROPZONE_H'])
+            self.images_box.setMaximumHeight(QWIDGETSIZE_MAX)
+        else:
+            self.images_box.setFixedHeight(tokens.METRICS['DROPZONE_H'])
         if hasattr(self, 'choose_video_button'):
             self.choose_video_button.setText(tr('更换') if has_video else tr('手动上传'))
 
-    def _card(self, title, section_number=None):
+    def _card(self, title, section_number=None, heading_note=None):
         frame = GlassSurface(self.editor_page, radius=16)
         frame.setObjectName('replicaCard')
         frame.setMinimumWidth(0)
         layout = QVBoxLayout(frame)
-        layout.setContentsMargins(px(20), px(20), px(20), px(20))
+        layout.setContentsMargins(tokens.METRICS['CONTENT_INSET'], tokens.METRICS['CONTENT_INSET'],
+                                  tokens.METRICS['CONTENT_INSET'], tokens.METRICS['CONTENT_INSET'])
         layout.setSpacing(px(12))
         label = QLabel(tr(title), frame)
         label.setObjectName('replicaSectionTitle')
@@ -878,9 +916,18 @@ class ReplicaPage(QWidget):
             heading.setSpacing(px(8))
             number = QLabel(section_number, frame)
             number.setObjectName('replicaSectionNumber')
-            heading.addWidget(number)
-            heading.addWidget(label)
-            heading.addStretch(1)
+            heading.addWidget(number, 0, Qt.AlignVCenter)
+            heading.addWidget(label, 0, Qt.AlignLeft | Qt.AlignBaseline)
+            if heading_note is not None:
+                note = QLabel(tr(heading_note), frame)
+                note.setObjectName('replicaHeadingNote')
+                note.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                note.setMinimumWidth(0)
+                frame.heading_note_label = note
+                heading.addStretch(1)
+                heading.addWidget(note, 0, Qt.AlignRight | Qt.AlignBaseline)
+            else:
+                heading.addStretch(1)
             layout.addLayout(heading)
         else:
             layout.addWidget(label)
@@ -951,44 +998,63 @@ class ReplicaPage(QWidget):
         self.materials_card, material, self.materials_title = self._card('参考素材', '01')
         self.materials_sync_label = QLabel(tr('本地立即可用，远端自动同步'), self.materials_card)
         self.materials_sync_label.setObjectName('replicaMaterialsSync')
-        self.materials_sync_label.setAlignment(Qt.AlignRight)
-        material.addWidget(self.materials_sync_label)
+        self.materials_sync_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.materials_sync_label.setMinimumWidth(0)
         self.material_columns = QBoxLayout(QBoxLayout.LeftToRight)
-        self.material_columns.setSpacing(px(12))
+        self.material_columns.setSpacing(tokens.SPACE['md'])
         video_panel = QWidget(self.materials_card)
         video_panel.setMinimumWidth(0)
         video_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         video_panel_layout = QVBoxLayout(video_panel)
         video_panel_layout.setContentsMargins(0, 0, 0, 0)
-        video_panel_layout.setSpacing(px(8))
+        video_panel_layout.setSpacing(tokens.SPACE['sm'])
+        # A1: 两列同高表头；左列留空占位，避免右列多一行注记顶偏。
+        self.video_header = QWidget(video_panel)
+        self.video_header.setFixedHeight(tokens.METRICS['DROPZONE_HEADER_H'])
+        video_header = QHBoxLayout(self.video_header)
+        video_header.setContentsMargins(0, 0, 0, 0)
+        video_header_spacer = QLabel(self.video_header)
+        video_header_spacer.setFixedHeight(tokens.METRICS['DROPZONE_HEADER_H'])
+        video_header.addWidget(video_header_spacer)
+        video_panel_layout.addWidget(self.video_header)
         self.video_drop = _DropZone(self.materials_card)
         self.video_drop.setObjectName('replicaDropZone')
         self.video_drop.setMinimumWidth(0)
-        self.video_drop.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.video_drop.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.video_drop.setFixedHeight(tokens.METRICS['DROPZONE_H'])
         video = QVBoxLayout(self.video_drop)
-        video.setContentsMargins(0, 0, 0, 0)
+        video.setContentsMargins(0, 0, 0, tokens.METRICS['CONTENT_INSET'])
+        video.setSpacing(tokens.SPACE['sm'])
         self.video_empty = self._empty_state(FIF.VIDEO, '参考视频', '导入爆款原视频', self.video_drop,
                                              action_icon=FIF.ADD, action_slot=self._choose_video,
                                              action_object_name='replicaVideoEmptyAction')
-        video.addWidget(self.video_empty)
+        video.addWidget(self.video_empty, 1)
         self.reference_preview = _AspectPreview('选择或拖入一个参考视频', self.video_drop)
-        video.addWidget(self.reference_preview)
+        video.addWidget(self.reference_preview, 1)
         self.choose_video_button = PushButton(tr('手动上传'), self.video_drop)
+        self.choose_video_button.setFixedHeight(tokens.METRICS['CONTROL_H'])
         self.choose_video_button.clicked.connect(self._choose_video)
-        video.addWidget(self.choose_video_button)
-        video_url_row = QHBoxLayout()
+        video.addWidget(self.choose_video_button, 0, Qt.AlignHCenter)
+        self.video_drop.files_dropped.connect(self._accept_video)
+        video_panel_layout.addWidget(self.video_drop)
+        # A3: URL 行独立成一行，宿主与 dropzone 左右边对齐，高 CONTROL_H。
+        self.video_url_row = QWidget(video_panel)
+        self.video_url_row.setObjectName('replicaVideoUrlRow')
+        self.video_url_row.setFixedHeight(tokens.METRICS['CONTROL_H'])
+        video_url_row = QHBoxLayout(self.video_url_row)
         video_url_row.setContentsMargins(0, 0, 0, 0)
-        video_url_row.setSpacing(px(6))
-        self.video_url_edit = LineEdit(self.video_drop)
+        video_url_row.setSpacing(tokens.SPACE['sm'])
+        self.video_url_edit = LineEdit(self.video_url_row)
         self.video_url_edit.setPlaceholderText(tr('粘贴视频 URL'))
-        self.video_url_button = PushButton(tr('导入'), self.video_drop)
+        self.video_url_edit.setFixedHeight(tokens.METRICS['CONTROL_H'])
+        self.video_url_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.video_url_button = PushButton(tr('导入'), self.video_url_row)
+        self.video_url_button.setFixedSize(tokens.METRICS['URL_BTN_W'], tokens.METRICS['CONTROL_H'])
         self.video_url_button.clicked.connect(self._import_video_url)
         video_url_row.addWidget(self.video_url_edit, 1)
         video_url_row.addWidget(self.video_url_button, 0)
-        video.addLayout(video_url_row)
-        self.video_drop.files_dropped.connect(self._accept_video)
-        video_panel_layout.addWidget(self.video_drop)
-        self.video_hint = QLabel(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'), self.materials_card)
+        video_panel_layout.addWidget(self.video_url_row)
+        self.video_hint = QLabel(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'), video_panel)
         self.video_hint.setWordWrap(True)
         video_panel_layout.addWidget(self.video_hint)
         image_panel = QWidget(self.materials_card)
@@ -996,50 +1062,81 @@ class ReplicaPage(QWidget):
         image_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         image_panel_layout = QVBoxLayout(image_panel)
         image_panel_layout.setContentsMargins(0, 0, 0, 0)
-        image_panel_layout.setSpacing(px(8))
-        self.product_label = QLabel(self.materials_card)
-        self.product_label.setWordWrap(True)
-        image_panel_layout.addWidget(self.product_label)
-        self.images_host = _DropZone(self.materials_card)
-        self.images_host.setObjectName('replicaDropZone')
+        image_panel_layout.setSpacing(tokens.SPACE['sm'])
+        self.image_header = QWidget(image_panel)
+        self.image_header.setFixedHeight(tokens.METRICS['DROPZONE_HEADER_H'])
+        image_header = QHBoxLayout(self.image_header)
+        image_header.setContentsMargins(0, 0, 0, 0)
+        self.product_label = QLabel(self.image_header)
+        self.product_label.setObjectName('replicaProductCount')
+        self.product_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.product_label.setMinimumWidth(0)
+        image_header.addWidget(self.product_label)
+        image_panel_layout.addWidget(self.image_header)
+        # A1: 图片侧统一盒体，空态与缩略图网格互斥，按钮固定在盒内距底 CONTENT_INSET。
+        self.images_box = _DropZone(self.materials_card)
+        self.images_box.setObjectName('replicaDropZone')
+        self.images_box.setMinimumWidth(0)
+        self.images_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+        self.images_box.setFixedHeight(tokens.METRICS['DROPZONE_H'])
+        images_box_layout = QVBoxLayout(self.images_box)
+        images_box_layout.setContentsMargins(0, 0, 0, tokens.METRICS['CONTENT_INSET'])
+        images_box_layout.setSpacing(tokens.SPACE['sm'])
+        self.images_empty = self._empty_state(FIF.PHOTO, '商品图片', '导入需要替换的商品', self.images_box, zone=True,
+                                              action_icon=FIF.ADD, action_slot=self._choose_images,
+                                              action_object_name='replicaImagesEmptyAction')
+        self.images_empty.files_dropped.connect(self.add_product_images)
+        images_box_layout.addWidget(self.images_empty, 1)
+        self.images_host = _DropZone(self.images_box)
+        self.images_host.setObjectName('replicaImageGrid')
         self.images_host.setMinimumWidth(0)
         self.images_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         self.images_layout = WrapLayout(self.images_host, spacing=px(10), card_width=150, max_columns=3)
         self._images_height = ContentHeight(self.images_host)
         self.images_host.files_dropped.connect(self.add_product_images)
-        self.images_empty = self._empty_state(FIF.PHOTO, '商品图片', '导入需要替换的商品', self.materials_card, zone=True,
-                                              action_icon=FIF.ADD, action_slot=self._choose_images,
-                                              action_object_name='replicaImagesEmptyAction')
-        self.images_empty.files_dropped.connect(self.add_product_images)
-        image_panel_layout.addWidget(self.images_empty)
-        image_panel_layout.addWidget(self.images_host)
-        self.add_images_button = PushButton(tr('添加图片'), self.materials_card)
+        images_box_layout.addWidget(self.images_host, 1)
+        self.images_box.files_dropped.connect(self.add_product_images)
+        self.add_images_button = PushButton(tr('添加图片'), self.images_box)
+        self.add_images_button.setFixedHeight(tokens.METRICS['CONTROL_H'])
         self.add_images_button.clicked.connect(self._choose_images)
-        image_panel_layout.addWidget(self.add_images_button)
-        image_url_row = QHBoxLayout()
+        images_box_layout.addWidget(self.add_images_button, 0, Qt.AlignHCenter)
+        image_panel_layout.addWidget(self.images_box)
+        self.image_url_row = QWidget(image_panel)
+        self.image_url_row.setObjectName('replicaImageUrlRow')
+        self.image_url_row.setFixedHeight(tokens.METRICS['CONTROL_H'])
+        image_url_row = QHBoxLayout(self.image_url_row)
         image_url_row.setContentsMargins(0, 0, 0, 0)
-        image_url_row.setSpacing(px(6))
-        self.images_url_edit = LineEdit(self.materials_card)
+        image_url_row.setSpacing(tokens.SPACE['sm'])
+        self.images_url_edit = LineEdit(self.image_url_row)
         self.images_url_edit.setPlaceholderText(tr('粘贴图片 URL'))
-        self.images_url_button = PushButton(tr('导入'), self.materials_card)
+        self.images_url_edit.setFixedHeight(tokens.METRICS['CONTROL_H'])
+        self.images_url_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.images_url_button = PushButton(tr('导入'), self.image_url_row)
+        self.images_url_button.setFixedSize(tokens.METRICS['URL_BTN_W'], tokens.METRICS['CONTROL_H'])
         self.images_url_button.clicked.connect(self._import_image_url)
         image_url_row.addWidget(self.images_url_edit, 1)
         image_url_row.addWidget(self.images_url_button, 0)
-        image_panel_layout.addLayout(image_url_row)
+        image_panel_layout.addWidget(self.image_url_row)
         self._update_material_empty_states()
-        self.material_columns.addWidget(video_panel, 1)
-        self.material_columns.addWidget(image_panel, 1)
+        # 两列必须顶边对齐：不依赖 sizeHint 分配，显式 AlignTop。
+        self.material_columns.addWidget(video_panel, 1, Qt.AlignTop)
+        self.material_columns.addWidget(image_panel, 1, Qt.AlignTop)
         material.addLayout(self.material_columns)
         self.material_footer_hint = QLabel(tr('提交时自动同步图床，然后通过当前客户端网关生成。'), self.materials_card)
         self.material_footer_hint.setObjectName('replicaMaterialFooterHint')
         self.material_footer_hint.setWordWrap(True)
-        material.addWidget(self.material_footer_hint)
+        self.material_footer_hint.setMinimumWidth(0)
+        # A1: 同步说明进 footer 右侧，右内距 CONTENT_INSET，不再覆盖卡片头部。
+        materials_footer = QHBoxLayout()
+        materials_footer.setContentsMargins(0, 0, 0, 0)
+        materials_footer.setSpacing(tokens.METRICS['CONTENT_INSET'])
+        materials_footer.addWidget(self.material_footer_hint, 1, Qt.AlignVCenter)
+        materials_footer.addWidget(self.materials_sync_label, 0, Qt.AlignRight | Qt.AlignVCenter)
+        material.addLayout(materials_footer)
         left.addWidget(self.materials_card)
-        self.prompt_card, prompt, self.prompt_title = self._card('复刻要求', '02')
-        self.prompt_hint_label = QLabel(tr('字幕和声音可按提示词自由处理'), self.prompt_card)
-        self.prompt_hint_label.setObjectName('replicaMaterialsSync')
-        self.prompt_hint_label.setAlignment(Qt.AlignRight)
-        prompt.addWidget(self.prompt_hint_label)
+        self.prompt_card, prompt, self.prompt_title = self._card(
+            '复刻要求', '02', heading_note='字幕和声音可按提示词自由处理')
+        self.prompt_hint_label = self.prompt_card.heading_note_label
         self.prompt_edit = QPlainTextEdit(self.prompt_card)
         self.prompt_edit.setObjectName('replicaPrompt')
         self.prompt_edit.setPlaceholderText(tr('例如：保持参考视频的动作、镜头和节奏，将原商品全部替换为参考商品；禁止原商品出现在尾帧、边缘、遮挡区域、反射和残影中。'))
@@ -1073,18 +1170,27 @@ class ReplicaPage(QWidget):
         self.model_field = self._parameter_host('模型')
         self.model_combo = ModelComboBox(self.model_field)
         self.model_combo.setFixedHeight(px(33))
-        self.model_combo.setMinimumWidth(0)
+        # A4: 模型/版本按 token 钉住最小宽，宽度不足由 WrapLayout 换行而不压缩。
+        self.model_combo.setMinimumWidth(tokens.METRICS['COMBO_MIN_W_MODEL'])
+        # Ignored + 显式 minimumWidth：WrapLayout 取 minimumSize 换行，不压缩也不被长文本撑宽。
+        self.model_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.model_combo.currentIndexChanged.connect(self._model_changed)
         self.model_field.layout().addWidget(self.model_combo)
         self.version_field = self._parameter_host('版本')
         self.version_value = QLabel(f'v{APP_VERSION}', self.version_field)
         self.version_value.setObjectName('replicaVersionValue')
+        self.version_value.setWordWrap(False)
+        self.version_value.setMinimumWidth(tokens.METRICS['COMBO_MIN_W'])
+        self.version_value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        # 规范里的 version_combo 即本页只读“版本/已选模型 id”控件；保持原功能不变。
+        self.version_combo = self.version_value
         self.version_field.layout().addWidget(self.version_value)
         self.ratio_combo = self._parameter_combo('画幅', parameters)
         self.duration_combo = self._parameter_combo('时长', parameters)
         self.resolution_combo = self._parameter_combo('分辨率', parameters)
         self.generation_action = GlassActionBar(self.parameters_card)
         self.generation_action.setMinimumWidth(0)
+        self.generation_action.setFixedHeight(self._parameter_host_height())
         self.generation_action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         generation_action_layout = QVBoxLayout(self.generation_action)
         generation_action_layout.setContentsMargins(px(10), px(8), px(10), px(8))
@@ -1205,17 +1311,28 @@ class ReplicaPage(QWidget):
         outer.addLayout(self.editor_columns)
         outer.addWidget(self.parameters_card)
         self.stack.addWidget(self.editor_page)
-        for empty, source in (
-            (self.video_empty, self.choose_video_button),
-            (self.images_empty, self.add_images_button),
-            (self.result_empty, self.generate_button),
+        # A2: 空态里保留四件套的 action 节点（供读屏/既有测试），但文案与独立入口
+        # 区分并隐藏，避免「手动上传 / 添加图片」出现两个可点击入口。
+        for empty, action_text in (
+            (self.video_empty, '选择本地视频'),
+            (self.images_empty, '选择本地图片'),
+            (self.result_empty, '提交复刻'),
         ):
             if empty.action_button is not None:
-                empty.action_button.setText(source.text())
+                empty.action_button.setText(tr(action_text))
+                empty.action_button.setToolTip(tr(action_text))
+                empty.action_button.hide()
+
+    @staticmethod
+    def _parameter_host_height():
+        """参数行固定高度：字体/样式注入不得改变 WrapLayout 的行中心。"""
+        return (tokens.METRICS['TITLE_ROW_H'] + tokens.METRICS['CONTROL_H']
+                + tokens.SPACE['sm'])
 
     def _parameter_host(self, label):
         host = QWidget(self.parameters_card)
         host.setMinimumWidth(0)
+        host.setFixedHeight(self._parameter_host_height())
         host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         column = QVBoxLayout(host)
         column.setContentsMargins(0, 0, 0, 0)
@@ -1229,7 +1346,9 @@ class ReplicaPage(QWidget):
         host = self._parameter_host(label)
         column = host.layout()
         combo = ComboBox(host)
-        combo.setMinimumWidth(0)
+        # 小字体污染会把普通下拉 sizeHint 压窄到不该一行容纳的宽度；
+        # 用列类型最小宽 token 钉住下限，换行决策只受布局宽度影响。
+        combo.setMinimumWidth(tokens.METRICS['COL_TYPE_MIN'])
         combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         combo.currentIndexChanged.connect(self._schedule_save)
         column.addWidget(combo)
@@ -1270,7 +1389,15 @@ class ReplicaPage(QWidget):
 
     def _model_changed(self, *_):
         model = self.model_combo.currentText()
-        self.version_value.setText(model or tr('默认版本'))
+        # A4: 选中 id 全文进 tooltip，显示走 ElideRight，禁止缩字号掩盖截断。
+        version_text = model or tr('默认版本')
+        self.version_value.setToolTip(version_text)
+        # 显示宽度夹在 [COMBO_MIN_W, COMBO_MIN_W_MODEL]，长 id 只进 tooltip；
+        # 不让 elide 后的文本把整列最小宽撑到视口之外。
+        available = min(max(tokens.METRICS['COMBO_MIN_W'], self.version_value.width()),
+                        tokens.METRICS['COMBO_MIN_W_MODEL'])
+        self.version_value.setText(QFontMetrics(self.version_value.font()).elidedText(
+            version_text, Qt.ElideRight, available))
         caps = capabilities_for(model, self._catalog)
         project = self.repository.get(self.current_project_id) if self.current_project_id else None
         locked = project and (project.get('task_id') or project.get('status') not in {'draft', 'failed'})
@@ -1289,8 +1416,13 @@ class ReplicaPage(QWidget):
         self._update_workflow_model_badge()
 
     def _update_workflow_model_badge(self):
-        text = self.model_combo.currentText().strip()
-        self.workflow_model_badge.setText(text or tr('未选择模型'))
+        text = self.model_combo.currentText().strip() or tr('未选择模型')
+        # 长模型 id 用 ElideRight + tooltip，避免把右列最小宽顶到视口之外（I3）。
+        self.workflow_model_badge.setMinimumWidth(0)
+        self.workflow_model_badge.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.workflow_model_badge.setToolTip(text)
+        self.workflow_model_badge.setText(QFontMetrics(self.workflow_model_badge.font()).elidedText(
+            text, Qt.ElideRight, tokens.METRICS['COMBO_MIN_W_MODEL']))
 
     def _ensure_default_replica_skill(self):
         try:
@@ -1917,7 +2049,7 @@ class ReplicaPage(QWidget):
             self.editor_columns.setSpacing(px(16))
             for card in (self.materials_card, self.prompt_card, self.result_card,
                          self.workflow_card, self.parameters_card, self.replica_goal_card):
-                inset = px(12) if compact else px(20)
+                inset = tokens.METRICS['CONTENT_INSET']
                 card.layout().setContentsMargins(inset, inset, inset, inset)
             for columns_layout, vertical in ((self.editor_columns, stacked), (self.material_columns, compact)):
                 direction = QBoxLayout.TopToBottom if vertical else QBoxLayout.LeftToRight
@@ -1970,6 +2102,9 @@ class ReplicaPage(QWidget):
         danger_bg = 'rgba(239,68,68,0.14)' if dark else 'rgb(254,242,242)'
         danger_fg = 'rgb(248,113,113)' if dark else 'rgb(220,38,38)'
         preview_bg = 'rgba(15,23,42,0.88)' if dark else 'rgba(241,245,249,0.99)'
+        # B1: 选中浅底来自双主题 palettes token，禁止在 widget 内硬编码颜色。
+        selected_bg = materials.rgba(colors.get(
+            'surface_selected', colors.get('surface_alt', colors['surface'])))
 
         self.body_content.setStyleSheet(
             'QFrame#replicaEditorBanner {background:%s; border:1px solid %s; border-radius:%dpx;}'
@@ -1977,6 +2112,7 @@ class ReplicaPage(QWidget):
             'QLabel#replicaBannerSubtitle {font-size:%dpx; color:%s;}'
             'QFrame#replicaCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaCard:hover {border:1px solid %s;}'
+            'QFrame#replicaCard[selected="true"] {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaCardIconFrame {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QLabel#replicaProjectTitle {font-size:%dpx; font-weight:700; color:%s;}'
             'QLabel#replicaProjectRatioLanguage, QLabel#replicaProjectTime {font-size:%dpx; color:%s;}'
@@ -1995,7 +2131,8 @@ class ReplicaPage(QWidget):
             'QPushButton#replicaThumbRemoveBtn {background:%s; color:%s; border:1px solid transparent; border-radius:%dpx; padding:%dpx; font-weight:700;}'
             'QFrame#replicaWorkflowCard {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QLabel#replicaWorkflowModelBadge {background:%s; color:%s; border-radius:%dpx; padding:%dpx %dpx; font-size:%dpx; font-weight:600;}'
-            'QLabel#replicaMaterialsSync, QLabel#replicaWorkflowSubtitle, QLabel#replicaCostHint, QLabel#replicaMaterialFooterHint {color:%s; font-size:%dpx;}'
+            'QLabel#replicaMaterialsSync, QLabel#replicaHeadingNote, QLabel#replicaWorkflowSubtitle, QLabel#replicaCostHint, QLabel#replicaMaterialFooterHint {color:%s; font-size:%dpx;}'
+            'QLabel#replicaProductCount {color:%s; font-size:%dpx;}'
             'QFrame#replicaPreview {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowStep {background:%s; border:1px solid %s; border-radius:%dpx;}'
             'QFrame#replicaWorkflowStepActive {background:%s; border:1.5px solid %s; border-radius:%dpx;}'
@@ -2013,6 +2150,7 @@ class ReplicaPage(QWidget):
                px(13), text2,
                surface, border, px(16),
                accent,
+               selected_bg, accent, px(16),
                icon_bg, border, px(12),
                px(15), text1,
                px(12), text3,
@@ -2031,19 +2169,29 @@ class ReplicaPage(QWidget):
                danger_bg, danger_fg, px(8), px(2),
                workflow_bg, border, px(16),
                pill_bg, accent, px(8), px(3), px(10), px(11),
-               text2, px(12),
+               text3, tokens.FONT['caption'],
+               text2, tokens.FONT['caption'],
                preview_bg, border, px(14),
                surface, border, px(12),
                step_active_bg, accent, px(12),
                accent, px(13),
                pill_bg, accent, px(8), px(3), px(9), px(13),
-               px(17), text1,
+               tokens.FONT['subtitle'], text1,
                px(24), text1,
                colors.get('warning', accent), px(8),
                surface, text1, border, px(10), px(10),
                accent,
                accent, accent2, px(10), px(8), px(18),
                surface_alt, text3))
+        # A5: 字号不同（subtitle 15 / caption 12）时，把说明行盒钉到标题行盒高，
+        # 保证 AlignBaseline 下两文字底边差 ≤BASELINE_TOL，而不是靠目测。
+        note = getattr(self, 'prompt_hint_label', None)
+        if note is not None:
+            note.setFixedHeight(self.prompt_title.sizeHint().height())
+        # 选中态配色同源：主题切换后重刷浅底/描边，不改按钮状态。
+        for card in getattr(self, '_card_widgets', ()):
+            if getattr(card, 'isChecked', lambda: False)():
+                apply_selected(card, True)
         self._layout_call.schedule()
         self._update_workflow_highlight()
 
@@ -2075,13 +2223,18 @@ class ReplicaPage(QWidget):
         self.video_url_button.setText(tr('导入'))
         self.images_url_button.setText(tr('导入'))
         self.generate_button.setText(tr('开始复刻'))
-        for empty, source in (
-            (self.video_empty, self.choose_video_button),
-            (self.images_empty, self.add_images_button),
-            (self.result_empty, self.generate_button),
+        for empty, action_text in (
+            (self.video_empty, '选择本地视频'),
+            (self.images_empty, '选择本地图片'),
+            (self.result_empty, '提交复刻'),
         ):
             if empty.action_button is not None:
-                empty.action_button.setText(source.text())
+                empty.action_button.setText(tr(action_text))
+                empty.action_button.setToolTip(tr(action_text))
+        self.materials_sync_label.setText(tr('本地立即可用，远端自动同步'))
+        self.prompt_hint_label.setText(tr('字幕和声音可按提示词自由处理'))
+        self.product_label.setText(tr('商品图（{count}/6），按顺序引用为 @图片N').format(
+            count=len(self.product_images)))
         self.materials_title.setText(tr('参考素材'))
         self.prompt_title.setText(tr('复刻要求'))
         self.result_title.setText(tr('生成预览'))
@@ -2092,7 +2245,6 @@ class ReplicaPage(QWidget):
         self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
         self.empty_label.setText(tr('新建后上传原片，系统会自动拆镜并给出结构模板。'))
         self.video_hint.setText(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'))
-        self.images_url_button.setText(tr('导入'))
         self.result_hint.setText(tr('结果会自动保存到项目目录，可打开文件或复制结果链接。'))
         self.open_file_button.setText(tr('打开文件'))
         self.copy_link_button.setText(tr('复制链接'))

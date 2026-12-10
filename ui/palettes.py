@@ -32,6 +32,11 @@ def _hex(value: str) -> str:
 #   acrylic          高斯模糊模式的窗口着色（RRGGBBAA）
 #   nav              左侧导航栏底色的 rgba 字符串
 #   frame            窗口圆角描边
+#   surface_selected 选中态浅底（v3.8.11，rgba 元组）
+#   focus_keyboard / focus_neutral
+#                    键盘焦点环 / 鼠标中性边框（v3.8.11）
+#   overlay_button_* 缩略图右上角悬浮按钮的底/前景（v3.8.11）
+#   badge_*_bg/fg    类型/状态徽章底/前景（v3.8.11）
 # ---------------------------------------------------------------------------
 
 
@@ -55,6 +60,20 @@ THEMES: dict[str, dict] = {
         'accent': '#7893C4', 'accent2': '#5C77AA',
         'acrylic': '090D1ACC', 'nav': 'rgba(17,26,49,0.72)',
         'frame': (37, 48, 82, 180),
+        # v3.8.11：选中 / 焦点 / overlay / 徽章（spec-v3811-visual §2.2）
+        'surface_selected': (120, 147, 196, 32),
+        'focus_keyboard': '#7893C4',
+        'focus_neutral': (37, 48, 82, 200),
+        'overlay_button_bg': (17, 26, 49, 140),
+        'overlay_button_bg_hover': (17, 26, 49, 242),
+        'overlay_button_fg': '#B8C0D4',
+        'overlay_button_fg_hover': '#EEF1F8',
+        'badge_success_bg': (74, 222, 128, 36),
+        'badge_success_fg': '#4ADE80',
+        'badge_warning_bg': (251, 191, 36, 36),
+        'badge_warning_fg': '#FBBF24',
+        'badge_error_bg': (248, 113, 113, 36),
+        'badge_error_fg': '#F87171',
     },
     'light': {
         'id': 'light', 'name': '浅色', 'name_en': 'Light', 'light': True,
@@ -69,6 +88,20 @@ THEMES: dict[str, dict] = {
         'accent': '#2563EB', 'accent2': '#4F46E5',
         'acrylic': 'F5F7FAD8', 'nav': 'rgba(255,255,255,0.92)',
         'frame': (226, 232, 240, 235),
+        # v3.8.11：选中 / 焦点 / overlay / 徽章（spec-v3811-visual §2.2）
+        'surface_selected': (37, 99, 235, 20),
+        'focus_keyboard': '#2563EB',
+        'focus_neutral': (226, 232, 240, 255),
+        'overlay_button_bg': (255, 255, 255, 140),
+        'overlay_button_bg_hover': (255, 255, 255, 252),
+        'overlay_button_fg': '#475569',
+        'overlay_button_fg_hover': '#0F172A',
+        'badge_success_bg': (34, 197, 94, 26),
+        'badge_success_fg': '#15803D',
+        'badge_warning_bg': (245, 158, 11, 26),
+        'badge_warning_fg': '#B45309',
+        'badge_error_bg': (245, 108, 108, 26),
+        'badge_error_fg': '#B91C1C',
     },
 }
 

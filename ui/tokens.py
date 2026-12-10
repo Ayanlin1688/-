@@ -20,6 +20,7 @@ SPACE = {
 RADIUS = {
     'control': 8,     # 按钮 / 输入 / 小控件
     'container': 12,  # 卡片 / 弹窗 / 容器
+    'badge': 4,       # v3.8.11 徽章专用
 }
 
 # 字号梯度（像素）
@@ -50,8 +51,88 @@ MOTION = {
 NAV_COLLAPSED_WIDTH = 64
 NAV_EXPAND_WIDTH = 240
 
+# ---------------------------------------------------------------------------
+# v3.8.11 视觉返工度量（spec-v3811-visual §2.1，全部为逻辑 px）。
+#
+# 每个名字既作为模块级常量暴露，也登记进 METRICS；METRICS 加入 _BASE_METRICS
+# 后，set_interface_scale() 的既有循环即可通过 _GlobalMetrics.update() 把缩放
+# 结果同步回模块级名字（无需改动 px/logical_width/interface_scale 的逻辑）。
+# 运行期取当前缩放后的值请用 ``tokens.METRICS['NAME']``；静态导入的名字只在
+# 导入时刻的缩放下有效，与既有 SPACE/RADIUS/FONT 的用法保持一致。
+# ---------------------------------------------------------------------------
+CONTENT_INSET = 16
+TITLE_ROW_H = 24
+DROPZONE_HEADER_H = 24
+DROPZONE_H = 200
+CONTROL_H = 32
+TOOLBAR_H = 40
+ROW_H = 56
+TABLE_ROW_H = 40
+TABLE_CELL_LINE_H = 20
+URL_BTN_W = 72
+COMBO_MIN_W = 140
+COMBO_MIN_W_MODEL = 160
+COL_TYPE_MIN = 96
+COL_PRODUCT_MIN = 120
+SELECT_BAR_W = 2
+FOCUS_RING_W = 2
+FOCUS_MOUSE_BORDER_W = 1
+OVERLAY_BTN = 24
+OVERLAY_INSET = 4
+OVERLAY_STRIP_H = 32
+BADGE_H = 20
+BADGE_PAD_X = 8
+BADGE_PAD_Y = 2
+BADGE_GAP = 8
+BASELINE_TOL = 1
+INSET_TOL = 2
+ROW_CENTER_TOL = 1
+EMPTY_GAP = 12
+
+
+class _GlobalMetrics(dict):
+    """set_interface_scale() 缩放新度量时，同步刷新同名模块级常量。"""
+
+    def update(self, values=None, **kwargs):  # noqa: D102 - 见类说明
+        merged = dict(values or {}, **kwargs)
+        super().update(merged)
+        globals().update(merged)
+
+
+METRICS = _GlobalMetrics({
+    'CONTENT_INSET': CONTENT_INSET,
+    'TITLE_ROW_H': TITLE_ROW_H,
+    'DROPZONE_HEADER_H': DROPZONE_HEADER_H,
+    'DROPZONE_H': DROPZONE_H,
+    'CONTROL_H': CONTROL_H,
+    'TOOLBAR_H': TOOLBAR_H,
+    'ROW_H': ROW_H,
+    'TABLE_ROW_H': TABLE_ROW_H,
+    'TABLE_CELL_LINE_H': TABLE_CELL_LINE_H,
+    'URL_BTN_W': URL_BTN_W,
+    'COMBO_MIN_W': COMBO_MIN_W,
+    'COMBO_MIN_W_MODEL': COMBO_MIN_W_MODEL,
+    'COL_TYPE_MIN': COL_TYPE_MIN,
+    'COL_PRODUCT_MIN': COL_PRODUCT_MIN,
+    'SELECT_BAR_W': SELECT_BAR_W,
+    'FOCUS_RING_W': FOCUS_RING_W,
+    'FOCUS_MOUSE_BORDER_W': FOCUS_MOUSE_BORDER_W,
+    'OVERLAY_BTN': OVERLAY_BTN,
+    'OVERLAY_INSET': OVERLAY_INSET,
+    'OVERLAY_STRIP_H': OVERLAY_STRIP_H,
+    'BADGE_H': BADGE_H,
+    'BADGE_PAD_X': BADGE_PAD_X,
+    'BADGE_PAD_Y': BADGE_PAD_Y,
+    'BADGE_GAP': BADGE_GAP,
+    'BASELINE_TOL': BASELINE_TOL,
+    'INSET_TOL': INSET_TOL,
+    'ROW_CENTER_TOL': ROW_CENTER_TOL,
+    'EMPTY_GAP': EMPTY_GAP,
+})
+
 _BASE_METRICS = {name: dict(values) for name, values in (
     ('SPACE', SPACE), ('RADIUS', RADIUS), ('FONT', FONT), ('ICON', ICON),
+    ('METRICS', METRICS),
 )}
 _SCALE = 1.0
 MIN_INTERFACE_SCALE = 0.25

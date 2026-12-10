@@ -12,7 +12,7 @@ from pathlib import Path
 import requests
 from PyQt5.QtCore import QSize, Qt, QThread, QTimer, pyqtSignal
 from PyQt5.QtWidgets import (
-    QApplication, QFileDialog, QFrame, QGraphicsDropShadowEffect,
+    QApplication, QDialog, QFileDialog, QFrame, QGraphicsDropShadowEffect,
     QGraphicsOpacityEffect, QHBoxLayout, QLabel,
     QListView, QListWidget, QListWidgetItem, QPlainTextEdit,
     QRadioButton, QButtonGroup, QToolButton, QVBoxLayout, QWidget,
@@ -30,6 +30,21 @@ from ..components.glass_surface import GlassSurface
 from ..components.empty_state import EmptyStateWidget
 from ..responsive import WrapLayout, scrollable_body
 from ..tokens import px
+from ui import tokens as _tokens
+
+
+def _metric(name, base):
+    """Resolve a Phase-1 metric token. The px(base) branch is only a
+    pre-landing fallback for the parallel foundation change; once the token
+    exists it is already interface-scaled and used verbatim."""
+    value = getattr(_tokens, name, None)
+    return px(base) if value is None else value
+
+
+def _font_px(name, base):
+    value = _tokens.FONT.get(name) if isinstance(getattr(_tokens, 'FONT', None), dict) else None
+    return px(base) if value is None else value
+
 
 _SYSTEM = (
     '你是短视频与电商视觉拆解专家。只描述画面中可验证的事实，禁止编造品牌、价格、'
@@ -323,6 +338,130 @@ class MediaReversePage(QWidget):
         except OSError:
             pass
 
+    # ---- C1：可注入二次确认的清空历史接口（spec-v3811-ux §2/§6.1） ----
+    def _build_clear_confirm_dialog(self, record_count):
+        """只构造确认框，不进入 exec_()；测试可直接断言默认焦点与文案。"""
+        dialog = QDialog(self)
+        dialog.setObjectName('mediaReverseClearConfirmDialog')
+        dialog.setWindowTitle(tr('清空历史记录？'))
+        dialog.setMinimumWidth(px(360))
+        inset = _metric('CONTENT_INSET', 16)
+        layout = QVBoxLayout(dialog)
+        layout.setContentsMargins(inset, inset, inset, inset)
+        layout.setSpacing(_tokens.SPACE['md'] if isinstance(getattr(_tokens, 'SPACE', None), dict) else px(12))
+
+        title = QLabel(tr('清空历史记录？'), dialog)
+        title.setObjectName('mediaReverseClearConfirmTitle')
+        title_font = title.font()
+        title_font.setPixelSize(_font_px('subtitle', 15))
+        title_font.setBold(True)
+        title.setFont(title_font)
+        layout.addWidget(title)
+
+        body = QLabel(tr('将删除全部 {count} 条历史记录。此操作不可撤销；如有输出文件，'
+                         '可选择一并移入回收站或仅删除记录。').format(count=record_count), dialog)
+        body.setObjectName('mediaReverseClearConfirmBody')
+        body.setWordWrap(True)
+        layout.addWidget(body)
+
+        # 有产出文件时才提供「可逆删除」选项；沿用项目 recycle_file，
+        # 无回收站能力时自动退化为「仅清空记录」，不永久删文件。
+        artifacts = [entry.get('artifact_path') for entry in self._history
+                     if entry.get('artifact_path')]
+        recycle = None
+        if artifacts:
+            try:
+                from ..history_cleanup import recycle_file  # noqa: F401
+            except ImportError:
+                pass
+            else:
+                keep = QRadioButton(tr('仅清空记录，保留结果文件'), dialog)
+                keep.setChecked(True)
+                recycle = QRadioButton(tr('清空记录并将结果文件移入回收站'), dialog)
+                layout.addWidget(keep)
+                layout.addWidget(recycle)
+
+        footer = QHBoxLayout()
+        footer.setSpacing(_tokens.SPACE['lg'] if isinstance(getattr(_tokens, 'SPACE', None), dict) else px(16))
+        footer.addStretch(1)
+        cancel = PushButton(tr('取消'), dialog)
+        cancel.setObjectName('mediaReverseClearCancel')
+        clear = PushButton(tr('清空记录'), dialog)
+        clear.setObjectName('mediaReverseClearConfirmBtn')
+        cancel.clicked.connect(dialog.reject)
+        clear.clicked.connect(dialog.accept)
+        footer.addWidget(cancel)
+        footer.addWidget(clear)
+        layout.addLayout(footer)
+        dialog.cancelButton = cancel
+        dialog.clearButton = clear
+        # 误触防护：默认焦点/Enter 落在「取消」，危险按钮文案是具体动作。
+        cancel.setDefault(True)
+        cancel.setFocus()
+        dialog._clear_recycle_option = recycle
+        return dialog
+
+    def _default_clear_confirm(self, record_count):
+        """生产默认确认框：标题「清空历史记录？」、危险按钮、默认焦点「取消」。
+
+        Esc / 取消 / 关闭按钮均走 QDialog.reject()，状态零改变。
+        offscreen 测试不要调用它——注入 confirm_fn 即可，避免 exec_() 阻塞。
+        """
+        dialog = self._build_clear_confirm_dialog(record_count)
+        result = dialog.exec_()
+        recycle = getattr(dialog, '_clear_recycle_option', None)
+        self._clear_recycle_files = bool(
+            result == QDialog.Accepted and recycle is not None and recycle.isChecked())
+        dialog.deleteLater()
+        return result
+
+    def _do_clear_history(self):
+        """真正执行清空：可逆删除（可选）→ 清记录 → 写回 → 空态 → 广播。"""
+        if getattr(self, '_clear_recycle_files', False):
+            try:
+                from ..history_cleanup import recycle_file
+            except ImportError:
+                recycle_file = None
+            if recycle_file is not None:
+                for entry in list(self._history):
+                    artifact = str(entry.get('artifact_path') or '')
+                    if not artifact:
+                        continue
+                    try:
+                        recycle_file(artifact)
+                    except (OSError, ValueError):
+                        pass
+        self._clear_recycle_files = False
+        self._history = []
+        self._save_history()
+        self._selected_history_entry = None
+        self.history_list.clear()
+        self.analysis_edit.clear()
+        self.prompt_result_edit.clear()
+        self.retry_button.setEnabled(False)
+        self._refresh_history()
+        self.history_changed.emit()
+
+    def clear_history(self, record_count=None, confirm_fn=None, on_clear=None):
+        """C1 清空入口的可注入接口。
+
+        confirm_fn(count) -> QDialog.Accepted | QDialog.Rejected；
+        生产默认 self._default_clear_confirm（真实二次确认框），
+        测试注入回调避免 exec_() 阻塞；on_clear 可替换为 spy。
+        返回 True=已清空，False=取消/空历史（状态零改变）。
+        """
+        count = len(self._history) if record_count is None else int(record_count)
+        if count <= 0 or not self._history:
+            return False
+        confirm_fn = confirm_fn or self._default_clear_confirm
+        if confirm_fn(count) != QDialog.Accepted:
+            return False
+        (on_clear or self._do_clear_history)()
+        return True
+
+    def _on_clear_history_clicked(self):
+        self.clear_history(len(self._history))
+
     def _build_ui(self):
         body = scrollable_body(self)
         body.setContentsMargins(px(22), px(20), px(22), px(22))
@@ -349,30 +488,48 @@ class MediaReversePage(QWidget):
         self.history_rail.setMinimumWidth(px(268))
         self.history_rail.setMaximumWidth(px(308))
         left = QVBoxLayout(self.history_rail)
-        left.setContentsMargins(px(14), px(16), px(14), px(14))
+        # C1：右内距统一 CONTENT_INSET(16)，左右差 ≤2px。
+        left.setContentsMargins(px(14), px(16), _metric('CONTENT_INSET', 16), px(14))
         left.setSpacing(px(10))
         rail_top = QHBoxLayout()
         rail_top.setSpacing(px(8))
         history_label = QLabel(tr('历史记录'), self.history_rail)
         history_label.setObjectName('mediaReverseSection')
-        rail_top.addWidget(history_label, 1)
+        rail_top.addWidget(history_label, 1, Qt.AlignBaseline)
         self.new_analysis_button = PushButton(tr('+ 新建分析'), self.history_rail)
         self.new_analysis_button.setObjectName('mediaReverseNewBtn')
         self.new_analysis_button.clicked.connect(self._new_analysis)
-        rail_top.addWidget(self.new_analysis_button, 0)
+        rail_top.addWidget(self.new_analysis_button, 0, Qt.AlignBaseline)
+        # C1：标题行右侧文字按钮（FONT.caption/text2、hover→text1），
+        # 命中高 ≥CONTROL_H，与标题同 QHBoxLayout 且 AlignBaseline。
+        self.clear_history_button = QToolButton(self.history_rail)
+        self.clear_history_button.setObjectName('mediaReverseClearHistory')
+        self.clear_history_button.setText(tr('清空记录'))
+        self.clear_history_button.setToolButtonStyle(Qt.ToolButtonTextOnly)
+        self.clear_history_button.setCursor(Qt.PointingHandCursor)
+        self.clear_history_button.setAccessibleName(tr('清空全部历史记录'))
+        self.clear_history_button.setToolTip(tr('暂无记录可清空'))
+        self.clear_history_button.setMinimumHeight(_metric('CONTROL_H', 32))
+        self.clear_history_button.clicked.connect(self._on_clear_history_clicked)
+        rail_top.addWidget(self.clear_history_button, 0, Qt.AlignBaseline)
         left.addLayout(rail_top)
         self.history_list = QListWidget(self.history_rail)
         self.history_list.setObjectName('mediaReverseHistoryList')
         self.history_list.setSpacing(px(3))
         self.history_list.itemClicked.connect(self._show_history)
         left.addWidget(self.history_list, 1)
+        # C1 空态：ICON.lg(24) + FONT.caption/text3「暂无历史记录」，间距 EMPTY_GAP(12)。
+        icon_size = _tokens.ICON['lg'] if isinstance(getattr(_tokens, 'ICON', None), dict) else 24
         self.history_empty = EmptyStateWidget(
-            FIF.HISTORY, tr('历史记录'), self.page_header.caption_label.text(),
-            self.new_analysis_button.text(), parent=None, icon_size=34,
+            FIF.HISTORY, tr('暂无历史记录'),
+            tr('上传图片或视频后，解析记录会显示在这里'),
+            self.new_analysis_button.text(), parent=None, icon_size=icon_size,
             action_slot=self._new_analysis)
         self.history_empty.setObjectName('mediaReverseHistoryEmpty')
         self.history_empty_title = self.history_empty.title_label
         self.history_empty_title.setObjectName('mediaReverseHistoryEmptyTitle')
+        # 规范断言用的通用别名（spec-v3811-ux §5 C1 占位名 history.empty_label）。
+        self.empty_label = self.history_empty_title
         self.history_empty_hint = self.history_empty.caption_label
         self.history_empty_hint.setObjectName('mediaReverseHistoryEmptyHint')
         self.history_empty_action = self.history_empty.action_button
@@ -845,6 +1002,9 @@ class MediaReversePage(QWidget):
         rows = list(reversed(self._history[-50:]))
         self.history_list.setVisible(bool(rows))
         self.history_empty.setVisible(not rows)
+        # C1 空历史兜底：按钮 disabled + tooltip 说明原因（X2 防错 / a11y）。
+        self.clear_history_button.setEnabled(bool(rows))
+        self.clear_history_button.setToolTip('' if rows else tr('暂无记录可清空'))
         current_date = None
         mode_labels = {'video': tr('视频反推'), 'image': tr('图片反推')}
         pal = materials.palette()
@@ -940,6 +1100,16 @@ class MediaReversePage(QWidget):
         text1 = pal['text1']
         text2 = pal['text2']
         text3 = pal['text3']
+        danger = pal['error']
+
+        # C1 空态：ICON.lg + FONT.caption/text3 + EMPTY_GAP(12)。
+        caption_font = QFont()
+        caption_font.setPixelSize(_font_px('caption', 12))
+        self.history_empty_title.setFont(caption_font)
+        # QSS 在 polish 阶段生效，避免 StrongBodyLabel 自带 18px 覆盖 FONT.caption。
+        self.history_empty_title.setStyleSheet(
+            f'color:{text3}; background:transparent; font-size:{_font_px("caption", 12)}px;')
+        self.history_empty.layout().setSpacing(_metric('EMPTY_GAP', 12))
 
         mono_font = QFont('Consolas')
         mono_font.setStyleHint(QFont.Monospace)
@@ -963,6 +1133,19 @@ class MediaReversePage(QWidget):
             f'  background:{card_bg}; border:1px solid {card_border}; border-radius:16px;'
             f'}}'
             f'#mediaReverseNewBtn {{ border-radius:10px; padding:4px 10px; font-weight:600; }}'
+            f'#mediaReverseClearHistory {{ background:transparent; border:none; padding:0;'
+            f'  min-height:{_metric("CONTROL_H", 32)}px; color:{text2};'
+            f'  font-size:{_font_px("caption", 12)}px; }}'
+            f'#mediaReverseClearHistory:hover {{ color:{text1}; }}'
+            f'#mediaReverseClearHistory:disabled {{ color:{text3}; }}'
+            f'#mediaReverseClearConfirmTitle {{ color:{text1}; }}'
+            f'#mediaReverseClearConfirmBody {{ color:{text2}; }}'
+            f'#mediaReverseClearConfirmBtn {{ background:{danger}; color:rgb(255,255,255);'
+            f'  border:none; border-radius:8px; padding:4px 14px; font-weight:600;'
+            f'  min-height:{_metric("CONTROL_H", 32)}px; }}'
+            f'#mediaReverseClearConfirmBtn:hover {{ border:1px solid {text1}; }}'
+            f'#mediaReverseClearCancel {{ border-radius:8px; padding:4px 14px;'
+            f'  min-height:{_metric("CONTROL_H", 32)}px; }}'
             f'#mediaReverseHistoryList {{ background:transparent; border:none; outline:none; color:{text2}; }}'
             f'#mediaReverseHistoryList::item {{ border-radius:10px; padding:7px 10px; margin:1px 0; }}'
             f'#mediaReverseHistoryList::item:hover {{ background:{hover_bg}; color:{text1}; }}'
@@ -1024,8 +1207,10 @@ class MediaReversePage(QWidget):
     def retranslate_ui(self):
         self.title_label.setText(tr('图片/视频反推'))
         self.page_header.set_caption(tr('上传图片或视频，AI 自动拆解视觉维度并生成可用提示词'))
-        self.history_empty_title.setText(tr('历史记录'))
-        self.history_empty_hint.setText(self.page_header.caption_label.text())
+        self.history_empty_title.setText(tr('暂无历史记录'))
+        self.history_empty_hint.setText(tr('上传图片或视频后，解析记录会显示在这里'))
+        self.clear_history_button.setText(tr('清空记录'))
+        self.clear_history_button.setAccessibleName(tr('清空全部历史记录'))
         self.history_empty_action.setText(self.new_analysis_button.text())
         self.mode_combo.setItemText(0, tr('视频反推'))
         self.mode_combo.setItemText(1, tr('图片反推'))

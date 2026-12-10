@@ -30,7 +30,7 @@ from core.i18n import tr
 from core.line_routing import resolve_line
 from core.line_probe import probe_line
 from core.log_redaction import redact_structure, redact_text
-from .. import materials
+from .. import materials, tokens
 from ..components.ecommerce_result_panel import EcommerceResultCard, EcommerceResultPanel
 from ..components.ecommerce_task_list import EcommerceTaskList, RESUMABLE_STATUSES
 from ..components.empty_state import EmptyStateWidget
@@ -94,6 +94,55 @@ class _SurfaceCard(QFrame):
         painter.setRenderHint(QPainter.Antialiasing)
         _paint_surface_highlight(painter, self.rect())
         painter.end()
+
+
+class _CompletionTitleLabel(QLabel):
+    """v3.8.11 E3：完成栏状态标题——可见文本 elide，全文进 tooltip。
+
+    QLabel 没有原生 elide 模式；这里在 resize 时用 QFontMetrics.elidedText
+    生成绘制文本，同时 Python 层 ``text()`` 仍返回完整文案（页面既有用例与
+    i18n 树都依赖完整文本）。elide 后绘制文本始终不超过控件当前宽度，
+    因此标题不会挤到右侧按钮组。
+    """
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._full_text = ''
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(False)
+        self.setMinimumWidth(0)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+
+    def setText(self, text):  # noqa: N802 - Qt API
+        self._full_text = str(text or '')
+        self.setToolTip(self._full_text)
+        self._apply_elide()
+
+    def setFont(self, font):  # noqa: N802 - Qt API
+        super().setFont(font)
+        self._apply_elide()
+
+    def changeEvent(self, event):
+        super().changeEvent(event)
+        if event.type() == QEvent.FontChange:
+            self._apply_elide()
+
+    def text(self):
+        return self._full_text
+
+    def elidedText(self):
+        """当前实际绘制（省略）文本，供 E3 几何/截断断言使用。"""
+        return super().text()
+
+    def _apply_elide(self):
+        width = max(1, self.width())
+        elided = self.fontMetrics().elidedText(self._full_text, Qt.ElideRight, width)
+        if super().text() != elided:
+            super().setText(elided)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._apply_elide()
 
 
 class EcommerceWorker(QThread):
@@ -599,9 +648,10 @@ class EcommercePage(QWidget):
         self.body_content.installEventFilter(self)
         self.result_content.installEventFilter(self)
         # R1：页面/卡片说明限制到 ≈72 字符宽，超长自动换行。
+        # E3 完成栏标题不在此列：它需要 Expanding + 单行 elide，
+        # limit_body_text 会重新打开 wordWrap 并限制最大宽度，导致压按钮。
         for label in (self.single_subtitle_label, self.stage_label, self.summary_label,
-                      self.empty_title_label, self.empty_subtitle_label,
-                      self.completion_title_label):
+                      self.empty_title_label, self.empty_subtitle_label):
             limit_body_text(label)
 
     # —— 视图切换（QStackedWidget：任务列表 / 单个制作 / 批量制作） ——
@@ -983,11 +1033,23 @@ class EcommercePage(QWidget):
     def _setup_completion_bar(self, root):
         self.completion_bar = QWidget(self.result_content)
         self.completion_bar.setObjectName('ecommerceCompletionBar')
-        toolbar = WrapLayout(self.completion_bar, spacing=px(8))
-        self.completion_title_label = self._text_label()
-        self.completion_title_label.setWordWrap(False)
-        toolbar.addWidget(self.completion_title_label)
-        toolbar.addStretch(1)
+        self.completion_bar.setMinimumHeight(px(32))
+        # v3.8.11 E3：标题左、按钮组右，固定横向布局，WrapLayout 的换行会把
+        # 长标题与首个按钮挤到同一行。间距取运行期度量（已缩放，勿再套 px）。
+        toolbar = QHBoxLayout(self.completion_bar)
+        toolbar.setContentsMargins(0, 0, 0, 0)
+        toolbar.setSpacing(0)
+        self.completion_title_label = _CompletionTitleLabel(self.completion_bar)
+        self.completion_title_label.setObjectName('ecommerceCompletionTitle')
+        title_font = self.completion_title_label.font()
+        # FONT 随 set_interface_scale 原地缩放，此处取运行期值，禁止再套 px()。
+        title_font.setPixelSize(tokens.FONT['subtitle'])
+        self.completion_title_label.setFont(title_font)
+        toolbar.addWidget(self.completion_title_label, 1)
+        toolbar.addSpacing(tokens.SPACE['md'])
+        actions = QHBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        actions.setSpacing(px(8))
         self.completion_regenerate_button = PushButton(tr('重新生成'))
         self.completion_open_button = PushButton()
         self.completion_prompt_button = DropDownPushButton(tr('提示词'))
@@ -1000,7 +1062,10 @@ class EcommercePage(QWidget):
         for button in (self.completion_regenerate_button, self.completion_open_button,
                        self.completion_prompt_button, self.completion_preview_button):
             button.setFixedHeight(px(32))
-            toolbar.addWidget(button)
+            # 默认 QAbstractButton 的 Minimum 策略把 sizeHint 当最小值，
+            # 布局不会为标题让位而压缩按钮（Fixed 反而允许压到 minimumWidth）。
+            actions.addWidget(button)
+        toolbar.addLayout(actions)
         self.prompt_menu = RoundMenu(parent=self)
         self.prompt_actions = []
         for source, kind in (('轮播提示词', 'carousel'), ('详情提示词', 'detail'),
@@ -1010,7 +1075,18 @@ class EcommercePage(QWidget):
             self.prompt_menu.addAction(action)
             self.prompt_actions.append((action, source))
         self.completion_prompt_button.setMenu(self.prompt_menu)
+        self._fit_completion_buttons()
         root.addWidget(self.completion_bar)
+
+    def _fit_completion_buttons(self):
+        """E3：按钮最小宽跟随当前 sizeHint，避免标题抢占横向空间时压扁按钮。"""
+        if not hasattr(self, 'completion_bar'):
+            return
+        for button in (self.completion_regenerate_button, self.completion_open_button,
+                       self.completion_prompt_button, self.completion_preview_button):
+            width = button.sizeHint().width()
+            if button.minimumWidth() != width:
+                button.setMinimumWidth(width)
 
     def _setup_completion_footer(self, root):
         self.completion_footer = QWidget(self.result_content)
@@ -1175,14 +1251,15 @@ class EcommercePage(QWidget):
             totals = group.get('totals') or {}
             cancelled = (sum(item.get('status') in ('cancelled', 'skipped') for item in items)
                          if items else int(totals.get('cancelled') or 0) + int(totals.get('skipped') or 0))
-            self.completion_title_label.setText(
+            self._set_completion_title(
                 tr('已取消') + ' · ' + tr('成功 {success} / 失败 {failed} / 取消 {skipped}').format(
                     success=ok, failed=failed, skipped=cancelled))
         else:
-            self.completion_title_label.setText(
+            self._set_completion_title(
                 tr('部分完成（成功 {ok} / 共 {total} 张）').format(ok=ok, total=total)
                 if incomplete else tr('全部完成（{n} 张）').format(n=ok))
         self.completion_open_button.setText(tr('打开文件夹({n})').format(n=ok))
+        self._fit_completion_buttons()
         self.completion_open_button.setEnabled(bool(group.get('output_dir')))
         self.completion_preview_button.setEnabled(bool(group.get('group_id')))
         for button in (self.completion_regenerate_button, self.footer_regenerate_button,
@@ -1192,10 +1269,20 @@ class EcommercePage(QWidget):
             self._refresh_right_styles()
         self._single_layout_update.schedule()
 
+    def _set_completion_title(self, text):
+        """v3.8.11 E3 统一入口：全文 tooltip + 按当前宽度 elide，字号不降级。"""
+        full = str(text or '')
+        self._completion_title_text = full
+        self.completion_title_label.setText(full)
+        self.completion_title_label.setToolTip(full)
+        self.completion_title_label._apply_elide()
+
     def _refresh_right_styles(self):
         error = self.completion_title_label.property('hasFailures')
+        # E3：字号由 QFont(FONT.subtitle) 提供，样式表只上色，避免 13px 覆盖
+        # 15px 或硬编码 HEX；颜色仍来自 palette 派生。
         self.completion_title_label.setStyleSheet(
-            'font-size: 13px; font-weight: 600; color: %s;' % (
+            'font-weight: 600; color: %s;' % (
                 materials.ecommerce_color('completion_error') if error else materials.text_color(1)))
         for label in (self.stage_label, self.summary_label):
             label.setStyleSheet('font-size: 12px; color: %s;' % materials.text_color(2))
@@ -1208,6 +1295,7 @@ class EcommercePage(QWidget):
                 ' border-radius: 8px; padding: %s;}'
                 % (materials.ecommerce_color('single_button_text'),
                    materials.ecommerce_color('single_button_border'), padding))
+        self._fit_completion_buttons()
 
     @staticmethod
     def _field(title, widget):
@@ -1493,6 +1581,7 @@ class EcommercePage(QWidget):
     def refresh_interface_scale(self):
         self.language.setMinimumWidth(px(220))
         self.language.setFixedHeight(px(40))
+        self._fit_completion_buttons()
         self._fit_single_columns()
         self._fit_model_columns()
         self._refresh_empty_icon()

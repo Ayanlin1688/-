@@ -4,11 +4,12 @@ import logging
 import os
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize, QItemSelectionModel
-from PyQt5.QtGui import QBrush, QColor, QFont, QIcon, QPainter, QPixmap
+from PyQt5.QtCore import Qt, pyqtSignal, QTimer, QSize, QRect, QItemSelectionModel
+from PyQt5.QtGui import QBrush, QColor, QFont, QFontMetrics, QIcon, QPainter, QPixmap
 from PyQt5.QtWidgets import QApplication, QAbstractItemView, QHBoxLayout, QVBoxLayout, QWidget, QHeaderView, QTableWidgetItem, QLabel, QStyle, QStyleOptionButton, QStyleOptionViewItem, QSizePolicy
 from ..responsive import CoalescedCall, WrapLayout, fit_combo_width, scrollable_body
 from ..tokens import px
+from ui import tokens as _tokens
 from qfluentwidgets import CheckBox, ComboBox, InfoBar, LineEdit, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF
 from core.background import BackgroundJobs
 from core.task_manager import STATUS_TEXT
@@ -25,7 +26,27 @@ from ..tokens import interface_scale
 from .. import materials
 
 HISTORY_DISPLAY_LIMIT = 100  # 历史页只渲染最近 N 条（页脚文案同步承诺）
-HISTORY_ROW_HEIGHT = 38      # px() 基准：与列表/表格统一的行高档
+HISTORY_ROW_HEIGHT = 40      # px() 基准：spec-v3811-visual TABLE_ROW_H（F2）
+# F1：任务名列吸收剩余宽的下限。Phase1 未给独立 token，按裁决表 F1「Stretch(≥240)」落地。
+TASK_NAME_MIN = px(240)
+
+
+def _metric(name, base):
+    """Resolve a Phase-1 metric token. The px(base) branch is only a
+    pre-landing fallback for the parallel foundation change; once the token
+    exists it is already interface-scaled and used verbatim."""
+    value = getattr(_tokens, name, None)
+    return px(base) if value is None else value
+
+
+def _font_px(name, base):
+    value = _tokens.FONT.get(name) if isinstance(getattr(_tokens, 'FONT', None), dict) else None
+    return px(base) if value is None else value
+
+
+def _radius_badge():
+    radius = getattr(_tokens, 'RADIUS', {})
+    return radius.get('badge', px(4)) if isinstance(radius, dict) else px(4)
 
 
 def _css_color(value):
@@ -52,7 +73,33 @@ class SelectionCheckBox(CheckBox):
         self.setCheckState(Qt.Unchecked if self.checkState() == Qt.Checked else Qt.Checked)
 
 
+class _TagCellHost(QWidget):
+    """状态/类型胶囊的单元格宿主。
+
+    Qt 会按 sizeHint 的高度把 setCellWidget 挂入的控件在行内再居中一次；
+    若 sizeHint 只有胶囊的 20px，实际胶囊会被压到行中心下方 10px，
+    与时间列 20px 行盒错开。这里把 sizeHint 高度钉到行高，消除二次居中。
+    """
+
+    def __init__(self, row_height, parent=None):
+        super().__init__(parent)
+        self._row_height = row_height
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        hint.setHeight(max(hint.height(), self._row_height))
+        return hint
+
+
 class HistoryItemDelegate(TableItemDelegate):
+    """F1/F2：产品列徽章 + 任务名 elide + 完成时间统一行盒的自绘委托。"""
+
+    BADGE_GLYPH_ROLE = Qt.UserRole + 11
+    BADGE_COLOR_ROLE = Qt.UserRole + 12
+    # 与 refresh_colors() 的 QTableView::item padding 同源。
+    CELL_PAD_X = px(6)
+
     def updateEditorGeometry(self, editor, option, index):
         if index.column() == 0:
             editor.setGeometry(option.rect)
@@ -63,10 +110,90 @@ class HistoryItemDelegate(TableItemDelegate):
         if index.column() != 0:
             super()._drawIndicator(painter, option, index)
 
+    @classmethod
+    def badge_rect(cls, option, index):
+        """产品列类型徽章矩形（F1 断言：徽章两两不相交）。"""
+        if index.column() != 3:
+            return QRect()
+        glyph = str(index.data(cls.BADGE_GLYPH_ROLE) or '')
+        metrics = QFontMetrics(option.font)
+        width = max(px(24), metrics.width(glyph) + 2 * _metric('BADGE_PAD_X', 8))
+        height = _metric('BADGE_H', 20)
+        return QRect(option.rect.left() + cls.CELL_PAD_X,
+                     option.rect.center().y() - height // 2,
+                     width, height)
+
+    @staticmethod
+    def time_line_rect(option):
+        """F2：完成时间统一 TABLE_CELL_LINE_H(20) 行盒，右内距 CONTENT_INSET(16)。"""
+        height = _metric('TABLE_CELL_LINE_H', 20)
+        return QRect(option.rect.left(),
+                     option.rect.center().y() - height // 2,
+                     max(1, option.rect.width() - _metric('CONTENT_INSET', 16)),
+                     height)
+
     def paint(self, painter, option, index):
         if index.column() == 0:
+            # 既有契约：仅选择列屏蔽默认焦点框，其它列保持原样。
             option = QStyleOptionViewItem(option)
             option.state &= ~QStyle.State_HasFocus
+            super().paint(painter, option, index)
+            return
+        if index.column() == 3:
+            opt = QStyleOptionViewItem(option)
+            full_text = str(index.data() or '')
+            glyph = str(index.data(self.BADGE_GLYPH_ROLE) or '')
+            color = QColor(str(index.data(self.BADGE_COLOR_ROLE) or '#8B5CF6'))
+            opt.text = ''
+            opt.icon = QIcon()
+            super().paint(painter, opt, index)
+
+            badge = self.badge_rect(opt, index)
+            painter.save()
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(color)
+            radius = _radius_badge()
+            painter.drawRoundedRect(badge, radius, radius)
+            badge_font = QFont(opt.font)
+            badge_font.setPixelSize(_font_px('micro', 11))
+            badge_font.setBold(True)
+            painter.setFont(badge_font)
+            painter.setPen(QColor('#FFFFFF'))
+            painter.drawText(badge, Qt.AlignCenter, glyph)
+
+            # 徽章 ↔ 文字 ≥BADGE_GAP(8)；item 保留全名，仅绘制时 elide。
+            text_x = badge.right() + _metric('BADGE_GAP', 8)
+            text_w = max(1, opt.rect.right() - text_x - self.CELL_PAD_X)
+            elided = QFontMetrics(badge_font).elidedText(full_text, Qt.ElideRight, text_w)
+            painter.setPen(QColor(materials.palette()['text1']))
+            painter.drawText(QRect(text_x, opt.rect.top(), text_w, opt.rect.height()),
+                             Qt.AlignLeft | Qt.AlignVCenter, elided)
+            painter.restore()
+            return
+        if index.column() == 4:
+            opt = QStyleOptionViewItem(option)
+            opt.displayAlignment = (opt.displayAlignment | Qt.AlignVCenter) if opt.displayAlignment else (
+                Qt.AlignLeft | Qt.AlignVCenter)
+            metrics = QFontMetrics(opt.font)
+            opt.text = metrics.elidedText(
+                str(index.data() or ''), Qt.ElideRight,
+                max(1, opt.rect.width() - 2 * self.CELL_PAD_X))
+            super().paint(painter, opt, index)
+            return
+        if index.column() == 8:
+            opt = QStyleOptionViewItem(option)
+            full_text = str(index.data() or '')
+            opt.text = ''
+            super().paint(painter, opt, index)
+            painter.save()
+            painter.setFont(opt.font)
+            painter.setPen(QColor(materials.palette()['text1']))
+            painter.drawText(self.time_line_rect(opt), Qt.AlignRight | Qt.AlignVCenter, full_text)
+            painter.restore()
+            return
+        option = QStyleOptionViewItem(option)
+        option.displayAlignment = (option.displayAlignment | Qt.AlignVCenter) if option.displayAlignment else Qt.AlignVCenter
         super().paint(painter, option, index)
 
 
@@ -197,6 +324,8 @@ class HistoryPage(QWidget):
         # F6：批量删除/清理缓存并入同一 WrapLayout，≥1280 单行、<1280 自动折到第二行，
         # 不隐藏任何按钮（保留测试可见性与信号契约），仅靠流式布局实现断点换行。
         self.delete_button = PushButton(FIF.DELETE, tr('批量删除（0）'))
+        self.delete_button.setObjectName('historyBatchDelete')
+        self.delete_button.setAccessibleName(tr('删除已选中的 0 项'))
         self.delete_button.clicked.connect(self._request_delete)
         self.clean_cache_button = PushButton(FIF.SYNC, tr('清理缓存'))
         self.clean_cache_button.setToolTip(tr('清理输出、参考图目录及临时目录中超过1天的缓存；保留视频和参考图片'))
@@ -289,6 +418,13 @@ class HistoryPage(QWidget):
             self._selection_scale = scale
         self.table.horizontalHeader().setMinimumSectionSize(px(44))
         self.table.verticalHeader().setDefaultSectionSize(px(HISTORY_ROW_HEIGHT))
+        # F2：缩放后同步胶囊宿主的 sizeHint，避免行高变化引发二次居中。
+        for row in range(self.table.rowCount()):
+            for column in (2, 6):
+                host = self.table.cellWidget(row, column)
+                if isinstance(host, _TagCellHost):
+                    host._row_height = px(HISTORY_ROW_HEIGHT)
+                    host.updateGeometry()
         self._column_relayout.schedule()
 
     def _fit_columns(self):
@@ -312,12 +448,21 @@ class HistoryPage(QWidget):
         avail = max(320, page_avail - px(16))
 
         base = [px(value) for value in (92, 72, 76, 120, 180, 120, 110, 166, 166, 100, 160)]
+        # F1：类型/产品/任务名最小值来自 Phase1 token；断点数值保持原样。
+        base[2] = max(base[2], _metric('COL_TYPE_MIN', 96))
+        base[3] = max(base[3], _metric('COL_PRODUCT_MIN', 120))
+        base[4] = max(base[4], TASK_NAME_MIN)
         # F6 回归修复：第 0 列（选择列）宽度由用户手调决定，resize 不得重置。
         # 对齐 F6 前 widths[0] = columnWidth(0) 语义；构造时已置 px(92) 作默认。
         base[0] = self.table.columnWidth(0)
         visible = [i for i in range(len(base)) if not self.table.isColumnHidden(i)]
-        floors = {0: px(60), 1: px(44), 2: px(44), 3: px(72), 4: px(80),
+        floors = {0: px(60), 1: px(44), 2: _metric('COL_TYPE_MIN', 96),
+                  3: _metric('COL_PRODUCT_MIN', 120), 4: TASK_NAME_MIN,
                   5: px(56), 6: px(56), 7: px(80), 8: px(80), 9: px(52), 10: px(96)}
+        # F6 无横滚优先：所有下限（含第 0 列用户宽度）相加超过可用宽时，
+        # 只放宽任务名列下限；类型/产品下限与 1280/1024 断点保持不变。
+        if sum(floors.values()) + max(0, base[0] - floors[0]) > avail:
+            floors[4] = TASK_NAME_MIN // 2
         widths = {i: base[i] for i in visible}
         # 收缩到可用宽（优先压文本/时间列，保留各列可读下限）。
         deficit = sum(widths.values()) - avail
@@ -361,18 +506,22 @@ class HistoryPage(QWidget):
         return view
 
     @staticmethod
-    def _thumbnail_icon(task):
-        """圆角类型缩略方块：让历史列表更接近设计稿的卡片行。"""
+    def _type_glyph(task):
+        """F1：类型徽章字形与颜色（delegate 自绘与缩略图共用同一来源）。"""
         if HistoryPage._is_replica(task):
-            glyph, color = '复', '#8B5CF6'
-        elif HistoryPage._is_ecommerce(task):
-            glyph, color = '电', '#F59E0B'
-        elif HistoryPage._is_manual_image(task):
-            glyph, color = '图', '#2563EB'
-        elif HistoryPage._is_manual_video(task):
-            glyph, color = '视', '#0D9488'
-        else:
-            glyph, color = '视', '#3B82F6'
+            return '复', '#8B5CF6'
+        if HistoryPage._is_ecommerce(task):
+            return '电', '#F59E0B'
+        if HistoryPage._is_manual_image(task):
+            return '图', '#2563EB'
+        if HistoryPage._is_manual_video(task):
+            return '视', '#0D9488'
+        return '视', '#3B82F6'
+
+    @staticmethod
+    def _thumbnail_icon(task):
+        """圆角类型缩略方块：保留给既有调用方，表格内已由 delegate 绘制徽章。"""
+        glyph, color = HistoryPage._type_glyph(task)
         size = 32
         pixmap = QPixmap(size, size)
         pixmap.fill(Qt.transparent)
@@ -498,7 +647,7 @@ class HistoryPage(QWidget):
                 except OSError:
                     pass
             prompt = str(record.get('prompt') or '')
-            prompt_name = str(record.get('prompt_name') or prompt[:60])
+            prompt_name = str(record.get('prompt_name') or prompt)  # F1：不预截断，靠 elide+tooltip
             raw_status = str(record.get('status') or 'pending')
             status = {
                 'pending': 'waiting', 'running': 'processing', 'succeeded': 'completed',
@@ -506,7 +655,7 @@ class HistoryPage(QWidget):
             }.get(raw_status, raw_status)
             result.append(dict(
                 kind='manual_image', local_id='image:' + local_id, manual_id=local_id,
-                product=prompt_name, prompt_name=prompt[:60], model=record.get('model_version') or record.get('model') or '',
+                product=prompt_name, prompt_name=prompt, model=record.get('model_version') or record.get('model') or '',
                 status=status, manual_status=raw_status,
                 created_at=self._iso_timestamp(record.get('created_at')),
                 finished_at=self._iso_timestamp(record.get('finished_at')) if record.get('finished_at') else '',
@@ -553,7 +702,7 @@ class HistoryPage(QWidget):
                 except OSError:
                     pass
             prompt = str(record.get('prompt') or '')
-            prompt_name = str(record.get('prompt_name') or prompt[:60])
+            prompt_name = str(record.get('prompt_name') or prompt)  # F1：不预截断，靠 elide+tooltip
             raw_status = str(record.get('status') or 'pending')
             status = {
                 'pending': 'waiting', 'running': 'processing', 'succeeded': 'completed',
@@ -561,7 +710,7 @@ class HistoryPage(QWidget):
             }.get(raw_status, raw_status)
             result.append(dict(
                 kind='manual_video', local_id='video:' + local_id, manual_id=local_id,
-                product=prompt_name, prompt_name=prompt[:60], model=record.get('model') or '',
+                product=prompt_name, prompt_name=prompt, model=record.get('model') or '',
                 status=status, manual_status=raw_status,
                 created_at=self._iso_timestamp(record.get('created_at')),
                 finished_at=self._iso_timestamp(record.get('finished_at')) if record.get('finished_at') else '',
@@ -697,7 +846,7 @@ class HistoryPage(QWidget):
                 project_id=project_id,
                 job_id=str(latest_job.get('job_id') or task_id), task_id=task_id,
                 product=str(project.get('title') or ''),
-                prompt_name=prompt[:60], model=str(project.get('model') or ''),
+                prompt_name=prompt, model=str(project.get('model') or ''),
                 status=status_map.get(raw_status, raw_status), replica_status=raw_status,
                 created_at=self._iso_timestamp(
                     latest_job.get('created_at') or project.get('created_at')),
@@ -817,6 +966,9 @@ class HistoryPage(QWidget):
                     widget.setParent(None); widget.deleteLater()
         self.table.setRowCount(0)
         self.table.setRowCount(len(self.records))
+        # F2：显式钉住每一行 TABLE_ROW_H(40)，不依赖 defaultSectionSize 的时序。
+        for row in range(self.table.rowCount()):
+            self.table.setRowHeight(row, px(HISTORY_ROW_HEIGHT))
         self._row_status = []
         for row, task in enumerate(self.records):
             status = self._status_text(task)
@@ -831,25 +983,35 @@ class HistoryPage(QWidget):
                     if column == 2:
                         bg, fg = self._type_colors(task)
                         tag.setObjectName('historyTypeTag')
+                        # F1：类型胶囊与自绘徽章同高 BADGE_H(20)。
+                        tag_height = _metric('BADGE_H', 20)
                     else:
                         bg, fg = self._tag_colors(task.get('status'))
                         tag.setObjectName('historyStatusTag')
+                        # F2：状态胶囊统一 TABLE_CELL_LINE_H(20) 行盒。
+                        tag_height = _metric('TABLE_CELL_LINE_H', 20)
                     tag.setStyleSheet(f'color:{fg}; background:{bg}; border-radius:6px; padding:2px 10px; font-size:{px(12)}px; font-weight:500;')
-                    tag.setFixedHeight(px(24))
-                    wrap = QWidget(); wrap.setAttribute(Qt.WA_TranslucentBackground, True)
-                    wrap_row = QHBoxLayout(wrap); wrap_row.setContentsMargins(0, 4, 0, 4)
+                    tag.setFixedHeight(tag_height)
+                    wrap = _TagCellHost(px(HISTORY_ROW_HEIGHT))
+                    # F2：行盒与行高同心，徽章/状态胶囊统一 TABLE_CELL_LINE_H(20)。
+                    wrap_row = QHBoxLayout(wrap); wrap_row.setContentsMargins(0, 0, 0, 0)
                     wrap_row.addWidget(tag, 0, Qt.AlignCenter)
                     self.table.setCellWidget(row, column, wrap)
                     continue
                 item = QTableWidgetItem(value)
                 if column == 3:
-                    item.setIcon(self._thumbnail_icon(task))
+                    # F1：类型徽章由 delegate 绘制在独立矩形内（不再叠在文字上）。
+                    glyph, badge_color = self._type_glyph(task)
+                    item.setData(HistoryItemDelegate.BADGE_GLYPH_ROLE, glyph)
+                    item.setData(HistoryItemDelegate.BADGE_COLOR_ROLE, badge_color)
                 if column in (3, 4, 5):
-                    item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+                    alignment = Qt.AlignLeft
                 elif column in (7, 8, 9):
-                    item.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+                    alignment = Qt.AlignRight
                 else:
-                    item.setTextAlignment(Qt.AlignCenter)
+                    alignment = Qt.AlignHCenter
+                # F2：所有单元格垂直居中。
+                item.setTextAlignment(alignment | Qt.AlignVCenter)
                 item.setToolTip(self._cell_tooltip(task, column))
                 self.table.setItem(row, column, item)
             self.table.setCellWidget(row, len(values) + 1, self._build_actions(task))
@@ -957,6 +1119,9 @@ class HistoryPage(QWidget):
     def _cell_tooltip(task, column):
         if HistoryPage._is_replica(task):
             details = []
+            if column == 4:
+                # F1：任务名 elide 后 tooltip 必须给出全名。
+                details.append(str(task.get('prompt_name') or ''))
             if task.get('ratio'):
                 details.append(tr('画幅：{value}').format(value=task['ratio']))
             if task.get('duration') not in (None, ''):
@@ -968,6 +1133,11 @@ class HistoryPage(QWidget):
             if task.get('error'):
                 details.append(str(task['error']))
             return '\n'.join(details)
+        if column == 4:
+            # F1：任务名 elide 后 tooltip=全名，不落在 error/task_id 兜底上。
+            return str(task.get('prompt_name') or task.get('product') or '')
+        if column == 3:
+            return str(task.get('product') or '')
         if column == 5:
             # F6：模型列无论类型都给出完整模型名（elide 后靠 tooltip 看全名）。
             full = task.get('model_tooltip') or task.get('model_version') or task.get('model') or ''
@@ -1118,7 +1288,9 @@ class HistoryPage(QWidget):
                 if item is not None:
                     item.setText(value)
                     if column == 3:
-                        item.setIcon(self._thumbnail_icon(task))
+                        glyph, badge_color = self._type_glyph(task)
+                        item.setData(HistoryItemDelegate.BADGE_GLYPH_ROLE, glyph)
+                        item.setData(HistoryItemDelegate.BADGE_COLOR_ROLE, badge_color)
                     item.setToolTip(self._cell_tooltip(task, column))
             action = self.table.cellWidget(row, len(values) + 1)
             if action is not None:
@@ -1291,6 +1463,8 @@ class HistoryPage(QWidget):
         count = len(self._selected_ids)
         busy = self._maintenance_busy or self._recovery_busy
         self.delete_button.setText(tr('批量删除（{count}）').format(count=count))
+        # a11y：读屏按最新计数播报（spec-v3811-ux §4.4）。
+        self.delete_button.setAccessibleName(tr('删除已选中的 {count} 项').format(count=count))
         self.delete_button.setEnabled(bool(count) and not busy)
         self.delete_button.setToolTip(tr('正在清理或核对，请等待完成') if busy else
                                      tr('请先勾选可删除的历史记录') if not count else tr('确认删除已选择的记录'))

@@ -1,9 +1,11 @@
 """Fluent setting cards backed by the application's JSON config."""
 
-from PyQt5.QtCore import Qt, QPoint, QSize, QEvent, pyqtSignal, QTime, QSignalBlocker, QTimer
+from PyQt5.QtCore import Qt, QPoint, QSize, QEvent, pyqtSignal, QTime, QSignalBlocker, QTimer, QObject
 from PyQt5.QtWidgets import QFileDialog, QFrame, QGridLayout, QHBoxLayout, QBoxLayout, QLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget, QPushButton, QSizePolicy, QStackedWidget
+from .. import tokens
 from ..responsive import CoalescedCall, ContentHeight, WrapLayout
 from ..tokens import logical_width, px
+
 from qfluentwidgets import (
     CheckBox, ComboBox, ComboBoxSettingCard, FluentIcon as FIF, LineEdit,
     OptionsConfigItem, OptionsValidator, PushButton, SettingCard,
@@ -47,6 +49,158 @@ import re
 import sys
 import time
 from urllib.parse import urlsplit
+
+# v3.8.11 H1：优先复用 Phase3 共用焦点来源过滤器；共用件尚未落地时用本文件内的
+# 最小实现兜底，保证本页单独编译/测试不中断。
+try:
+    from ui.components.ui_visual_common import FocusSourceFilter
+except ImportError:
+    FocusSourceFilter = None
+
+
+def _token(name, default):
+    """读取当前缩放后的度量值（Phase3 共用件 METRICS 已随 set_interface_scale 缩放）。"""
+    metrics = getattr(tokens, 'METRICS', None)
+    if metrics is not None and name in metrics:
+        return metrics[name]
+    return px(default)
+
+
+def _css_color(value):
+    return ('rgba(%d,%d,%d,%.3f)' % (value[0], value[1], value[2],
+            (value[3] / 255.0 if len(value) > 3 else 1.0))) if isinstance(value, (tuple, list)) else str(value)
+
+
+def _focus_stylesheet():
+    """H1：键盘 2px 主色环 / 鼠标 1px 中性边框；widget 级样式覆盖应用级 :focus 主色。"""
+    th = materials.palette()
+    keyboard = th.get('focus_keyboard') or th['accent']
+    neutral = th.get('focus_neutral') or th['border']
+    ring = max(1, _token('FOCUS_RING_W', 2))
+    border = max(1, _token('FOCUS_MOUSE_BORDER_W', 1))
+    key, mouse = _css_color(keyboard), _css_color(neutral)
+    return (
+        'ComboBox {border:%dpx solid %s;outline:none;}'
+        'ComboBox:focus {border:%dpx solid %s;outline:none;}'
+        'ComboBox[focusSource="keyboard"],ComboBox[focusSource="keyboard"]:focus '
+        '{border:%dpx solid %s;outline:none;}'
+        'ComboBox[focusSource="mouse"],ComboBox[focusSource="mouse"]:focus '
+        '{border:%dpx solid %s;outline:none;}'
+    ) % (border, mouse, border, mouse, ring, key, border, mouse)
+
+
+class _SettingsFocusSourceFilter(QObject):
+    """共用件缺失/共用件不覆盖 popup 时的本页最小焦点来源过滤器。
+
+    键盘（Tab / 方向键 / FocusIn 无鼠标上下文）→ ``focusSource='keyboard'``；
+    鼠标按下 → 0ms 清除主色环，``focusSource='mouse'``；鼠标会话持续到 popup
+    关闭（或超时无 popup），避免焦点回归瞬间把蓝边闪回来；
+    popup 关闭 → 恢复打开前记录的来源（v3.8.10 残留根因）。
+    """
+
+    _MOUSE_SESSION_MS = 300
+
+    def __init__(self, page, parent=None):
+        super().__init__(parent or page)
+        self._page = page
+        self._mouse_press_active = False
+        self._registered = set()
+        self._mouse_sessions = set()
+        self._open_sources = {}
+        self._bound_popups = set()
+
+    def register(self, widget):
+        if widget is None or widget in self._registered:
+            return widget
+        self._registered.add(widget)
+        widget.setProperty('focusSource', 'mouse')
+        widget.setAttribute(Qt.WA_MacShowFocusRect, False)
+        widget.installEventFilter(self)
+        return widget
+
+    def _clear_mouse(self):
+        self._mouse_press_active = False
+
+    def _expire_mouse(self, widget):
+        if getattr(widget, 'dropMenu', None) is None:
+            self._mouse_sessions.discard(widget)
+            self._open_sources.pop(widget, None)
+
+    def _mark(self, widget, source):
+        if widget is None or widget not in self._registered:
+            return
+        try:
+            widget.setProperty('focusSource', source)
+            # 应用级共用过滤器会在 FocusIn 追加 objectName 选择器形式的边框规则；
+            # 这里按当前来源整表重刷，避免它残留键盘主色环（属性与视觉必须同源）。
+            widget.setStyleSheet(_focus_stylesheet())
+            widget.style().unpolish(widget)
+            widget.style().polish(widget)
+            widget.update()
+        except RuntimeError:
+            pass
+
+    def _bind_popup(self, combo):
+        try:
+            menu = combo.dropMenu
+        except RuntimeError:
+            return
+        if menu is None or menu in self._bound_popups:
+            return
+        self._bound_popups.add(menu)
+        if combo not in self._open_sources:
+            before = combo.property('focusSource')
+            self._open_sources[combo] = before if before in ('keyboard', 'mouse') else 'mouse'
+        try:
+            menu.installEventFilter(self)
+            menu.closedSignal.connect(lambda c=combo: self._restore(c))
+        except (AttributeError, TypeError, RuntimeError):
+            pass
+
+    def _restore(self, combo):
+        if combo is None:
+            return
+        # 不在此清鼠标会话：popup 关闭后仍可能有一次焦点回归的 FocusIn，
+        # 让它继承 mouse；会话由 MouseButtonPress 的 300ms 兜底定时清除，
+        # 期间若真有 Tab/方向键会先清会话再写 keyboard（符合 H1 语义）。
+        source = self._open_sources.pop(combo, 'mouse')
+        self._mark(combo, source)
+
+    def eventFilter(self, watched, event):
+        event_type = event.type()
+        if event_type == QEvent.MouseButtonPress:
+            if watched in self._registered:
+                # 鼠标按下即确定本次 popup 的来源为 mouse（不继承点击前残留的键盘态）。
+                self._open_sources[watched] = 'mouse'
+                self._mouse_sessions.add(watched)
+                self._mark(watched, 'mouse')
+                QTimer.singleShot(self._MOUSE_SESSION_MS, lambda w=watched: self._expire_mouse(w))
+            self._mouse_press_active = True
+            QTimer.singleShot(0, self._clear_mouse)
+            QTimer.singleShot(0, lambda w=watched: self._bind_popup(w))
+        elif event_type == QEvent.MouseButtonRelease:
+            QTimer.singleShot(0, lambda w=watched: self._bind_popup(w))
+        elif event_type in (QEvent.FocusIn, getattr(QEvent, 'FocusAboutToChange', QEvent.FocusIn)):
+            if watched in self._open_sources and getattr(watched, 'dropMenu', None) is not None:
+                # popup 展开期间焦点来回切换，一律继承打开前来源。
+                source = self._open_sources[watched]
+            else:
+                source = ('mouse' if watched in self._mouse_sessions or self._mouse_press_active
+                          else 'keyboard')
+            self._mark(watched, source)
+        elif event_type == QEvent.KeyPress and event.key() in (
+                Qt.Key_Tab, Qt.Key_Up, Qt.Key_Down, Qt.Key_Left, Qt.Key_Right):
+            self._mouse_sessions.discard(watched)
+            if getattr(watched, 'dropMenu', None) is None:
+                self._open_sources.pop(watched, None)
+            self._mark(watched, 'keyboard')
+        elif event_type == QEvent.Hide and watched in self._bound_popups:
+            self._bound_popups.discard(watched)
+            try:
+                self._restore(watched.parentWidget())
+            except RuntimeError:
+                pass
+        return False
 
 
 class ResponsiveSettingCard:
@@ -118,6 +272,32 @@ class ResponsiveSettingCard:
             self._heading.setMaximumWidth(16777215)
         self.hBoxLayout.setStretchFactor(self._heading, 0 if empty_heading else 1)
         self.hBoxLayout.setStretchFactor(self._responsive_controls, 1)
+        policy_row = getattr(self, '_policy_row', False)
+        if policy_row:
+            # H2：任务策略行固定 ROW_H；标题与控件同处一行且各自垂直居中。
+            # 窄档也保持单行 + elide，避免 56px 行高容纳不下堆叠的两行。
+            row_height = _token('ROW_H', 56)
+            self.hBoxLayout.setDirection(QBoxLayout.LeftToRight)
+            self.hBoxLayout.setContentsMargins(_token('CONTENT_INSET', 16),
+                                               tokens.SPACE['sm'],
+                                               _token('CONTENT_INSET', 16),
+                                               tokens.SPACE['sm'])
+            self.hBoxLayout.setSpacing(tokens.SPACE['sm'])
+            self.hBoxLayout.setAlignment(self._heading, Qt.AlignVCenter)
+            self.hBoxLayout.setAlignment(self._responsive_controls, Qt.AlignVCenter)
+            line_height = _token('TABLE_CELL_LINE_H', 20)
+            for text_label in (self.titleLabel, self.contentLabel):
+                if not text_label.isHidden() and text_label.minimumHeight() != line_height:
+                    text_label.setMinimumHeight(line_height)
+            if (self.height() != row_height or self.minimumHeight() != row_height
+                    or self.maximumHeight() != row_height):
+                self.setFixedHeight(row_height)
+            self.hBoxLayout.invalidate()
+            self.hBoxLayout.activate()
+            self._heading.layout().activate()
+            self.vBoxLayout.activate()
+            self._elide_card_labels()
+            return
         compact = self.width() < px(680)
         self.hBoxLayout.setDirection(QBoxLayout.TopToBottom if compact else QBoxLayout.LeftToRight)
         self.hBoxLayout.setContentsMargins(px(16), px(12), px(16), px(12))
@@ -401,6 +581,22 @@ class SettingsPage(QWidget):
     def __init__(self, config_manager, log_callback, parent=None):
         super().__init__(parent)
         self.setObjectName("settingsPage")
+        # H1：应用级共用焦点来源过滤器（缺失时用本文件兜底），只改视觉不改数据绑定。
+        self._focus_widgets = []
+        # H1：共用件构造即装到 QApplication（parent 才是 QObject 父对象）；不要
+        # 把 SettingsPage 当 app 传，也不要重复 installEventFilter 共用件。
+        FilterCls = FocusSourceFilter or _SettingsFocusSourceFilter
+        if FilterCls is _SettingsFocusSourceFilter:
+            self._focus_source_filter = FilterCls(self)
+        else:
+            self._focus_source_filter = FilterCls(parent=self)
+        # 共用件没有 register()/popup 来源恢复，combo 层由本页最小过滤器兜底。
+        self._combo_focus_filter = (self._focus_source_filter
+                                    if hasattr(self._focus_source_filter, 'register')
+                                    else _SettingsFocusSourceFilter(self))
+        if self._combo_focus_filter is not self._focus_source_filter:
+            self.installEventFilter(self._combo_focus_filter)
+        materials.register_theme_callback(self._refresh_focus_styles)
         self.config_manager = config_manager
         self.log_callback = log_callback
         ensure_builtin_relay(self.config_manager.config)
@@ -462,11 +658,13 @@ class SettingsPage(QWidget):
         self.page_stack.removeWidget(overview_area)
         self.page_stack.insertWidget(0, overview_area)
         self._build_overview(self.root)
-        self.root.setContentsMargins(px(20), px(20), px(20), px(32))
+        self.root.setContentsMargins(_token('CONTENT_INSET', 16), _token('CONTENT_INSET', 16),
+                                     _token('CONTENT_INSET', 16), px(32))
         self.root.addStretch(1)
         self.scroll = self._SettingsScrollProxy(self)
         self._rail_buttons = {}
         self.rail = self._build_rail()
+        self._apply_rail_inset()
         shell = QHBoxLayout(self)
         shell.setContentsMargins(0, 0, 0, 0)
         shell.setSpacing(0)
@@ -522,6 +720,7 @@ class SettingsPage(QWidget):
         shell = self._settings_shell_layout
         # W4.6：子导航方向由 SettingsSubNav 自管理（vertical/horizontal 可断言）。
         self.rail.set_orientation('horizontal' if target else 'vertical')
+        self._apply_rail_inset()
         shell.setDirection(QBoxLayout.TopToBottom if target else QBoxLayout.LeftToRight)
         if target:
             # 横向溢出交给滚动条，最小宽度归零，避免撑大内容页。
@@ -561,7 +760,11 @@ class SettingsPage(QWidget):
     # ------------------------------------------------------------------
     def _make_page(self, key):
         content = QWidget(); content.setObjectName('settingsContent')
-        layout = QVBoxLayout(content); layout.setContentsMargins(34, 26, 34, 42); layout.setSpacing(px(24))
+        layout = QVBoxLayout(content)
+        # G2：内容区三向内距统一 CONTENT_INSET；底部保留滚动尾距。
+        layout.setContentsMargins(_token('CONTENT_INSET', 16), _token('CONTENT_INSET', 16),
+                                  _token('CONTENT_INSET', 16), 42)
+        layout.setSpacing(px(24))
         area = ScrollArea(); area.setWidgetResizable(True); area.setFrameShape(QScrollArea.NoFrame)
         area.setWidget(content)
         try:
@@ -673,6 +876,9 @@ class SettingsPage(QWidget):
         header = PageHeader(title=tr('设置中心'),
                             caption=tr('把常用外观与任务偏好调成你喜欢的样子'))
         header.setObjectName('settingsOverviewHeader')
+        # G2：页标题统一 TITLE_ROW_H 行盒，与左栏首项共用同一顶部起点。
+        header.title_label.setMinimumHeight(_token('TITLE_ROW_H', 24))
+        header.title_label.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.page_header = header
         self.save_center_button = PushButton(tr('保存更改'), header)
         self.save_center_button.setObjectName('saveCenterButton')
@@ -901,6 +1107,19 @@ class SettingsPage(QWidget):
         key = self._label_to_key.get(label)
         if key:
             self._jump_to_group(key, self._page_buttons.get(key))
+
+    def _apply_rail_inset(self):
+        """G2：左栏首项与内容页标题同一顶部起点（SettingsSubNav 切档会重置内距）。"""
+        rail = getattr(self, 'rail', None)
+        layout = getattr(rail, '_layout', None)
+        if layout is None:
+            return
+        margins = layout.contentsMargins()
+        top = _token('CONTENT_INSET', 16)
+        if margins.top() != top:
+            layout.setContentsMargins(margins.left(), top, margins.right(), margins.bottom())
+            layout.invalidate()
+            rail.updateGeometry()
 
     def _apply_rail_style(self):
         """W4.6：容器与按钮由 SettingsSubNav 自绘并自行响应主题回调；
@@ -1394,6 +1613,29 @@ class SettingsPage(QWidget):
         except Exception:
             pass
 
+    def _install_focus_policy(self, combo):
+        """H1：统一下拉焦点语义与 focusSource 属性；不触碰任何配置路径/值。"""
+        if combo is None:
+            return combo
+        combo.setStyleSheet(_focus_stylesheet())
+        try:
+            self._combo_focus_filter.register(combo)
+        except TypeError:
+            # 共用件 API 与本地约定不一致时退回最小实现，保证断言契约不漂移。
+            self._combo_focus_filter = _SettingsFocusSourceFilter(self)
+            self.installEventFilter(self._combo_focus_filter)
+            self._combo_focus_filter.register(combo)
+        self._focus_widgets.append(combo)
+        return combo
+
+    def _refresh_focus_styles(self):
+        sheet = _focus_stylesheet()
+        for widget in getattr(self, '_focus_widgets', ()):
+            try:
+                widget.setStyleSheet(sheet)
+            except RuntimeError:
+                pass
+
     def _value(self, path):
         return self.config_manager.config[path[0]][path[1]]
 
@@ -1483,6 +1725,7 @@ class SettingsPage(QWidget):
         card = JsonComboBoxSettingCard(item, FIF.SETTING, tr(title), texts=display_texts)
         # 记录源语言选项文本：中文/英文选项（如语言 English）切回中文时不被回译。
         register_item_sources(card.comboBox, texts or choices)
+        self._install_focus_policy(card.comboBox)
         card.comboBox.setMinimumWidth(200)
         card._prepare_responsive_card()
         # Model-dependent choices are rebuilt without signals. Persist the actual
@@ -1507,6 +1750,7 @@ class SettingsPage(QWidget):
 
     def _model_combo(self, group, title, path, automatic=False):
         combo = ModelComboBox()
+        self._install_focus_policy(combo)
         combo.setMinimumWidth(0)
         combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         combo.set_models(catalog_snapshot(self.config_manager), self._value(path), automatic=automatic)
@@ -1543,8 +1787,11 @@ class SettingsPage(QWidget):
         row.addWidget(self.sync_models_button)
         group.addWidget(CustomSettingCard(tr('上游模型目录'), host, FIF.SYNC))
         diag_host = QWidget()
-        diag_row = WrapLayout(diag_host)
+        # I1/G2：诊断说明需吸收剩余宽度，QHBoxLayout 的 stretch 才会把右侧留白补齐；
+        # WrapLayout 只按 sizeHint 排布，会留下 7px 不对称尾距。
+        diag_row = QHBoxLayout(diag_host)
         diag_row.setContentsMargins(0, 0, 0, 0)
+        diag_row.setSpacing(px(10))
         self.diagnostics_hint = CaptionLabel(tr('将日志、脱敏配置与环境信息打包为 zip，便于排查问题'))
         self.diagnostics_hint.setWordWrap(True)
         self.diagnostics_button = PushButton(FIF.SAVE, tr('导出诊断包'))
@@ -1563,6 +1810,7 @@ class SettingsPage(QWidget):
         )
         for capability, title in routing_options:
             combo = ComboBox()
+            self._install_focus_policy(combo)
             combo.setMinimumWidth(200)
             combo.currentIndexChanged.connect(
                 lambda index, kind=capability, control=combo: self._routing_changed(kind, control, index))
@@ -2127,6 +2375,8 @@ class SettingsPage(QWidget):
     def _build_task(self):
         group = self._group("任务策略")
         self.task_group = group
+        # H2：策略行间距 SPACE.sm（8），与 ROW_H 同一栅格。
+        group.cardLayout.setSpacing(tokens.SPACE['sm'])
         self.auto_detect = self._switch(group, '自动识别模型', ('prompt_detection', 'enabled'))
         self.fallback_model = self._model_combo(group, '无法识别时使用', ('prompt_detection', 'fallback_model'), automatic=True)
         self.auto_detect.checkedChanged.connect(lambda *_: self.detection_changed.emit())
@@ -2158,6 +2408,12 @@ class SettingsPage(QWidget):
                                      ["跳过该任务", "仍提交为文生视频", "暂停任务"])
         self.naming = self._line(group, "下载命名规则", ("task_strategy", "naming_rule"))
         self.open_folder = self._switch(group, "下载完成自动打开", ("task_strategy", "open_folder_after_download"), FIF.FOLDER)
+        # H2：只对任务策略分组的行卡统一 ROW_H 与垂直居中；控件与配置绑定不变。
+        for index in range(group.cardLayout.count()):
+            card = group.cardLayout.itemAt(index).widget()
+            if isinstance(card, ResponsiveSettingCard):
+                card._policy_row = True
+                card._fit_responsive_card()
 
     def _build_defaults(self):
         group = self._group("默认参数")
@@ -2226,6 +2482,7 @@ class SettingsPage(QWidget):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(12)
         self.ui_scale = ComboBox()
+        self._install_focus_policy(self.ui_scale)
         for value, text in zip(SCALE_CHOICES, (tr('自动'), '100%', '110%', '125%', '130%', '140%', '150%', '160%', '175%')):
             self.ui_scale.addItem(text, userData=value)
         saved = str(self.config_manager.config.get('appearance', {}).get('ui_scale', 'auto'))
@@ -2303,7 +2560,8 @@ class SettingsPage(QWidget):
         self.license_trial_caption.setProperty('statusTone', True)
         layout.addWidget(self.license_trial_caption)
         self.root.addWidget(card)
-        self.version_caption = CaptionLabel(f'{translate_text(APP_NAME)} v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
+        # G1：品牌名只在 chrome/左栏出现一次；内容区这里只保留版本说明。
+        self.version_caption = CaptionLabel(f'v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
         self.version_caption.setWordWrap(True)
         self.version_caption.setMinimumWidth(0)
         self.version_caption.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -2576,6 +2834,7 @@ class SettingsPage(QWidget):
         check = CheckBox(tr("启用"))
         check.setChecked(enabled)
         combo = ModelComboBox() if kind == 'video' else ModelPickComboBox()
+        self._install_focus_policy(combo)
         combo.setMinimumWidth(0)
         combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         if kind == 'video':
@@ -2869,8 +3128,9 @@ class SettingsPage(QWidget):
             pass
         try:
             if hasattr(self, 'version_caption'):
+                # G1：与构造期同源，重设时也不得把应用名重新写回内容区。
                 self.version_caption.setText(
-                    f'{translate_text(APP_NAME)} v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
+                    f'v{APP_VERSION} · ' + tr('多模型并发、产品批处理、定时执行与GitHub同步'))
         except Exception:
             pass
         try:

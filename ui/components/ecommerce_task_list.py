@@ -30,11 +30,36 @@ from qfluentwidgets import (
 
 from core.i18n import tr
 from .. import materials
+from .. import tokens as _tokens
 from ..responsive import WrapLayout
 from ..tokens import logical_width, px
 from . import image_async
 from .empty_state import EmptyStateWidget
 from .studio_dialog import StudioDialog, safe_delete_dialog
+
+try:
+    # v3.8.11 D2：fe-foundation 共用件（浅底 + 左侧 2px 主色条 + 断言属性）。
+    from .ui_visual_common import apply_selected_row
+except Exception:
+    apply_selected_row = None
+
+# v3.8.11 D1/D2 度量：tokens.METRICS 与 tokens.SPACE 已随 set_interface_scale
+# 原地缩放，此处取运行期值，禁止再套 px()（否则 1.5 倍会变成 2.25 倍）。
+_V3811_FALLBACKS = {
+    'CONTENT_INSET': 16, 'CONTROL_H': 32, 'TOOLBAR_H': 40, 'SELECT_BAR_W': 2,
+}
+
+
+def _metric(name):
+    metrics = getattr(_tokens, 'METRICS', None)
+    value = metrics.get(name) if metrics is not None else None
+    if value is None:
+        value = getattr(_tokens, name, _V3811_FALLBACKS[name])
+    return value
+
+
+def _space(name):
+    return _tokens.SPACE[name]
 
 MAX_GROUPS = 50
 RESUMABLE_STATUSES = frozenset(('partial', 'failed', 'analyzing', 'generating'))
@@ -63,6 +88,29 @@ def _rgba(color, alpha):
     """把主题色转成 rgba() 样式串（alpha 0-255）。"""
     value = color if isinstance(color, QColor) else QColor(color)
     return 'rgba(%d,%d,%d,%d)' % (value.red(), value.green(), value.blue(), alpha)
+
+
+def _rgb(component):
+    if isinstance(component, (tuple, list)):
+        return tuple(int(value) for value in component[:3])
+    value = QColor(component)
+    return (value.red(), value.green(), value.blue())
+
+
+def _selected_fill():
+    """v3.8.11 D2：surface_selected 浅底（8–12% alpha），禁止整行高饱和蓝。"""
+    value = materials.palette().get('surface_selected')
+    if value is None:
+        # 兜底同源 accent：dark 32/255≈12.5%，light 20/255≈8%。
+        rgb = _rgb(materials.palette()['accent'])
+        return QColor(*rgb, 32 if not materials.is_light() else 20)
+    if isinstance(value, QColor):
+        return QColor(value)
+    if isinstance(value, (tuple, list)) and len(value) >= 4:
+        return QColor(*value)
+    color = QColor(value)
+    color.setAlpha(20 if materials.is_light() else 32)
+    return color
 
 
 def _image(key):
@@ -621,7 +669,14 @@ class EcommerceTaskCard(CardWidget):
         if selected == self._selected:
             return
         self._selected = selected
-        self.setProperty('selected', selected)
+        # D2：用共用件叠加 surface_selected 浅底 + 左侧 2px 主色条，
+        # 并暴露 selected/selectionBarWidth/v3811SelectionBar 断言契约。
+        if apply_selected_row is not None:
+            apply_selected_row(self, selected)
+        else:
+            self.setProperty('selected', selected)
+            self.style().unpolish(self)
+            self.style().polish(self)
         self.checkbox.blockSignals(True)
         self.checkbox.setChecked(selected)
         self.checkbox.blockSignals(False)
@@ -710,9 +765,9 @@ class EcommerceTaskCard(CardWidget):
             path.addRoundedRect(rect, radius, radius)
             accent = QColor(*materials.accent_rgb())
             if self._selected:
-                fill = QColor(accent)
-                fill.setAlpha(20)
-                border = accent
+                # D2：浅底 + 中性描边；强调色只出现在左侧 2px 条与复选框。
+                fill = _selected_fill()
+                border = materials.surface_border(0)
             elif self._active:
                 fill = QColor(accent)
                 fill.setAlpha(12)
@@ -721,7 +776,7 @@ class EcommerceTaskCard(CardWidget):
                 level = 2 if self._hover else (1 if self.index % 2 else 0)
                 fill = materials.surface_fill(level)
                 border = materials.surface_border(1 if self._hover else 0)
-            if materials.is_light():
+            if materials.is_light() and not self._selected:
                 fill = QColor(fill)
                 fill.setAlpha(max(fill.alpha(), 210))
             painter.fillPath(path, fill)
@@ -733,6 +788,8 @@ class EcommerceTaskCard(CardWidget):
 
     def refresh_colors(self):
         colors = materials.palette()
+        # D2 左条与浅底由 apply_selected_row 的共用件自行注册主题回调并重刷，
+        # 此处不再重设宿主 stylesheet，避免覆盖共用件的基准样式。
         for label in (self.time_label, self.counts_label):
             label.setStyleSheet('color:%s; background:transparent;' % colors['text2'])
         self.name_label.setStyleSheet('color:%s; background:transparent;' % colors['text1'])
@@ -998,6 +1055,34 @@ class EcommerceTaskList(QWidget):
             header.addWidget(button)
         root.addLayout(header)
 
+        # v3.8.11 D1：顶部批量操作条。与底部三按钮共享同一个 _selected 集合、
+        # 同一组槽函数与同一份文案/enable 状态，仅在管理模式下出现，不随列表滚动。
+        self.top_bar = QWidget(self)
+        self.top_bar.setObjectName('ecommerceTopToolbar')
+        self.top_bar.setFixedHeight(_metric('TOOLBAR_H'))
+        top_layout = QHBoxLayout(self.top_bar)
+        top_layout.setContentsMargins(0, 0, _metric('CONTENT_INSET'), 0)
+        top_layout.setSpacing(_space('sm'))
+        self.top_select_page_button = PushButton(tr('全选本页'), self.top_bar)
+        self.top_clear_selection_button = PushButton(tr('清空'), self.top_bar)
+        self.top_delete_selected_button = PrimaryPushButton(
+            tr('删除 {count} 个').format(count=0), self.top_bar)
+        for button in (self.top_select_page_button, self.top_clear_selection_button,
+                       self.top_delete_selected_button):
+            button.setFixedHeight(_metric('CONTROL_H'))
+        self.top_select_page_button.setObjectName('ecommerceTopSelectPage')
+        self.top_clear_selection_button.setObjectName('ecommerceTopClearSelection')
+        self.top_delete_selected_button.setObjectName('ecommerceTopDeleteSelected')
+        self.top_select_page_button.clicked.connect(self._select_current_page)
+        self.top_clear_selection_button.clicked.connect(self._clear_selection)
+        self.top_delete_selected_button.clicked.connect(self._delete_selected)
+        top_layout.addStretch(1)
+        top_layout.addWidget(self.top_select_page_button)
+        top_layout.addWidget(self.top_clear_selection_button)
+        top_layout.addWidget(self.top_delete_selected_button)
+        self.top_bar.setVisible(False)
+        root.addWidget(self.top_bar)
+
         self.notice_label = _label(12, wrap=True)
         self.notice_label.setText(tr('数据库不可用，仅展示本次会话结果'))
         self.notice_label.setVisible(False)
@@ -1062,6 +1147,12 @@ class EcommerceTaskList(QWidget):
         self.clear_selection_button = PushButton(tr('清空'), self.bottom_bar)
         self.delete_selected_button = PrimaryPushButton(tr('删除 {count} 个').format(count=0),
                                                         self.bottom_bar)
+        for button in (self.select_page_button, self.clear_selection_button,
+                       self.delete_selected_button):
+            button.setFixedHeight(_metric('CONTROL_H'))
+        self.select_page_button.setObjectName('ecommerceBottomSelectPage')
+        self.clear_selection_button.setObjectName('ecommerceBottomClearSelection')
+        self.delete_selected_button.setObjectName('ecommerceBottomDeleteSelected')
         self.select_page_button.clicked.connect(self._select_current_page)
         self.clear_selection_button.clicked.connect(self._clear_selection)
         self.delete_selected_button.clicked.connect(self._delete_selected)
@@ -1074,6 +1165,7 @@ class EcommerceTaskList(QWidget):
         root.addWidget(self.bottom_bar)
 
         _style_danger_primary(self.delete_selected_button)
+        _style_danger_primary(self.top_delete_selected_button)
         self._retranslate_tabs()
         self._render()
 
@@ -1142,7 +1234,7 @@ class EcommerceTaskList(QWidget):
         self._busy = bool(busy)
         for card in self.cards.values():
             card.set_busy(self._busy)
-        self._sync_bottom_bar()
+        self._sync_toolbar()
 
     def set_manage_mode(self, enabled):
         enabled = bool(enabled)
@@ -1154,10 +1246,11 @@ class EcommerceTaskList(QWidget):
         self.manage_button.setVisible(not enabled)
         self.cancel_button.setVisible(enabled)
         self.bottom_bar.setVisible(enabled)
+        self.top_bar.setVisible(enabled)
         for card in self.cards.values():
             card.checkbox.setVisible(enabled)
             card.set_selected(card.group_id in self._selected)
-        self._sync_bottom_bar()
+        self._sync_toolbar()
         self.updateGeometry()
 
     def set_tab(self, key):
@@ -1184,7 +1277,9 @@ class EcommerceTaskList(QWidget):
         self.empty_state.refresh_colors()
         self.selected_label.setStyleSheet('color:%s; background:transparent;' % colors['text1'])
         _style_danger_primary(self.delete_selected_button)
+        _style_danger_primary(self.top_delete_selected_button)
         self.bottom_bar.update()
+        self.top_bar.update()
         self._chrome_signature = self._chrome_key()
 
     def _chrome_key(self):
@@ -1211,7 +1306,7 @@ class EcommerceTaskList(QWidget):
             for card in self.cards.values():
                 card.retranslate()
             self.subtitle_label.setText(tr('{count} 个制作任务').format(count=len(self._groups)))
-            self._sync_bottom_bar()
+            self._sync_toolbar()
         except RuntimeError:
             return
 
@@ -1318,7 +1413,7 @@ class EcommerceTaskList(QWidget):
         # 兼容别名：既有断言用 empty_label.isHidden() 判断空态显隐，标题随面板同步。
         self.empty_label.setVisible(not groups)
 
-        self._sync_bottom_bar()
+        self._sync_toolbar()
         if self._chrome_signature != self._chrome_key():
             self._refresh_chrome()
 
@@ -1391,16 +1486,38 @@ class EcommerceTaskList(QWidget):
         # 空态 label 的宽度随栅格变化，折行高度必须跟着重算（E1）。
         self._sync_empty_text_heights()
 
-    def _sync_bottom_bar(self):
+    def _sync_toolbar(self):
+        """v3.8.11 D1：顶/底三按钮同帧同步；单一 _selected 模型，无第二份状态。"""
         selected = len(self.selected_ids())
         self.selected_label.setText(
             tr('已选 {selected} / {total}').format(selected=selected,
                                                    total=self.selection_total))
-        self.delete_selected_button.setText(
-            tr('删除 {count} 个').format(count=selected))
-        self.delete_selected_button.setEnabled(not self._busy and selected > 0)
-        self.select_page_button.setEnabled(not self._busy)
-        self.clear_selection_button.setEnabled(not self._busy and selected > 0)
+        delete_text = tr('删除 {count} 个').format(count=selected)
+        clear_text = tr('清空')
+        select_text = tr('全选本页')
+        delete_enabled = not self._busy and selected > 0
+        clear_enabled = not self._busy and selected > 0
+        select_enabled = not self._busy
+        # 空选的删除按钮禁用并说明原因（禁止静默点击）。
+        delete_tip = '' if delete_enabled else tr('请先选择要删除的任务')
+        delete_accessible = tr('删除已选中的 {count} 项').format(count=selected)
+        for button in (self.delete_selected_button, self.top_delete_selected_button):
+            button.setText(delete_text)
+            button.setEnabled(delete_enabled)
+            button.setToolTip(delete_tip)
+            button.setAccessibleName(delete_accessible)
+        for button in (self.clear_selection_button, self.top_clear_selection_button):
+            button.setText(clear_text)
+            button.setEnabled(clear_enabled)
+            button.setAccessibleName(tr('清空选择'))
+        for button in (self.select_page_button, self.top_select_page_button):
+            button.setText(select_text)
+            button.setEnabled(select_enabled)
+            button.setAccessibleName(select_text)
+
+    def _sync_bottom_bar(self):
+        """兼容旧调用点；v3.8.11 起顶/底统一由 _sync_toolbar 更新。"""
+        self._sync_toolbar()
 
     # -- 内部：选择 ---------------------------------------------------
     def _set_group_selected(self, group_id, checked):
@@ -1413,7 +1530,7 @@ class EcommerceTaskList(QWidget):
         card = self.cards.get(group_id)
         if card is not None and card.selected != bool(checked):
             card.set_selected(checked)
-        self._sync_bottom_bar()
+        self._sync_toolbar()
 
     def _select_current_page(self):
         if self._busy:
@@ -1424,7 +1541,7 @@ class EcommerceTaskList(QWidget):
             card = self.cards.get(group_id)
             if card is not None:
                 card.set_selected(True)
-        self._sync_bottom_bar()
+        self._sync_toolbar()
 
     def _clear_selection(self):
         if self._busy:
@@ -1432,7 +1549,7 @@ class EcommerceTaskList(QWidget):
         self._selected.clear()
         for card in self.cards.values():
             card.set_selected(False)
-        self._sync_bottom_bar()
+        self._sync_toolbar()
 
     # -- 内部：删除 ---------------------------------------------------
     def _delete_selected(self):
@@ -1457,7 +1574,7 @@ class EcommerceTaskList(QWidget):
         for card in self.cards.values():
             if card.group_id in set(ids):
                 card.set_selected(False)
-        self._sync_bottom_bar()
+        self._sync_toolbar()
         self.delete_requested.emit(list(ids))
         return True
 

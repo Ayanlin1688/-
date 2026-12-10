@@ -16,6 +16,7 @@ from core.config_manager import ConfigManager
 from ui.main_window import MainWindow
 from ui.shell.tokens import BREAK_COLLAPSE, CONTENT_MAX
 from ui.tokens import px
+from ui.pages.history_page import HISTORY_ROW_HEIGHT  # v3.8.11 F2：行高 38→40，随实现口径同步
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from tests.test_interface_scaling import FakeScreen
 
@@ -161,12 +162,12 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
                 self.window.switchTo(self.window.workspace_page)
                 self.window.resize(width, height)
                 flush_layout(self.app, self.window)
-                self.assertEqual(page.table.verticalHeader().defaultSectionSize(), px(38))
+                self.assertEqual(page.table.verticalHeader().defaultSectionSize(), px(HISTORY_ROW_HEIGHT))
                 self.window.switchTo(page)
                 flush_layout(self.app, self.window)
                 header = page.table.horizontalHeader()
                 self.assertEqual(header.minimumSectionSize(), px(44))
-                self.assertEqual(page.table.verticalHeader().defaultSectionSize(), px(38))
+                self.assertEqual(page.table.verticalHeader().defaultSectionSize(), px(HISTORY_ROW_HEIGHT))
                 self.assertEqual(page.table.horizontalScrollBar().maximum(), 0)
                 row = next(index for index, record in enumerate(page.records)
                            if record.get('project_id') == project['id'])

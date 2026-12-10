@@ -4,17 +4,42 @@ from collections import OrderedDict
 import json
 import re
 
-from PyQt5.QtCore import Qt, QRect, QRectF, QSize, QSignalBlocker, QTimer, pyqtSignal
-from PyQt5.QtGui import QColor, QImage, QPainter, QPainterPath, QPen, QPixmap
-from PyQt5.QtWidgets import QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PyQt5.QtCore import QEvent, Qt, QRect, QRectF, QSize, QSignalBlocker, QTimer, pyqtSignal
+from PyQt5.QtGui import QColor, QIcon, QImage, QPainter, QPainterPath, QPen, QPixmap
+from PyQt5.QtWidgets import QLabel, QSizePolicy, QToolButton, QVBoxLayout, QWidget
 from qfluentwidgets import CaptionLabel, CardWidget, CheckBox, FluentIcon as FIF, PushButton, StrongBodyLabel, SwitchButton
 
 from core.api_errors import classify_connection_error, classify_http_error
 from core.i18n import tr
 from .. import materials
+from .. import tokens as _tokens
 from ..file_actions import open_local
 from ..responsive import WrapLayout
 from ..tokens import px
+
+try:
+    # v3.8.11 E1：优先复用 Phase3 共用件；未落地时用下方等价契约实现。
+    from .ui_visual_common import OverlayActionButton as _OverlayActionBase
+except Exception:
+    _OverlayActionBase = None
+
+# v3.8.11 度量：tokens.METRICS / SPACE / FONT 已随 set_interface_scale 原地缩放，
+# 这里取运行期值，禁止再套 px()。MOTION 是毫秒，不参与缩放。
+_V3811_FALLBACKS = {
+    'OVERLAY_BTN': 24, 'OVERLAY_INSET': 4, 'OVERLAY_STRIP_H': 32,
+}
+
+
+def _metric(name):
+    metrics = getattr(_tokens, 'METRICS', None)
+    value = metrics.get(name) if metrics is not None else None
+    if value is None:
+        value = getattr(_tokens, name, _V3811_FALLBACKS[name])
+    return value
+
+
+def _space(name):
+    return _tokens.SPACE[name]
 
 
 _THUMBNAIL_CACHE = OrderedDict()
@@ -54,6 +79,88 @@ def _status_text(status):
         'pending': '', 'running': '', 'succeeded': tr('成功'),
         'failed': tr('失败'), 'skipped': tr('取消'), 'cancelled': tr('取消'),
     }.get(status, '')
+
+
+def _color_of(value, fallback_alpha=255):
+    if isinstance(value, QColor):
+        return QColor(value)
+    if isinstance(value, (tuple, list)):
+        if len(value) >= 4:
+            return QColor(*value)
+        return QColor(value[0], value[1], value[2], fallback_alpha)
+    return QColor(value)
+
+
+def _lerp_color(start, end, ratio):
+    ratio = max(0.0, min(1.0, float(ratio)))
+    return QColor(*tuple(round(a + (b - a) * ratio) for a, b in zip(
+        (start.red(), start.green(), start.blue(), start.alpha()),
+        (end.red(), end.green(), end.blue(), end.alpha()))))
+
+
+def _overlay_palette():
+    """E1：overlay 背景/前景取自 palettes；未落地时用 spec 等值兜底。"""
+    colors = materials.palette()
+    light = materials.is_light()
+    bg = colors.get('overlay_button_bg') or (
+        (255, 255, 255, 140) if light else (17, 26, 49, 140))
+    bg_hover = colors.get('overlay_button_bg_hover') or (
+        (255, 255, 255, 252) if light else (17, 26, 49, 242))
+    fg = colors.get('overlay_button_fg') or colors['text2']
+    fg_hover = colors.get('overlay_button_fg_hover') or colors['text1']
+    return (_color_of(bg), _color_of(bg_hover),
+            _color_of(fg), _color_of(fg_hover))
+
+
+if _OverlayActionBase is not None:
+    # fe-foundation 的共用件已落地：直接复用，断言契约由它提供
+    # （property('overlayAlpha') / property('focusSource') / property('transitionMs')）。
+    _OverlayActionButton = _OverlayActionBase
+else:
+    # 共用件未落地时的最小等价兜底（同构造签名、同 property 契约）。
+    class _OverlayActionButton(QToolButton):
+        def __init__(self, icon=None, parent=None, accessibleName=''):
+            super().__init__(parent)
+            size = _metric('OVERLAY_BTN')
+            self.setObjectName('v3811OverlayButton')
+            self.setFixedSize(size, size)
+            self.setToolButtonStyle(Qt.ToolButtonIconOnly)
+            self.setIcon(icon if isinstance(icon, QIcon) else icon.icon())
+            self.setIconSize(QSize(max(1, size - 8), max(1, size - 8)))
+            if accessibleName:
+                self.setAccessibleName(accessibleName)
+            self._alpha = 0.55
+            self._hovered = False
+            self.setProperty('overlayAlpha', self._alpha)
+            self.setProperty('focusSource', 'mouse')
+            self.setProperty('transitionMs', _tokens.MOTION['fast'])
+            self.setMouseTracking(True)
+            self.installEventFilter(self)
+            self.refresh_colors()
+
+        def overlayAlpha(self):
+            return self._alpha
+
+        def focusSource(self):
+            return str(self.property('focusSource') or 'mouse')
+
+        def refresh_colors(self):
+            bg, bg_hover, fg, fg_hover = _overlay_palette()
+            mix = max(0.0, min(1.0, (self._alpha - 0.55) / 0.45))
+            fill = _lerp_color(bg, bg_hover, mix)
+            self.setStyleSheet(
+                '#v3811OverlayButton {background:%s; color:%s; border:0; border-radius:%dpx;}'
+                % (fill.name(), _lerp_color(fg, fg_hover, mix).name(), _space('xs')))
+
+        def eventFilter(self, obj, event):
+            if obj is self and event.type() in (QEvent.Enter, QEvent.Leave,
+                                                 QEvent.FocusIn, QEvent.FocusOut):
+                self._hovered = event.type() in (QEvent.Enter, QEvent.FocusIn)
+                keyboard = self.property('focusSource') == 'keyboard'
+                self._alpha = 1.0 if (self._hovered or keyboard) else 0.55
+                self.setProperty('overlayAlpha', self._alpha)
+                self.refresh_colors()
+            return super().eventFilter(obj, event)
 
 
 class _Thumbnail(QLabel):
@@ -105,6 +212,24 @@ class _Thumbnail(QLabel):
         super().mouseReleaseEvent(event)
 
 
+class _ActionStrip(QWidget):
+    """E1 动作条：只覆盖右上角按钮区，透传鼠标，不参与命中测试。"""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName('ecommerceOverlayActionStrip')
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.hide()
+
+    def refresh_colors(self):
+        fill = materials.surface_fill()
+        self.setStyleSheet(
+            '#ecommerceOverlayActionStrip {background:%s; border:0;'
+            ' border-top-left-radius:%dpx; border-top-right-radius:%dpx;}'
+            % (fill.name(), px(8), px(8)))
+
+
 class EcommerceResultCard(CardWidget):
     regenerate_requested = pyqtSignal(object)
     selection_changed = pyqtSignal()
@@ -141,23 +266,27 @@ class EcommerceResultCard(CardWidget):
         self.thumbnail.clicked.connect(self._request_preview)
         self.thumbnail.render_requested.connect(self._render_thumbnail)
         self.thumbnail.setParent(self)
+        # E1：视觉动作条（透传鼠标），使按钮不直接压在图像像素上。
+        self.action_strip = _ActionStrip(self)
+        self.action_strip.refresh_colors()
         self.size_label = self._label()
         self.error_label = self._label()
         self.warning_label = self._label()
         self.size_label.setParent(self)
         self.error_label.setParent(self)
         self.warning_label.setParent(self)
-        self.regenerate_button = PushButton(FIF.SYNC, '', self)
-        self.regenerate_button.setFixedSize(px(32), px(28))
+        # v3.8.11 E1：动作按钮移入缩略图右上角 32px 动作条，默认 55% alpha。
+        self.regenerate_button = _OverlayActionButton(
+            FIF.SYNC, parent=self, accessibleName=tr('重新生成此图'))
+        self.regenerate_button.setObjectName('ecommerceOverlayRegenerate')
         self.regenerate_button.setToolTip(tr('重生成此图'))
-        self.folder_button = PushButton(FIF.FOLDER, '', self)
-        self.folder_button.setFixedSize(px(32), px(28))
-        self.folder_button.setToolTip(tr('打开所在文件夹'))
         self.regenerate_button.clicked.connect(
             lambda: self.regenerate_requested.emit(self.record['item_id']))
+        self.folder_button = _OverlayActionButton(
+            FIF.FOLDER, parent=self, accessibleName=tr('打开所在文件夹'))
+        self.folder_button.setObjectName('ecommerceOverlayFolder')
+        self.folder_button.setToolTip(tr('打开所在文件夹'))
         self.folder_button.clicked.connect(self._open_folder)
-        self.regenerate_button.setParent(self)
-        self.folder_button.setParent(self)
         self.update_record(record)
 
     @staticmethod
@@ -223,9 +352,26 @@ class EcommerceResultCard(CardWidget):
     def sizeHint(self):
         return QSize(px(110), px(110))
 
+    def image_content_rect(self):
+        """v3.8.11 E1：图像内容矩形（动作条以下），供相交/命中断言。
+
+        thumbnail widget 的几何与像素渲染沿用既有比例/裁切语义（缩放测试依赖
+        它）；动作条在 widget 坐标的 y∈[0, OVERLAY_STRIP_H)，因此有效图像内容
+        从 frame.top()+OVERLAY_STRIP_H 起。按钮 rect 只落在动作条内，与本矩形
+        不相交；命中区仍只是按钮自身，点图像中心命中 thumbnail。
+        """
+        geometry = self.thumbnail.geometry()
+        top = min(geometry.bottom(), _metric('OVERLAY_STRIP_H'))
+        return QRect(geometry.left(), top, geometry.width(),
+                     max(0, geometry.bottom() - top + 1))
+
     def _place_content(self):
         width, height = self.width(), self.height()
         bar = px(22)
+        strip = _metric('OVERLAY_STRIP_H')
+        inset = _metric('OVERLAY_INSET')
+        button_size = _metric('OVERLAY_BTN')
+        gap = _space('xs')
         self.thumbnail.setGeometry(2, 2, max(1, width - 4), max(1, height - 4))
         self.badge_label.hide()
         # U7-c 徽章统一 20 高：宽度按文字自适应，最小 20（改前为 34×22 定尺）
@@ -237,13 +383,21 @@ class EcommerceResultCard(CardWidget):
         self.status_label.setAlignment(Qt.AlignCenter)
         self.size_label.setGeometry(px(4), max(0, height - bar * 2), max(1, width - px(8)), bar)
         self.size_label.hide()
-        self.select_checkbox.setGeometry(max(0, width - px(32)), px(3), px(28), px(28))
-        for index, button in enumerate((self.regenerate_button, self.folder_button)):
-            # U8：热区 ≥28（原 26×24 只在 hover 时可见，探针覆盖不到）。
-            # 58 = 28 + 2 + 28，与下方 move 偏移正好吻合，布局无需改动。
-            button.setFixedSize(px(28), px(28))
-            button.move(max(0, width - px(58) + index * px(28)), px(28))
-            button.setVisible(self._hover)
+        # 失败复选框留在动作条左端，与右侧两个动作按钮互斥不相交。
+        self.select_checkbox.setGeometry(inset, inset, px(28), px(28))
+        # E1：动作按钮固定在右上角 32px 动作条内，距框右/上 OVERLAY_INSET。
+        # 默认 55% alpha 常驻可见（hover/键盘焦点升到 1.0），命中区仅按钮自身。
+        for button in (self.regenerate_button, self.folder_button):
+            button.setFixedSize(button_size, button_size)
+        self.folder_button.move(max(0, width - inset - button_size), inset)
+        self.regenerate_button.move(max(0, width - inset - 2 * button_size - gap), inset)
+        strip_left = max(self.select_checkbox.geometry().right() + 1,
+                         self.regenerate_button.x() - inset)
+        self.action_strip.setGeometry(strip_left, 0, max(0, width - strip_left), strip)
+        self.action_strip.setVisible(True)
+        for button in (self.regenerate_button, self.folder_button):
+            button.setVisible(True)
+            button.raise_()
         for index, label in enumerate((self.error_label, self.warning_label)):
             label.setGeometry(px(4), px(30 + index * 25), max(1, width - px(8)), px(24))
             label.hide()
@@ -441,6 +595,9 @@ class EcommerceResultCard(CardWidget):
 
     def refresh_colors(self):
         colors = materials.palette()
+        self.action_strip.refresh_colors()
+        self.regenerate_button.refresh_colors()
+        self.folder_button.refresh_colors()
         status = self.record.get('status')
         status_color = colors['success'] if status == 'succeeded' else (
             colors['error'] if status == 'failed' else colors['accent'])
@@ -500,6 +657,9 @@ class EcommerceResultPanel(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(px(12))
         self.title_label = StrongBodyLabel(tr('结果'))
+        # v3.8.11 E3：状态标题 FONT.subtitle + elide + tooltip 全文。
+        self._apply_status_title_font()
+        self.title_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         layout.addWidget(self.title_label)
         self.regenerate_failed_button = PushButton(tr('重生成失败项'))
         self.regenerate_failed_button.setEnabled(False)
@@ -515,13 +675,21 @@ class EcommerceResultPanel(QWidget):
         self.adaptive_switch.setOffText('')
         self.adaptive_switch.setChecked(self._adaptive)
         self.adaptive_switch.checkedChanged.connect(self.set_adaptive)
-        actions = WrapLayout(spacing=px(12))
-        actions.addWidget(self.adaptive_label)
-        actions.addWidget(self.adaptive_switch)
-        actions.addWidget(self.select_all_checkbox)
-        actions.addWidget(self.regenerate_selected_button)
-        actions.addWidget(self.regenerate_failed_button)
-        layout.addLayout(actions)
+        # v3.8.11 E2：语义分组拆两行——选择/重生一行、显示偏好一行，
+        # 行间 SPACE.lg=16，两控件矩形不相交且都不删除。
+        selection_row = WrapLayout(spacing=_space('md'))
+        selection_row.addWidget(self.select_all_checkbox)
+        selection_row.addWidget(self.regenerate_selected_button)
+        selection_row.addWidget(self.regenerate_failed_button)
+        preference_row = WrapLayout(spacing=_space('md'))
+        preference_row.addWidget(self.adaptive_label)
+        preference_row.addWidget(self.adaptive_switch)
+        rows = QVBoxLayout()
+        rows.setContentsMargins(0, 0, 0, 0)
+        rows.setSpacing(_space('lg'))
+        rows.addLayout(selection_row)
+        rows.addLayout(preference_row)
+        layout.addLayout(rows)
         self.grid = _ResultGrid(spacing=px(12), card_width=90, max_columns=12)
         layout.addLayout(self.grid)
         self._refresh_selection()
@@ -622,6 +790,35 @@ class EcommerceResultPanel(QWidget):
         self.regenerate_failed_button.setEnabled(
             not self._busy and bool(failed))
 
+    def _apply_status_title_font(self):
+        """每次按运行期 FONT.subtitle 重贴字体；全局字体状态可能被其它页面改写。"""
+        font = self.title_label.font()
+        font.setPixelSize(_tokens.FONT['subtitle'])
+        self.title_label.setFont(font)
+
+    def set_status_title(self, text):
+        """v3.8.11 E3 可复用接口：状态标题 FONT.subtitle + elide + tooltip 全文。
+
+        真实「部分完成（成功 10 / 共 11 张）」标题与「重新生成 / 打开文件夹」
+        按钮由 ui/pages/ecommerce_page.py 的 completion_bar 持有；本方法供页面
+        接线时直接调用，不改动本文件所有权之外的控件。
+        """
+        text = str(text or '')
+        self._status_title = text
+        self._apply_status_title_font()
+        self.title_label.setToolTip(text)
+        self.title_label.setText(text)
+        QTimer.singleShot(0, self._elide_status_title)
+
+    def _elide_status_title(self):
+        text = getattr(self, '_status_title', '')
+        if not text or not self.title_label.isVisible():
+            return
+        width = max(1, self.title_label.width())
+        elided = self.title_label.fontMetrics().elidedText(text, Qt.ElideRight, width)
+        if self.title_label.text() != elided:
+            self.title_label.setText(elided)
+
     def refresh_colors(self):
         self.title_label.setStyleSheet('color: %s;' % materials.palette()['text1'])
         for card in self.cards.values():
@@ -629,7 +826,9 @@ class EcommerceResultPanel(QWidget):
 
     def retranslate_ui(self):
         """语言切换：重翻标题/工具栏并按当前语言重绘卡片文案（幂等）。"""
-        self.title_label.setText(tr('结果'))
+        self._apply_status_title_font()
+        self.title_label.setText(getattr(self, '_status_title', '') or tr('结果'))
+        self.title_label.setToolTip(getattr(self, '_status_title', ''))
         self.regenerate_failed_button.setText(tr('重生成失败项'))
         self.select_all_checkbox.setText(tr('全选失败'))
         self.adaptive_label.setText(tr('图片自适应'))

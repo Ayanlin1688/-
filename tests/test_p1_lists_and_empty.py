@@ -15,6 +15,7 @@ from core.config_manager import ConfigManager
 from core.i18n import tr
 from ui.components.empty_state import EmptyStateWidget
 from ui.tokens import px
+from ui.pages.history_page import HISTORY_ROW_HEIGHT  # v3.8.11 F2：行高 38→40
 
 
 class P1ListAndEmptyTests(unittest.TestCase):
@@ -49,8 +50,8 @@ class P1ListAndEmptyTests(unittest.TestCase):
         page = self._history_page([self._record(i) for i in range(3)])
         table = page.table
         self.assertTrue(table.alternatingRowColors())
-        self.assertEqual(table.verticalHeader().defaultSectionSize(), px(38))
-        self.assertEqual(table.rowHeight(0), px(38))
+        self.assertEqual(table.verticalHeader().defaultSectionSize(), px(HISTORY_ROW_HEIGHT))
+        self.assertEqual(table.rowHeight(0), px(HISTORY_ROW_HEIGHT))
         self.assertEqual(table.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
         self.assertIn('width:%dpx' % px(6), table.styleSheet().replace(' ', ''))
         table.setCurrentCell(0, 1)
@@ -132,15 +133,50 @@ class P1ListAndEmptyTests(unittest.TestCase):
 
     # -- B: every page, settings explicitly excluded ---------------------
     def test_all_pages_have_four_piece_empty_states(self):
+        from PyQt5.QtGui import QFont
         from core.config_manager import ConfigManager
         from ui.main_window import MainWindow
+        from tests.qt_scale_support import reset_interface_scaling
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         manager = ConfigManager(Path(temp.name) / 'config.json')
         manager.load_config()
+        # MainWindow 会把 app 字体改成 9pt 并装应用级 InterfaceScaler / 套皮钩子；
+        # 不还原会污染后续 fixture 的字体度量（如 replica 参数栏换行判定）。
+        # 基线状态必须在构造 MainWindow 之前捕获。
+        font_before = QFont(self.app.font())
+        font_flag_before = getattr(self.app, '_yanlin_ui_font_initialized', None)
+        skin_filter_before = getattr(self.app, '_studioSkinFilter', None)
         window = MainWindow(manager, network_time=False)
-        self.addCleanup(window.close)
-        self.addCleanup(window.deleteLater)
+
+        def _restore_window_state():
+            window.close()
+            window.deleteLater()
+            from PyQt5.QtCore import QEvent
+            QApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+            reset_interface_scaling(self.app)
+            self.app.setFont(font_before)
+            # 套皮/缩放的 Show 钩子可能延迟重贴 app 字体，processEvents 后再钉一次。
+            self.app.processEvents()
+            self.app.setFont(font_before)
+            if font_flag_before is None:
+                try:
+                    delattr(self.app, '_yanlin_ui_font_initialized')
+                except AttributeError:
+                    pass
+            else:
+                self.app._yanlin_ui_font_initialized = font_flag_before
+            skin_filter_after = getattr(self.app, '_studioSkinFilter', None)
+            if skin_filter_after is not skin_filter_before:
+                if skin_filter_after is not None:
+                    self.app.removeEventFilter(skin_filter_after)
+                if skin_filter_before is None:
+                    try:
+                        delattr(self.app, '_studioSkinFilter')
+                    except AttributeError:
+                        pass
+
+        self.addCleanup(_restore_window_state)
         window.show()
         QTest.qWait(200)
 
