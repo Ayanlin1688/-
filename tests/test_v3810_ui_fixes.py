@@ -18,7 +18,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from PyQt5.QtCore import Qt, QTimer
+from PyQt5.QtCore import Qt, QTimer, QPoint
 from PyQt5.QtGui import QImage
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QGraphicsOpacityEffect, QSizePolicy
@@ -166,32 +166,48 @@ class D2SystemDpiTests(unittest.TestCase):
         self.assertEqual(got, 144)
 
     def test_display_text_format(self):
-        """文案『系统 DPI 144（150%）× 界面缩放 100% = 总比例 150%』。"""
+        """最终文案『当前总比例 150%（系统 DPI 144 · 150% × 自动补偿 100%）』。"""
         factors = {'dpi': 1.5, 'system_dpi': 144, 'z': 1.0, 'total': 1.5}
         cfg = ConfigManager()
         page = SettingsPage(cfg, lambda *a: None)
         try:
             page.update_interface_scale_status(factors)
             text = page.ui_scale_status.text()
-            self.assertIn('144', text)
+            self.assertIn('当前总比例 150%', text)
+            self.assertIn('系统 DPI 144', text)
             self.assertIn('150%', text)
-            self.assertIn('界面缩放 100%', text)
+            self.assertIn('自动补偿 100%', text)
+            # D7 说明文案在 tooltip，不宣称固定 100%。
+            self.assertIn('按屏幕分辨率再补偿', page.ui_scale_status.toolTip())
         finally:
             page.deleteLater()
 
-    def test_display_matches_four_dpi_steps(self):
-        """mock 96/120/144/168 四档：显示数值与百分比一致（误差 0）。"""
+    def test_display_total_equals_system_times_auto_within_half_percent(self):
+        """mock 96/120/144/168：系统DPI数值=注入API值；总比例=系统倍率×auto补偿，误差≤0.5%。"""
+        import re
         cfg = ConfigManager()
         page = SettingsPage(cfg, lambda *a: None)
         try:
-            for dpi, pct in ((96, 100), (120, 125), (144, 150), (168, 175)):
-                with self.subTest(dpi=dpi, pct=pct):
-                    factors = {'dpi': dpi / 96.0, 'system_dpi': dpi,
-                               'z': 1.0, 'total': dpi / 96.0}
+            # z 取真机 2560×1600 各档 auto 公式原样输出（122/109/100/100），原样显示不取整成 100。
+            cases = ((96, 1.2172), (120, 1.0887), (144, 1.0), (168, 1.0))
+            for dpi, z in cases:
+                with self.subTest(dpi=dpi, z=z):
+                    factors = {'dpi': dpi / 96.0, 'system_dpi': dpi, 'z': z,
+                               'total': (dpi / 96.0) * z}
                     page.update_interface_scale_status(factors)
                     text = page.ui_scale_status.text()
-                    self.assertIn(f'系统 DPI {dpi}', text)
-                    self.assertIn(f'{pct}%', text)
+                    m = re.search(r'当前总比例 (\d+)%.*系统 DPI (\d+) · (\d+%) × 自动补偿 (\d+%)', text)
+                    self.assertIsNotNone(m, f'文案无法解析: {text}')
+                    shown_total, shown_dpi, shown_ratio, shown_auto = m.groups()
+                    # ① 系统 DPI 数值与注入的 Win32 API 读取一致。
+                    self.assertEqual(int(shown_dpi), dpi)
+                    self.assertEqual(shown_ratio, f'{round(dpi / 96.0 * 100)}%')
+                    # 自动补偿原样显示（122% 不得被改成 100%）。
+                    self.assertEqual(shown_auto, f'{round(z * 100)}%')
+                    # ② 显示总比例 = 系统倍率 × 自动补偿，误差 ≤0.5%。
+                    expected_total = (dpi / 96.0) * z * 100
+                    self.assertLessEqual(abs(int(shown_total) - expected_total), 0.5,
+                                         f'{text} → 期望 {expected_total:.1f}%')
         finally:
             page.deleteLater()
 
@@ -291,6 +307,59 @@ class D4SettingsSubNavTests(unittest.TestCase):
     def test_100pct_1500x1020_all_visible(self):
         settings = self._prepare_horizontal(1500, 1020)
         self._assert_all_labels_visible_and_reachable(settings)
+
+    def test_click_partially_visible_last_label_hits_its_page(self):
+        """1200×800：被遮挡标签只要露出可见部分，点击该部分须命中对应页（不许看得见点不动）。"""
+        settings = self._prepare_horizontal(1200, 800)
+        from tests.qt_scale_support import flush_layout
+        rail = settings.rail
+        scroll = settings.rail_scroll
+        bar = scroll.horizontalScrollBar()
+        buttons = list(rail.buttons().values())
+        last = buttons[-1]
+        self.assertEqual(last.text(), '定时执行')
+
+        # 构造窄 viewport 触发溢出，滚动到末项「部分可见」（滚到底再回退 30px）。
+        scroll.setFixedWidth(600)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        flush_layout(self.app, settings)
+        app = self.app
+        app.processEvents()
+        QTest.qWait(20)
+        app.processEvents()
+        self.assertGreater(bar.maximum(), 0)
+        bar.setValue(max(0, bar.maximum() - 30))
+        app.processEvents()
+        QTest.qWait(20)
+        app.processEvents()
+
+        viewport = scroll.viewport()
+        lp = last.mapTo(viewport, last.rect().topLeft())
+        # 末项在 viewport 中的可见交集（左端裁切后仍露出一段）。
+        vis_left = max(0, lp.x())
+        vis_right = min(viewport.width(), lp.x() + last.width())
+        self.assertGreater(vis_right - vis_left, 4,
+                           f'末项须至少露出一段可见部分（lp.x={lp.x()} viewport={viewport.width()}）')
+        click_viewport_x = (vis_left + vis_right) // 2
+        click_viewport_y = lp.y() + last.height() // 2
+        self.assertTrue(0 <= click_viewport_x < viewport.width()
+                        and 0 <= click_viewport_y < viewport.height(),
+                        f'点击点须落在 viewport 内: {(click_viewport_x, click_viewport_y)}')
+
+        # 用全局坐标定位真实接收事件的 widget（末项按钮），再在其自身坐标系点击，
+        # 模拟用户点击「被遮后露出的可见部分」。
+        global_pos = viewport.mapToGlobal(QPoint(click_viewport_x, click_viewport_y))
+        hit = app.widgetAt(global_pos)
+        self.assertIs(hit, last, '可见部分的命中控件须为末项按钮本身')
+        local_pos = hit.mapFromGlobal(global_pos)
+
+        signals = []
+        rail.itemChecked.connect(lambda k: signals.append(k))
+        QTest.mouseClick(hit, Qt.LeftButton, pos=local_pos)
+        app.processEvents()
+        self.assertEqual(rail.checked_key(), '定时执行',
+                         '点击末项可见部分后 checked_key 应为「定时执行」')
+        self.assertIn('定时执行', signals, 'itemChecked 应携带末项 key')
 
 
 if __name__ == '__main__':

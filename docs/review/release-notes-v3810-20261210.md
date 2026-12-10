@@ -8,15 +8,16 @@
 | 项 | 前 | 后 |
 |---|---|---|
 | D1 关于对话框首开白屏 | 无框 + `WA_TranslucentBackground` 首帧未合成；库 opacity 0 起点首帧全白 | show 前 `ensurePolished()`；`_AboutDialog.showEvent` opacity effect 先归 1；show 后 `QTimer.singleShot(0, update+repaint)` 强制首帧 |
-| D2 系统 DPI 恒显 100% | `logicalDotsPerInch()`（Qt5 高 DPI 恒 96）作显示源 | `system_dpi()`：`GetDpiForWindow(hwnd)` → `physicalDotsPerInch()` → `logicalDotsPerInch()` 依次回退；文案「系统 DPI 144（150%）× 界面缩放 100% = 总比例 150%」 |
-| D4 横向标签条末项裁切 | rail Expanding + 按钮 Elide，末项「定时执行」被裁 | 按钮 Fixed 不 Elide 完整绘制；rail `minimumWidth=ΣsizeHint+spacing+margins` 撑出横向滚动范围，末项可达 |
+| D2 系统 DPI 恒显 100% | `logicalDotsPerInch()`（Qt5 高 DPI 恒 96）作显示源 | `system_dpi()`：`GetDpiForWindow(hwnd)` → `physicalDotsPerInch()` → `logicalDotsPerInch()` 依次回退；定稿文案「当前总比例 150%（系统 DPI 144 · 150% × 自动补偿 100%）」，自动补偿取现有 auto 公式原样输出（122%/109%/100% 不强制 100%），副标题加说明 |
+| D4 横向标签条末项裁切 | rail Expanding + 按钮 Elide，末项「定时执行」被裁；点击被遮部分无响应 | 按钮 Fixed 不 Elide 完整绘制；rail `minimumWidth=ΣsizeHint+spacing+margins` 撑出横向滚动范围，末项可达且可见部分可点击命中对应页 |
 
 ## 二、验收数字
 
 - **D1**：连续开关「关于」5 次，每次 `grab()` 像素方差 2461.76 > 500，5/5 PASS；代码契约断言 opacity 归 1 + QTimer 强制 repaint。
-- **D2**：mock 96/120/144/168 四档，显示「系统 DPI 96（100%）/ 120（125%）/ 144（150%）/ 168（175%）」，数值与百分比误差 0。
-- **D4**：100% 缩放 1200×800 / 1400×900 / 1500×1020 三尺寸，9 个标签全部可达、无文字裁切（`width == sizeHint`，不 Elide），末项滚到底完整可见。
-- D1/D2/D4 断言合计 10 passed / 40 subtests；G3（动效+F12+D1/D2/D4）57 passed。
+- **D2**：mock 96/120/144/168 四档，系统 DPI 数值与 Win32 API 注入值一致；显示总比例=系统倍率×自动补偿，误差 ≤0.5%；自动补偿原样显示（122%/109%/100% 不被改成 100%）。副标题含 D7 说明。
+- **D4**：100% 缩放 1200×800 / 1400×900 / 1500×1020 三尺寸，9 个标签全部可达、无文字裁切（`width == sizeHint`，不 Elide）；1200×800 下点击末项「定时执行」可见部分命中对应页（`checked_key=定时执行`、`itemChecked` 携带末项 key）。
+- D1/D2/D4 断言合计 11 passed / 40 subtests；G3（动效+F12+D1/D2/D4）58 passed。
+- **D7（本轮不改 auto 策略）**：现有公式 122%/109%/100%/100% 原样保留；策略统一（≥125% 固定 100%）立为 v4.x 独立任务，届时公式+断言+真机复验一起改。本轮仅在设置页副标题写明自动补偿口径，杜绝 109% 无法理解。
 - 前后截图：`temp/f3810_evidence/{before,after}/`（不入库）。
 
 ## 三、全量测试

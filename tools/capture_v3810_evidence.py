@@ -86,8 +86,15 @@ try:
 except ImportError:
     HAS_SYSTEM_DPI = False
 
+from ui.scaling import interface_factors
+from tests.test_interface_scaling import FakeScreen as _FakeScreen
+
+# 真机 2560×1600 物理，四档系统缩放：逻辑尺寸 = 物理 * 96 / dpi。
+# auto 补偿 z 由现有公式算出（96→122% / 120→109% / 144→100% / 168→100%），原样显示。
 for dpi, pct in ((96, 100), (120, 125), (144, 150), (168, 175)):
-    factors = {'dpi': dpi / 96.0, 'system_dpi': dpi, 'z': 1.0, 'total': dpi / 96.0}
+    lw, lh = round(2560 * 96 / dpi), round(1600 * 96 / dpi)
+    z = interface_factors(_FakeScreen(dpi, lw, lh))['z']
+    factors = {'dpi': dpi / 96.0, 'system_dpi': dpi, 'z': z, 'total': (dpi / 96.0) * z}
     page = SettingsPage(ConfigManager(), lambda *a: None)
     page.update_interface_scale_status(factors)
     text = page.ui_scale_status.text()

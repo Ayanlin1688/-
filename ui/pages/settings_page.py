@@ -2260,15 +2260,21 @@ class SettingsPage(QWidget):
             InfoBar.error(tr('界面缩放保存失败'), tr('本次已生效；请检查配置目录写入权限后重新选择'), parent=self)
 
     def update_interface_scale_status(self, factors):
-        # D2: 显示真实系统 DPI（Qt5 logicalDotsPerInch 在高 DPI 下恒为 96）。
-        # 144 DPI → 150%；界面倍率与总比例仍取 factors 的 z/total。
+        # D2: 系统 DPI 走真实 API 回退（GetDpiForWindow → physical → logical）。
+        # 系统倍率 = DPI/96；「自动补偿」= 现有 auto 公式输出 z（原样显示，不取整成 100）；
+        # 总比例 = 系统倍率 × 自动补偿，四舍五入到整数百分比（误差 ≤0.5%）。
+        # 红线：不改 _auto_total / interface_factors 的补偿公式，也不显示虚假的 100%。
         dpi_value = int(factors.get('system_dpi') or round(factors['dpi'] * 96))
-        dpi_percent = round(dpi_value / 96.0 * 100)
+        dpi_ratio = dpi_value / 96.0
+        z = float(factors['z'])
+        total_ratio = dpi_ratio * z
         self.ui_scale_status.setText(
-            tr('系统 DPI {dpi}（{dpi_pct}%）× 界面缩放 {z:.0%} = 总比例 {total:.0%}').format(
-                dpi=dpi_value, dpi_pct=dpi_percent,
-                z=factors['z'], total=factors['total']))
-        self.ui_scale_status.setToolTip(tr('系统 DPI 取真实屏幕值；总比例包含系统 DPI 与界面倍率；字体与主布局立即生效'))
+            tr('当前总比例 {total:.0%}（系统 DPI {dpi} · {dpi_ratio:.0%} × 自动补偿 {z:.0%}）').format(
+                total=total_ratio, dpi=dpi_value, dpi_ratio=dpi_ratio, z=z))
+        # D7 说明：本轮只加文案、不改 auto 策略；策略变更立为 v4.x 独立任务。
+        self.ui_scale_status.setToolTip(tr(
+            '自动 = 在系统缩放基础上，按屏幕分辨率再补偿；4K 等高分辨率屏会自动放大。'
+            '总比例 = 系统倍率 × 自动补偿；字体与主布局立即生效。'))
 
     def _build_license_section(self):
         """账号与许可：状态徽标 + 详情 + 试用进度（到期进度条式视觉）。"""
