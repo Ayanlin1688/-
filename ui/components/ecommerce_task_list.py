@@ -973,9 +973,7 @@ class EcommerceTaskList(QWidget):
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(px(12))
 
-        header = QHBoxLayout()
-        header.setContentsMargins(0, 0, 0, 0)
-        header.setSpacing(px(12))
+        # F6：标题独占一行；操作按钮放进 WrapLayout，≥1280 单行、窄屏自动折行不越界。
         titles = QVBoxLayout()
         titles.setContentsMargins(0, 0, 0, 0)
         titles.setSpacing(px(2))
@@ -983,7 +981,8 @@ class EcommerceTaskList(QWidget):
         self.subtitle_label = _label(13)
         titles.addWidget(self.title_label)
         titles.addWidget(self.subtitle_label)
-        header.addLayout(titles, 1)
+        root.addLayout(titles)
+        header = WrapLayout(spacing=px(12))
         self.manage_button = PushButton(tr('管理'), self)
         self.cancel_button = PushButton(tr('取消'), self)
         self.batch_create_button = PushButton(tr('批量制作'), self)
@@ -996,7 +995,7 @@ class EcommerceTaskList(QWidget):
         for button in (self.manage_button, self.cancel_button, self.batch_create_button,
                        self.new_create_button):
             button.setFixedHeight(px(36))
-            header.addWidget(button, 0, Qt.AlignVCenter)
+            header.addWidget(button)
         root.addLayout(header)
 
         self.notice_label = _label(12, wrap=True)
@@ -1004,16 +1003,14 @@ class EcommerceTaskList(QWidget):
         self.notice_label.setVisible(False)
         root.addWidget(self.notice_label)
 
-        tabs = QHBoxLayout()
-        tabs.setContentsMargins(0, 0, 0, 0)
-        tabs.setSpacing(px(12))
+        # F6：页签改 WrapLayout，窄屏自动换行，禁止裁切（最后一项始终可达）。
+        tabs = WrapLayout(spacing=px(12))
         self.tab_buttons = OrderedDict()
         for key in TAB_KEYS:
             tab = _TabButton(key, self)
             tab.clicked.connect(self.set_tab)
             self.tab_buttons[key] = tab
             tabs.addWidget(tab)
-        tabs.addStretch(1)
         root.addLayout(tabs)
 
         self.rows_host = QWidget(self)
