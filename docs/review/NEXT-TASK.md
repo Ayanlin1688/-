@@ -29,3 +29,9 @@ FAIL RADIUS.badge=4        实测 {'badge': None}
 
 仅剩 `RADIUS['badge'] = 4`（徽章专用圆角）未加。自查命令：
 `python -X utf8 ..\temp\check_tokens_3811.py`（放在仓库根的 temp/ 下）
+
+## ✅ 即时核对更新（01:31）
+
+`RADIUS['badge']=4` 已存在（此前判 FAIL 是审阅脚本读错位置，已修正）。
+token 层现在 **6 PASS / 0 FAIL**：21 个度量 token 正确并随 METRICS 缩放、11 个颜色明暗齐备、RADIUS.badge=4。
+可继续 Phase3 的页面改造。
