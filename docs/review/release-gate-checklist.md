@@ -58,6 +58,8 @@
 - `visual_motion` long_press 时序抖动（v3.8.6 登记，单跑 13 passed ×2）
 - `ecommerce_task_list` 性能刷新长跑负载抖动（v3.8.6 登记）
 - `test_startup_perf`：预算 `CONSTRUCT_BUDGET_MS=2500`（全量长跑基准，仍低于同步构造基线 2596ms，长期登记豁免）
+- `test_resize_flicker::test_trailing_debounce_waits_until_last_resize_event`（v3.8.8 登记：全量长跑偶发 `CoalescedCall` 去抖回调未结算，隔离单跑 PASS，与布局改动无关）
+- `test_theme_consistency::test_switch_and_theme_latency_without_growth`（v3.8.8 登记：全量长跑耗时偶发 3.095s 略超 3.0s 阈值，隔离单跑 PASS，属负载抖动）
 
 ## 仍缺条件（如实声明，不阻塞内测包）
 

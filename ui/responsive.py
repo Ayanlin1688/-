@@ -83,7 +83,7 @@ def form_column_width(available_logical, two_column=False):
 
 def apply_form_content_grid(scroll_area, content_widget, available_logical,
                             two_column=False):
-    """图片生成 / 视频创作的表单列：单列 840 居中，双栏沿用 1120 栅格。
+    """图片生成 / 视频制作的表单列：单列 840 居中，双栏沿用 1120 栅格。
 
     双栏档（视口 ≥BREAK_CONTENT_STACK）需要让左侧表单与右侧预览同时得到
     足够宽度，因此沿用 ``apply_content_grid`` 的口径；其余档位一律收窄到

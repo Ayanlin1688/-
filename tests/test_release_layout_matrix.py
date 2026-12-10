@@ -27,7 +27,7 @@ from ui.components.image_upload_grid import ImageUploadGrid
 from ui.fonts import resolve_font_families
 from ui.scaling import apply_interface_scale
 from ui.theme import apply_ui_mode
-from ui.tokens import px
+from ui.tokens import logical_width, px
 
 SIZES = ((1366, 768), (1280, 800), (1600, 900), (1920, 1080), (1024, 768), (1024, 700))
 SCALES = ('1.0', '1.25', '1.5', '1.75')
@@ -73,8 +73,15 @@ class ReleaseLayoutMatrixTests(unittest.TestCase):
                                 if kind == 'image' and scroll.viewport().width() >= px(1280):
                                     self.assertEqual(right.width(), px(480))
                                 elif kind == 'video' and scroll.viewport().width() >= px(1280):
-                                    self.assertEqual(left.width(), px(372))
-                                    self.assertGreaterEqual(right.width(), px(640))
+                                    # v3.8.8 F9：创作页三档 —— ≥1360 宽档左表单 560、
+                                    # 1280–1360 中档左 320；右列随左列自适应收窄。
+                                    # 旧契约「1280 档恒 372」已随 F9 需求变更作废。
+                                    vp_logical = logical_width(scroll.viewport().width())
+                                    if vp_logical >= 1360:
+                                        self.assertEqual(left.width(), px(560))
+                                    else:
+                                        self.assertEqual(left.width(), px(320))
+                                    self.assertGreaterEqual(left.width() + right.width(), px(960))
                             stacked = scroll.viewport().width() < px(1280)
                             if stacked:
                                 self.assertEqual(layout.direction(), QBoxLayout.TopToBottom)
