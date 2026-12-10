@@ -22,7 +22,9 @@
 
 ## 三、全量测试
 
-（G4 结果待回填：失败数、白名单/flaky 归类、`test_startup_perf`。）
+- `QT_QPA_PLATFORM=offscreen py -3.12 -X utf8 -m pytest tests -q`：**18 failed / 2304 passed / 1 skipped / 5584 subtests passed**（3810.99s，约 63.5 分钟）。
+- 18 条失败全部 ⊆ 14 条白名单 + 已记录 flaky，逐条定性无白名单外真回归；`test_startup_perf` 未进入失败列表（通过）。
+- 本领域仅为 D1/D2/D4 表现层修复，未触及白名单/flaky 用例所属模块；失败均为长跑负载/顺序抖动与历史遗留基线项。
 
 ## 四、产物
 
