@@ -242,3 +242,22 @@ Start-Sleep -Seconds 3
 | 断点数值 | 1199/1200 窗口宽度 | 报的是**逻辑像素**；150% 缩放下 1200 逻辑 ≈ 1800 物理。用物理宽度测会误判为"未展开" |
 
 新增实测缺陷（已转产品工单）：关于对话框首开白屏、设置里「系统 DPI」恒显 100%、125% 档设置子导航末项被裁。
+---
+
+## 12. 补充：仓库已转公开（2026-12-10）
+
+> 第 2 步里"仓库私有、直链 404"的说明**已作废**。实测：
+
+- `gh api repos/Ayanlin1688/-` → `private=false visibility=public`
+- 直链 `Invoke-WebRequest -Method Head` → **200**，`Content-Length = 75,041,385`（与本地一致）
+
+现在任意机器可直接下载：
+
+```powershell
+curl.exe -L -o "$HOME\Downloads\YanlinMatrix-Setup-3.8.9.exe" "https://github.com/Ayanlin1688/-/releases/download/v3.8.9/YanlinMatrix-Setup-3.8.9.exe"
+(Get-Item "$HOME\Downloads\YanlinMatrix-Setup-3.8.9.exe").Length
+(Get-FileHash -LiteralPath "$HOME\Downloads\YanlinMatrix-Setup-3.8.9.exe" -Algorithm SHA256).Hash.ToLower()
+```
+
+大小应为 `75041385`，SHA256 应为 `7acfe009b1e07ef639923831fec9a68409bf1af5b6bd185da1bfe495be6bfd58`。
+若该机器访问 GitHub 受限，再用第 2 步的物理传输作为回退。
