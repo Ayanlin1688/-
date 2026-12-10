@@ -28,7 +28,18 @@
 
 ## 四、产物
 
-（打包与 release 后回填 Setup + 便携 zip 的 SHA256 与 Release URL、click_sweep 数字。）
+> 均为未签名构建；SHA256 已与 `packaging/dist/update-manifest.json` 交叉核对一致。
+
+| 资产 | 大小（字节） | SHA256 |
+|---|---|---|
+| `YanlinMatrix-Setup-3.8.10.exe` | 75,045,206 | `2e32034c48c6b6a9f38bf629d0fec83fb1c2e4214fc68f14526fde3c54aea47b` |
+| `YanlinMatrix-v3.8.10-win64-portable.zip` | 104,018,153 | `bbaf5777623a7b22ebe0cc461c736bc46fde55cdcd1783d0c7485fb5e4b4b239` |
+
+- 安装器：Inno Setup 编译 46.891s，**四页不变、AppId 不变**；G6 校验 installer.iss 与 HEAD 零差异。
+- G7 产物存在性：两资产均 >50MB，PASS。
+- 本地校验：本机执行 `certutil -hashfile <文件> SHA256`，与上表比对；便携 zip 的 SHA256 与 `update-manifest.json` 完全吻合。
+- G5 click_sweep：138 控件 / FAIL 0 / 异常 0 / Qt 致命 0 / P50 15.17ms / P95 47.60ms / max 247.37ms（≤400，豁免外 0）/ **PASS**。
+- Release URL：`https://github.com/Ayanlin1688/-/releases/tag/v3.8.10`（双资产已上传，远端 digest 与本地 SHA256 逐位一致）。
 
 ## 五、发布声明
 
