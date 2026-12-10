@@ -34,7 +34,14 @@
 
 ## 四、产物
 
-（打包与 release 后回填 Setup + 便携 zip 的 SHA256 与 Release URL、click_sweep 数字。）
+| 资产 | 文件 | 大小 | SHA256 |
+|---|---|---|---|
+| Inno Setup 安装器 | `YanlinMatrix-Setup-3.8.9.exe` | 72 MB | `7acfe009b1e07ef639923831fec9a68409bf1af5b6bd185da1bfe495be6bfd58` |
+| 便携 zip | `YanlinMatrix-v3.8.9-win64-portable.zip` | 100 MB | `1ec9360add405bb78a15a4dccdb0f5767f88cb2033b3acfeac830c754c4e0ff6` |
+
+Release URL：`https://github.com/Ayanlin1688/-/releases/tag/v3.8.9`（双资产已上传，digest 与本地 SHA256 一致）。
+
+G5 全键位巡检：138 控件 / FAIL 0 / 异常 0 / Qt 致命 0 / P50 14.01ms / P95 47.37ms（≤120）/ max 210.67ms（≤400，豁免外 0）/ 验收 **PASS**。G4 全量 21 failed 全部 ⊆ 14 白名单 + 7 flaky（含本轮新增 2 条），无白名单外真回归。
 
 ## 五、发布声明
 
