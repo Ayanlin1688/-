@@ -23,7 +23,7 @@
 
 ## 三、全量测试
 
-（出包前补：pytest tests -q 结果，失败 ⊆ 14 白名单 + 已记录 flaky）
+`pytest tests -q`：**17 failed / 2284 passed / 1 skipped / 5544 subtests passed**（47:59）。失败集合 ⊆ 14 条白名单 + 已记录 flaky（ecommerce 性能长跑负载、settings heading、video duration fill），无白名单外真回归，`test_startup_perf` 通过。动效层门禁 41 passed；全键位巡检 `click_sweep.py` 138 控件 / 0 异常 / P95 52.88ms / max 212.69ms（≤400，豁免外 0 项）/ 验收 PASS。明细见 `docs/review/verdict-v387-20261210.md` §三。
 
 ## 四、产物
 
