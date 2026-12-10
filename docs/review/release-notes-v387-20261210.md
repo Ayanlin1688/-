@@ -27,7 +27,12 @@
 
 ## 四、产物
 
-（出包后补：Setup exe + 便携 zip + 双 SHA256 + release URL）
+| 资产 | 文件 | 大小 | SHA256 |
+|---|---|---|---|
+| Inno Setup 安装器 | `YanlinMatrix-Setup-3.8.7.exe` | 72 MB | `4659185092ee67390baa3d44f7e7f60d042a9e903da622f9b84ecc7b15877839` |
+| 便携 zip | `YanlinMatrix-v3.8.7-win64-portable.zip` | 100 MB | `21e2e1e13c04a033bf8d6e26e09d70e0bb169be4d2ddc8748e02223ce0e40e6f` |
+
+Release：`https://github.com/Ayanlin1688/-/releases/tag/v3.8.7`（双资产已上传，digest 与本地 SHA256 一致）。安装包四页保持许可/模式/路径/完成，AppId 未改。
 
 ## 五、发布声明
 
