@@ -373,16 +373,21 @@ class ImageGenerationPageTests(unittest.TestCase):
             self.page.resize(800, 900)
             flush_layout(self.app, self.page)
             self.assertEqual(self.page._layout_mode, 'compact')
-            self.assertEqual(direction.call_count, 2)
+            # compact 与 stacked 同为 TopToBottom：image_generation_page 已加同向判断
+            # （方向不变就不重设，避免一次稳定 resize 因折叠/自动缩放先后重排两次），
+            # 所以这里方向的真实变化次数仍是 1。
+            self.assertEqual(direction.call_count, 1)
             margins = self.page.body_content.layout().contentsMargins()
             self.assertEqual((margins.left(), margins.right()), (px(16), px(16)))
             self.assertEqual(self.page.form_card.layout().contentsMargins().left(), px(12))
             self.page.resize(760, 900)
             flush_layout(self.app, self.page)
-            self.assertEqual(direction.call_count, 2)
+            # 仍落在 compact 档且方向未变，不会再次 setDirection。
+            self.assertEqual(direction.call_count, 1)
             self.page.resize(1440, 900)
             flush_layout(self.app, self.page)
-            self.assertEqual(direction.call_count, 3)
+            # 回到 wide 才真正切回 LeftToRight，累计第二次。
+            self.assertEqual(direction.call_count, 2)
             self.assertEqual(self.page._layout_mode, 'wide')
 
     def test_interactive_resize_defers_reflow_until_drag_finishes(self):
