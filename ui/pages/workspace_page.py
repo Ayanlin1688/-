@@ -575,8 +575,9 @@ class WorkspacePage(QWidget):
             from PyQt5.QtGui import QColor
             from ..materials import is_light
             # 状态语义区分：未配置=橙色预警，未检测=灰色。
+            # C2b：#A9770F 对 #f5f7fa 只有 3.67，12px 正文需 4.5；加深到 #8A5A00 = 5.52。
             self._api_state = 'untested' if configured else 'unconfigured'
-            raw = MUTED if configured else ('#A9770F' if is_light() else '#D9A94E')
+            raw = MUTED if configured else ('#8A5A00' if is_light() else '#D9A94E')
             color = QColor(raw)
             self.api_status.setTextColor(color, color)
             self.api_dot.setTextColor(color, color)

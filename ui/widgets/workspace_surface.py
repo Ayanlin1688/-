@@ -54,7 +54,9 @@ def _apply_button_style(button, primary=False):
         padding = '0 12px'
     else:
         padding = '0'
-    text_color = '#16233B' if light else '#f5f5f5'
+    # C2c：主按钮是 accent 填充（#2563EB），正文必须反白；沿用 ink #16233B 只有
+    # 3.04，两个「开始生成 / 选择目录」实例都是这么被压暗的。
+    text_color = '#FFFFFF' if primary else ('#16233B' if light else '#f5f5f5')
     disabled_color = 'rgba(15,26,52,0.35)' if light else 'rgba(255,255,255,0.42)'
     disabled_bg = 'rgba(15,26,52,0.04)' if light else 'rgba(255,255,255,0.03)'
     disabled_border = 'rgba(15,26,52,0.08)' if light else 'rgba(255,255,255,0.06)'

@@ -2340,6 +2340,90 @@ class MainWindow(FluentWindow):
             except RuntimeError:
                 continue
 
+    def _flush_logs_for_hard_exit(self):
+        """os._exit 不跑 atexit：硬退出前把日志缓冲刷到磁盘，否则最后几行必丢。"""
+        seen = set()
+        loggers = [logging.getLogger()]
+        for value in list(logging.root.manager.loggerDict.values()):
+            if isinstance(value, logging.Logger):
+                loggers.append(value)
+        for logger in loggers:
+            for handler in list(getattr(logger, 'handlers', ())):
+                if id(handler) in seen:
+                    continue
+                seen.add(id(handler))
+                try:
+                    handler.flush()
+                except (OSError, ValueError):
+                    continue
+                stream = getattr(handler, 'stream', None)
+                fileno = getattr(stream, 'fileno', None)
+                if not callable(fileno):
+                    continue
+                try:
+                    os.fsync(fileno())
+                except (OSError, ValueError):
+                    continue
+
+    def _force_exit_log_path(self):
+        """哨兵落点：环境变量 > 开发目录 temp/dev-store > 配置目录。"""
+        override = os.getenv('YANLIN_FORCE_EXIT_LOG')
+        if override:
+            from pathlib import Path
+            return Path(override)
+        try:
+            from pathlib import Path
+            dev = Path(__file__).resolve().parents[1] / 'temp' / 'dev-store'
+            if dev.is_dir():
+                return dev / 'force-exit.log'
+        except (OSError, IndexError):
+            pass
+        try:
+            from core.config_manager import default_config_path
+            return default_config_path().parent / 'force-exit.log'
+        except Exception:
+            from pathlib import Path
+            return Path(os.getenv('TEMP', '.')) / 'force-exit.log'
+
+    def _record_force_exit(self, reason):
+        """落一条强制退出哨兵：os._exit 前的最后一步，用于统计触发频率。"""
+        try:
+            path = self._force_exit_log_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            line = '{}\tpid={}\treason={}\t{}\n'.format(
+                time.strftime('%Y-%m-%d %H:%M:%S'), os.getpid(), reason, APP_VERSION)
+            with open(path, 'a', encoding='utf-8') as stream:
+                stream.write(line)
+                stream.flush()
+                os.fsync(stream.fileno())
+        except (OSError, ValueError) as exc:
+            logging.getLogger(__name__).warning('写入强制退出哨兵失败：%s', exc)
+
+    def _force_stop_background(self):
+        """最后的强停，跑在守护线程里。
+
+        ``jobs.force_stop()`` 会 ``QThread.terminate()`` + ``wait()``：对阻塞在
+        HTTP 回包上的 FunctionWorker 做这件事会握住 GIL 死锁（T4 实测），主线程
+        一旦卡在这里，已经 armed 的 0.5s 安全阀就永远不会响。放到守护线程里，
+        主线程只等 300ms 就走，最坏情况由 os._exit 兜底。
+        """
+        try:
+            self.workspace_page.task_manager.force_stop()
+        except Exception:
+            pass
+        history = self._pages.get('history')
+        settings = self._pages.get('settings')
+        for jobs in (self.workspace_page.jobs, self.workspace_page.history_jobs,
+                     getattr(history, 'jobs', None),
+                     self.workspace_page.log_drawer.jobs, getattr(settings, 'jobs', None),
+                     self.model_catalog.jobs):
+            if jobs is None:
+                continue
+            try:
+                jobs.force_stop()
+            except Exception:
+                continue
+
     def _finish_close(self):
         if not self._background_busy():
             self._close_timer.stop()
@@ -2348,18 +2432,18 @@ class MainWindow(FluentWindow):
               and time.monotonic() >= getattr(self, '_close_deadline', float('inf'))):
             self._save_window_geometry()
             self._close_timer.stop()
-            self.workspace_page.append_log(tr('后台任务超过安全退出时限，强制退出应用'), 'error')
-            self.workspace_page.task_manager.force_stop()
-            history = self._pages.get('history')
-            settings = self._pages.get('settings')
-            for jobs in (self.workspace_page.jobs, self.workspace_page.history_jobs,
-                         getattr(history, 'jobs', None),
-                         self.workspace_page.log_drawer.jobs, getattr(settings, 'jobs', None),
-                         self.model_catalog.jobs):
-                if jobs is None:
-                    continue
-                jobs.force_stop()
-            QApplication.quit()
+            # C3：0.5s 安全阀必须在 force_stop 之前 armed —— force_stop 会 join
+            # 阻塞在 HTTP 回包上的线程，阀子放在它后面等于没装。日志 fsync 与
+            # 哨兵同理，先落盘再去做可能卡住的事。
+            self._flush_logs_for_hard_exit()
+            self._record_force_exit(tr('后台任务超过安全退出时限'))
+            logging.getLogger(__name__).warning(
+                '后台任务超过安全退出时限：已写哨兵并 armed 0.5s 安全阀，随后强制退出')
             _force_timer = threading.Timer(0.5, lambda: os._exit(0))
             _force_timer.daemon = True
             _force_timer.start()
+            self.workspace_page.append_log(tr('后台任务超过安全退出时限，强制退出应用'), 'error')
+            stopper = threading.Thread(target=self._force_stop_background, daemon=True)
+            stopper.start()
+            stopper.join(0.3)
+            QApplication.quit()

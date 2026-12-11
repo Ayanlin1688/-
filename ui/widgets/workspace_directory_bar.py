@@ -9,6 +9,20 @@ from ..responsive import WrapLayout
 from ..tokens import px
 
 
+# 匹配状态语义色：单一来源，声明与渲染必须是同一个值（C2a）。
+# 12px 粗体不是 WCAG 大字号，对 #f5f7fa 需 >= 4.5：灰 5.01 / 绿 4.63 / 琥珀 5.52。
+_MATCH_TONES = {
+    'empty': ('#626B7A', '#A9B2C0'),     # 无任务：中性灰
+    'all': ('#17804A', '#22C55E'),       # 全匹配：绿
+    'partial': ('#8A5A00', '#E5B94E'),   # 部分匹配：琥珀
+}
+
+
+def match_tone(kind, light):
+    light_tone, dark_tone = _MATCH_TONES[kind]
+    return light_tone if light else dark_tone
+
+
 class DirectoryCard(WorkspaceCard):
     """单个目录信息卡：图标方块 + 两行文字 + 下拉指示（点击整卡选择目录）。"""
 
@@ -82,7 +96,10 @@ class WorkspaceDirectoryBar(QWidget):
         match_row.setContentsMargins(0, 0, 0, 0)
         self.match_dot = Dot(8, '#22C55E')
         match_row.addWidget(self.match_dot)
-        self.match_status = label(f"{tr('已匹配')} 0/0", 12, '#22C55E', True)
+        from ..materials import is_light
+        # 初始态就是「0/0 = 无任务」，声明色必须等于首帧渲染色，否则探针读到的是
+        # 一个永远不会被绘制的绿（#22C55E 对 #f5f7fa 只有 2.12，本身也不达标）。
+        self.match_status = label(f"{tr('已匹配')} 0/0", 12, match_tone('empty', is_light()), True)
         match_row.addWidget(self.match_status)
         self.match_button = TransparentPushButton(FIF.SEARCH, tr('匹配详情'))
         # 28px 紧凑控件档：与页头 / 目录卡的 56px 行高共用同一节奏。
@@ -127,12 +144,14 @@ class WorkspaceDirectoryBar(QWidget):
         from PyQt5.QtGui import QColor
         from ..materials import is_light
         # 整行统一一种语义色：全匹配=绿、部分匹配=琥珀、无任务=灰。
+        # 三档都走 match_tone()，与 __init__ 的声明共用同一张表（C2a 覆盖链路断点）。
         if not tasks:
-            tone = '#8B93A3'
+            kind = 'empty'
         elif matched == len(tasks):
-            tone = '#1E8A4F' if is_light() else '#22C55E'
+            kind = 'all'
         else:
-            tone = '#9C6B0A' if is_light() else '#E5B94E'
+            kind = 'partial'
+        tone = match_tone(kind, is_light())
         self.match_status.setTextColor(QColor(tone), QColor(tone))
 
     def set_busy(self, busy):
