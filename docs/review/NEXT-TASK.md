@@ -97,3 +97,19 @@ python -X utf8 -c "import os;os.environ['QT_QPA_PLATFORM']='offscreen';import sy
 
 安装器版本链路已确认正确：`packaging/build_release.py:141` 用 `/DAppVersion={APP_VERSION}` 注入，
 `installer.iss:4-5` 默认 `0.0.0` 仅作兜底，产物名 `YanlinMatrix-Setup-{AppVersion}.exe` 自动跟随 —— 4.0.0 无需改安装器结构。
+
+## 📋 release notes 事实性核查（08:03，round 3）
+
+v3.8.11 的发布说明整体准确（21 项表、五类清单 0 条、43 passed、21 failed 全归类、双 SHA256 与远端一致、
+G5 click_sweep PASS、四页与 AppId 不变、未签名声明与校验方式），**一处事实过期**：
+
+| 位置 | 现写 | 实际 |
+|---|---|---|
+| 五、发布声明 · Win11 待补 | 「真机冒烟（安装/启动/四档缩放/断点/玻璃开关）尚未验证」 | **已用远端 Win11 真机（Build 26300 / DPI 144 / Console）验过**：12 项检查 PASS，含安装、启动、8 页、四档缩放 96/120/144/168、断点逻辑 1200=物理 1800、玻璃开/关；仅 VM 方案未做、虚拟 GPU 下 Mica 不可复现 |
+
+**4.0.0 的发布说明必须按实际改写**，建议措辞：
+
+> Win11 已验证（真机 Build 26300）：安装四页、启动、8 页可用、四档缩放、断点（逻辑 1200 = 物理 1800 @150%）、
+> 玻璃开关与减弱动效。未验证：虚拟机环境下的 Mica 效果；未签名导致的 SmartScreen 提示属预期。
+
+另：v3.8.11 的 release 正文如需更正，可在 4.0.0 发布时一并声明「修正 3.8.11 关于 Win11 的过期说明」，避免改历史发布。
