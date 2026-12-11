@@ -81,8 +81,10 @@ class SettingsCardLayoutTests(unittest.TestCase):
 
     def test_larger_fonts_recalculate_heading_height(self):
         cards = self.cards()
-        # Fluent's pixel-size QSS overrides setFont(); remove that rule here
-        # to exercise actual font changes rather than an unchanged QSS font.
+        # Fluent 在卡片构造期就把 'QLabel{font:14px}' 这类像素字号 polish 到 label 上，
+        # 此后 label.font() 由样式接管（pointSizeF() == -1），setFont()/setPointSizeF()
+        # 会被样式表回滚 —— 原写法 max(9, -1) + 4 正好等于 pixelSize 14，等于空操作。
+        # 因此这里按 label 级 QSS 放大字号，走真正生效的渲染路径。
         for card in cards:
             card.setStyleSheet('')
         self.root.resize(600, 600)
@@ -91,9 +93,8 @@ class SettingsCardLayoutTests(unittest.TestCase):
         heights = [card.height() for card in cards]
         for card in cards:
             for text_label in (card.titleLabel, card.contentLabel):
-                font = QFont(text_label.font())
-                font.setPointSizeF(max(9, font.pointSizeF()) + 4)
-                text_label.setFont(font)
+                size = text_label.fontMetrics().height() + 6
+                text_label.setStyleSheet(f'font-size:{size}px;')
             card.refresh_interface_scale()
         flush_layout(self.app, self.root)
         for card, before in zip(cards, heights):

@@ -30,7 +30,12 @@ _V2_DECLARATIONS = (
     '该SKILL由Work-Fisher制作，免费公开，禁止任何盗卖行为',
 )
 _V2_FORBIDDEN = '文字/UI/水印/Logo/角标/可读文字/真实UI'
-_V2_REQUIRED = '无背景音乐,仅保留环境音与人声和音效;画面禁字幕/文字/水印/Logo;禁止可读文字(指画面字幕文字,不含人声台词)'
+_V2_PICTURE_CLAUSE = '画面禁字幕/文字/水印/Logo;禁止可读文字(指画面字幕文字,不含人声台词)'
+_V2_AUDIO_SILENT = '无背景音乐,仅保留环境音与人声和音效'
+_V2_AUDIO_KEEP = '保留源配乐,仅保留环境音与人声和音效'
+_V2_REQUIRED = f'{_V2_AUDIO_SILENT};{_V2_PICTURE_CLAUSE}'
+_V2_REQUIRED_WITH_MUSIC = f'{_V2_AUDIO_KEEP};{_V2_PICTURE_CLAUSE}'
+_MUSIC_EMPTY_TOKENS = frozenset({'', 'n/a', 'na', 'none', 'null', '-', '无', '无配乐', '无背景音乐'})
 _SECTION_RE = re.compile(
     r'(?im)^\s*(subject_definitions|summary|retention_analysis|detailed_description|overall_soundscape|non_diegetic_music)\s*:\s*'
 )
@@ -176,6 +181,16 @@ def _clean_h3_shot(value: str) -> str:
     return '\n'.join(lines)
 
 
+def _has_source_music(value: str) -> bool:
+    """Return True when ``non_diegetic_music`` describes real score, not a placeholder."""
+    return value.strip().strip('.').strip().lower() not in _MUSIC_EMPTY_TOKENS
+
+
+def _v2_required_clause(music: str) -> str:
+    """Pick the audio half of 【强制声明】 so it never contradicts the score section."""
+    return _V2_REQUIRED_WITH_MUSIC if _has_source_music(music) else _V2_REQUIRED
+
+
 def h3_to_v2(prompt_text: str) -> str:
     sections = _parse_h3(prompt_text)
     shots = _h3_shots(sections['detailed_description'])
@@ -185,7 +200,7 @@ def h3_to_v2(prompt_text: str) -> str:
     blocks.extend((
         '', f"环境音：{_picture_to_v2(sections['overall_soundscape'])}",
         '', '【禁止项】', _V2_FORBIDDEN,
-        '', '【强制声明】', _V2_REQUIRED,
+        '', '【强制声明】', _v2_required_clause(sections['non_diegetic_music']),
         '原始概要：' + _picture_to_v2(sections['summary']),
         '主体保留：' + _picture_to_v2(sections['retention_analysis']),
         '配乐要求：' + _picture_to_v2(sections['non_diegetic_music']),
