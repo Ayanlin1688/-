@@ -78,6 +78,12 @@ class VideoCreationPageTests(unittest.TestCase):
         set_language('zh-CN')
         reset_interface_scaling(self.app)
         self.addCleanup(reset_interface_scaling, self.app)
+        # 主题同样是全局状态：前置文件（如 test_interface_scaling）会把它切走且
+        # 不复位，而本文件的多处断言比对的是具体色值，必须固定基准，
+        # 否则通过与否取决于执行组合（实测组合跑得 #ffffff、单跑得 #2563eb）。
+        from ui.theme import apply_ui_mode
+        apply_ui_mode('light')
+        self.addCleanup(apply_ui_mode, 'light')
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)
         self.config = ConfigManager(self.root / 'config.json')
