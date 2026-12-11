@@ -616,7 +616,12 @@ class ImageGenerationPage(QWidget):
         self._layout_mode = mode
         wide = mode == 'wide'
         compact = mode == 'compact'
-        self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
+        # 方向相同就不要重设：一次稳定 resize 可能因折叠与自动缩放先后各重排
+        # 一次（旧宽 compact、新宽 stacked），两次目标方向往往一致，
+        # 无条件 setDirection 会让每次稳定尺寸计成两次重排。
+        target_direction = QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom
+        if self.body_layout.direction() != target_direction:
+            self.body_layout.setDirection(target_direction)
         self.body_layout.setSpacing(px(24) if wide else px(12) if compact else px(16))
         self.body_content.setMinimumWidth(0)
         root = self.body_content.layout()

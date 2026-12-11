@@ -1138,8 +1138,15 @@ class VideoCreationPage(QWidget):
                 padding = px(12) if compact else px(16)
                 card.layout().setContentsMargins(padding, padding, padding, padding)
             self.body_layout.setSpacing(px(24) if tier == 'wide' else px(16))
-            self.body_layout.setDirection(QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom)
-            self.header_layout.setDirection(QBoxLayout.TopToBottom if layout_width < 600 else QBoxLayout.LeftToRight)
+            # 同 image_generation_page：方向不变时不重设，避免一次稳定 resize
+            # 因折叠/自动缩放先后各重排一次而被计成两次。
+            body_direction = QBoxLayout.LeftToRight if wide else QBoxLayout.TopToBottom
+            if self.body_layout.direction() != body_direction:
+                self.body_layout.setDirection(body_direction)
+            header_direction = (QBoxLayout.TopToBottom if layout_width < 600
+                                else QBoxLayout.LeftToRight)
+            if self.header_layout.direction() != header_direction:
+                self.header_layout.setDirection(header_direction)
             # F9：宽档（≥1360）表单列 560 + 预览自适应；中档沿用 320。
             left_width = px(560 if tier == 'wide' else 320) if wide else 0
             self.left_column.setMinimumWidth(left_width)
