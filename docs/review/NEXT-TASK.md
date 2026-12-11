@@ -113,3 +113,21 @@ G5 click_sweep PASS、四页与 AppId 不变、未签名声明与校验方式）
 > 玻璃开关与减弱动效。未验证：虚拟机环境下的 Mica 效果；未签名导致的 SmartScreen 提示属预期。
 
 另：v3.8.11 的 release 正文如需更正，可在 4.0.0 发布时一并声明「修正 3.8.11 关于 Win11 的过期说明」，避免改历史发布。
+
+## 🛠 一键核验器已就位（08:06，round 4）
+
+新增 `temp/verify_400.ps1`：一条命令跑完 4.0.0 的 7 类核验并输出 PASS/FAIL 表 + JSON。
+
+当前（3.8.11）演练结果 **6 PASS / 8 FAIL**，其中 FAIL 全部是「4.0.0 还没做」的项：
+
+```
+FAIL 版本号 = 4.0.0                       实测 3.8.11
+PASS token 一致性                          6 PASS / 0 FAIL
+PASS F1/A2/A4/I2/B1/E2 行为                FAIL 行=0   ← 已修掉 E2 的假负
+PASS 五类对称清单                          0 条
+FAIL 资产 Setup/zip                       本地缺失（尚未构建 4.0.0）
+FAIL README 标题无「阶段」/ 版本 4.0.0 / 有下载区 / 删「私人仓库」/ 有 FAQ
+PASS README 有 SHA256 校验 / 有系统要求
+```
+
+顺带修掉我方 E2 探针的假负：改为直接构造 `EcommerceResultPanel` 比对两控件矩形，现在 8 项行为断言全 PASS。
