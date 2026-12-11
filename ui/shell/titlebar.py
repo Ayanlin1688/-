@@ -65,6 +65,9 @@ class ShellTitleBar(QWidget):
         self.status_label.setFont(status_font)
         self.status_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred)
         self.status_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        # T2：空串标签仍会被判为可见控件，几何宽度 0 在运行期探针里报
+        # zero-size-visible-widget。默认隐藏，等宿主真正写入文案再显示。
+        self.status_label.setVisible(False)
         lay.addWidget(self.status_label, 0)
 
     def _refresh_menu_icon(self):
@@ -75,8 +78,10 @@ class ShellTitleBar(QWidget):
         self.title_label.setText(title)
 
     def set_status(self, text: str):
-        """写入全局状态占位（空串即隐藏内容）。"""
-        self.status_label.setText(text or '')
+        """写入全局状态占位：空串隐藏（零宽标签不参与布局与命中测试）。"""
+        text = text or ''
+        self.status_label.setText(text)
+        self.status_label.setVisible(bool(text))
 
     def refresh_theme(self):
         for widget in (self.menu_button, self.title_label, self.status_label):
