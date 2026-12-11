@@ -330,6 +330,12 @@ def _skin(widget):
     if isinstance(widget, SwitchButton):
         accent = QColor(th['accent'])
         widget.setCheckedIndicatorColor(accent, accent)
+        # T2：On/Off 文案都为空时，库内 label 仍可见但宽度 0，运行期几何探针
+        # 会报 zero-size-visible-widget。空文案没有可读内容，直接隐藏标签；
+        # 有文案时恢复，避免被其它地方的空态处理连坐。
+        label = getattr(widget, 'label', None)
+        if label is not None:
+            label.setVisible(bool((label.text() or '').strip()))
         indicator = widget.indicator
         # M2：滑块时长 / 曲线走 token。减弱动效时 duration() 返回 0，滑块直接到位；
         # on/off 文案与滑块位置是唯一的状态线索，不依赖颜色渐变，因此仍然可读。
@@ -393,6 +399,9 @@ def _skin(widget):
             widget.handle.setFixedHeight(handle_size)
         from ..theme import ScrollHover
         widget._studio_scroll_hover = ScrollHover(widget)
+        # T1：Fluent 箭头固定 10px、槽 12px，命中区不足；统一放大到 16px。
+        from .scroll_hit import ensure_scroll_hit
+        ensure_scroll_hit(widget)
         _register_mode_widget(widget, 'scrollbar')
 
     # 原生滚动区（QScrollArea / QTableWidget 等）：滚动条皮肤 + 透明底，

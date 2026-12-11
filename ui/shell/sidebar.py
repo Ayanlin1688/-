@@ -91,6 +91,9 @@ class ShellNavItem(QToolButton):
         self._press_anim.setEasingCurve(QEasingCurve.OutCubic)
         self._apply_font()
         self._tint_icon()
+        # T3：逻辑展开 != 当前行宽够画字。侧栏 260ms 宽度动画期间行宽仍
+        # 只有 48px，先按折叠态只画图标，等 resize 到够宽再出文字。
+        self._show_text = False
 
     # ---- 动画属性（R14） ----
     @pyqtProperty(float)
@@ -225,7 +228,7 @@ class ShellNavItem(QToolButton):
         painter.setPen(fg)
         painter.setFont(self.font())
         icon = self.icon()
-        if self._expanded:
+        if self._show_text:
             margin = px(SHELL_SPACE['xs'])
             if not icon.isNull():
                 side = px(SHELL_WIDTH['nav_row']) - margin * 2
@@ -255,16 +258,38 @@ class ShellNavItem(QToolButton):
                 painter.drawPixmap((self.width() - pm.width()) // 2,
                                    (self.height() - pm.height()) // 2, pm)
 
+    def _text_min_width(self) -> int:
+        """展开态完整绘制一行文字所需的最小行宽（图标 + 间距 + 文字 + 留白）。"""
+        margin = px(SHELL_SPACE['xs'])
+        icon_w = 0 if self.icon().isNull() else px(SHELL_WIDTH['nav_row']) - margin * 2
+        fm = QFontMetrics(self.font())
+        text_w = fm.horizontalAdvance(self._text)
+        return margin + icon_w + px(SHELL_SPACE['xxs']) + text_w + margin
+
+    def _sync_text_style(self, keep_text: bool = False):
+        """按「逻辑展开 + 当前可用宽度」决定是否绘制文字。
+
+        侧栏展开是 260ms 宽度动画：动画途中行宽仍只有 48px，此时画文字
+        会被压扁/截断（运行期几何探针报 button-or-combo-truncated）。
+        宽度不够时先按折叠态只画居中图标，resize 到够宽后再出字。
+        """
+        show = self._expanded and self.width() >= self._text_min_width()
+        self._show_text = show
+        if not keep_text:
+            self.setText(self._text if self._expanded else '')
+        self.setToolTip(self._text)
+        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if show
+                                else Qt.ToolButtonIconOnly)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._expanded and self._show_text != (self.width() >= self._text_min_width()):
+            self._sync_text_style()
+
     def set_expanded(self, expanded: bool):
         self._expanded = bool(expanded)
-        if expanded:
-            self.setText(self._text)
-            self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
-        else:
-            self.setText('')
-            self.setToolTip(self._text)
-            self.setToolButtonStyle(Qt.ToolButtonIconOnly)
         self._apply_font()
+        self._sync_text_style()
         self.updateGeometry()
         self.update()
 
@@ -286,11 +311,11 @@ class ShellFooterItem(ShellNavItem):
     def set_expanded(self, expanded: bool):
         self._expanded = bool(expanded)
         self.setText(self._text)
-        self.setToolTip(self._text)
         self.setAccessibleName(self._text)
-        self.setToolButtonStyle(Qt.ToolButtonTextBesideIcon if self._expanded
-                                else Qt.ToolButtonIconOnly)
+        # T3：文案常驻（读屏/语言切换契约），但只有行宽够时才切到带字样式，
+        # 否则 260ms 展开动画途中会画出被压扁的“关于”。
         self._apply_font()
+        self._sync_text_style(keep_text=True)
         self.updateGeometry()
         self.update()
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import os
+import atexit
 import threading
 import time
 import logging
@@ -39,6 +40,43 @@ from .shell.tokens import SHELL_MOTION
 from .responsive import CoalescedCall
 from .window_resize import resize_hit_test
 from .window_backdrop import WindowsBackdropApi, WindowBackdrop, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE
+
+
+# T4：解释器退出兜底登记表。
+# 无头探针/脚本构造 MainWindow 后通常不会走 closeEvent，窗口连同页面定时器、
+# 动画被 Qt 直接析构时，Windows 上表现为 0xC0000409 fail-fast（退出码 127）。
+# 退出前统一做一次页面收尾并显式销毁窗口，让析构顺序可控。
+# 强引用：无头探针里 main() 返回后局部变量即释放，弱引用拦不住窗口在
+# Qt 析构时带着运行中的网络校时线程一起消失；close/destroyed 时移除。
+_LIVE_WINDOWS = set()
+
+
+def _forget_window(obj=None, *_):
+    """窗口销毁后从退出兜底表移除，避免强引用让窗口活到进程结束。"""
+    if obj is not None:
+        _LIVE_WINDOWS.discard(obj)
+
+
+def _release_live_windows():
+    app = QApplication.instance()
+    if app is None:
+        return
+    for window in list(_LIVE_WINDOWS):
+        try:
+            window._shutdown_pages()
+            # 退出阶段没有 UI 可等：网络校时等阻塞型 FunctionWorker 需要跑完
+            # 才不会被 Qt 析构时 qFatal；这里给足 HTTP 超时预算。
+            window._drain_page_threads(20000)
+            window.hide()
+            window.deleteLater()
+        except (RuntimeError, AttributeError):
+            continue
+    for _ in range(3):
+        app.processEvents()
+        app.sendPostedEvents(None, QEvent.DeferredDelete)
+
+
+atexit.register(_release_live_windows)
 
 
 class _LazyPageSlot(QWidget):
@@ -430,6 +468,8 @@ class MainWindow(FluentWindow):
         self._shell_routes = {}
         self._shell_group_labels = []
         self._shell_sidebar.set_expanded(False)
+        _LIVE_WINDOWS.add(self)
+        self.destroyed.connect(_forget_window)
 
     def _on_shell_route(self, route_key):
         """侧栏点击 → 复用既有 switchTo 路由，业务信号链完全不变。"""
@@ -2219,6 +2259,8 @@ class MainWindow(FluentWindow):
                 event.ignore()
                 return
             self._close_child_dialogs()
+            self._drain_page_threads()
+            _LIVE_WINDOWS.discard(self)
             # 接受第二次关闭事件即可让主窗口正常退出。这里不能提前调用
             # QApplication.quit()，否则共享进程中的后续 QDialog.exec_()
             # 会立即返回；真实应用会在最后一个可见顶层窗口关闭后自动退出。
@@ -2228,22 +2270,7 @@ class MainWindow(FluentWindow):
         self.schedule_timer.stop()
         # Cancel image-generation workers before the stacked pages are torn down.
         # 只对已构建的懒页做收尾：未构建的页没有 worker / timer 需要停。
-        for key, method in (('image_generation', 'shutdown_workers'),
-                            ('video_creation', 'shutdown_workers'),
-                            ('replica', 'shutdown_workers'),
-                            ('media_reverse', 'shutdown_workers'),
-                            ('settings', 'stop_timers')):
-            page = self._pages.get(key)
-            handler = getattr(page, method, None) if page is not None else None
-            if callable(handler):
-                try:
-                    handler()
-                except (RuntimeError, AttributeError):
-                    pass
-        history = self._pages.get('history')
-        if history is not None:
-            history.jobs.request_stop()
-        self.model_catalog.shutdown()
+        self._shutdown_pages()
         if self._background_busy():
             event.ignore()
             if not self._closing:
@@ -2258,7 +2285,60 @@ class MainWindow(FluentWindow):
                 self._close_timer.start()
             return
         self.workspace_page.shutdown()
+        self._drain_page_threads()
+        _LIVE_WINDOWS.discard(self)
         super().closeEvent(event)
+
+    def _shutdown_pages(self):
+        """页面级收尾：只处理已构建的懒页（未构建的页没有 worker/timer）。
+
+        closeEvent 与解释器退出兜底共用，保证两条退出路径行为一致。
+        """
+        for key, method in (('image_generation', 'shutdown_workers'),
+                            ('video_creation', 'shutdown_workers'),
+                            ('replica', 'shutdown_workers'),
+                            ('media_reverse', 'shutdown_workers'),
+                            ('ecommerce', 'shutdown_workers'),
+                            ('settings', 'stop_timers')):
+            page = self._pages.get(key)
+            handler = getattr(page, method, None) if page is not None else None
+            if callable(handler):
+                try:
+                    handler()
+                except (RuntimeError, AttributeError):
+                    pass
+        history = self._pages.get('history')
+        if history is not None:
+            try:
+                history.jobs.request_stop()
+            except (RuntimeError, AttributeError):
+                pass
+        self.model_catalog.shutdown()
+
+    def _drain_page_threads(self, wait_ms=3000):
+        """T4：退出前兜底收尾仍存活的 QThread。
+
+        各页 ``shutdown_workers`` 已按业务语义取消在途请求；这里只处理
+        仍挂在窗口子树上的线程（含库内部创建的），避免解释器退出时 Qt
+        打印 "QThread: Destroyed while thread is still running"。超时只记
+        WARNING，不调用 terminate()：在 HTTP 回包途中强杀会破坏 Qt 对象。
+        """
+        from PyQt5.QtCore import QThread
+
+        for thread in self.findChildren(QThread):
+            try:
+                if not thread.isRunning():
+                    continue
+                thread.quit()
+                if thread.wait(wait_ms):
+                    continue
+                # FunctionWorker 在 run() 里跑阻塞函数、没有事件循环，quit() 无效；
+                # 这里不能 terminate（线程持 GIL，强杀会死锁），只记 WARNING。
+                logging.getLogger(__name__).warning(
+                    '退出时线程 %s 在 %dms 内未结束（无事件循环，跳过强制终止）',
+                    thread.__class__.__name__, wait_ms)
+            except RuntimeError:
+                continue
 
     def _finish_close(self):
         if not self._background_busy():

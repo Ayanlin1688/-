@@ -72,6 +72,9 @@ class ShellBrandRow(QWidget):
             name_w = max(0, self.width() - name_x - self._hit - px(SHELL_SPACE['sm']))
             self._name.setGeometry(name_x, 0, name_w, self.height())
             self._name.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+            # T3：展开动画途中品牌行仍只有 64px，name_w 会是 0；此时先不显示，
+            # 等 resize 到够宽再出字（resizeEvent 会重跑本方法）。
+            self._name.setVisible(name_w >= self._name.sizeHint().width())
             x = self.width() - self._hit - px(SHELL_SPACE['xs'])
             y = (self.height() - self._hit) // 2
         else:

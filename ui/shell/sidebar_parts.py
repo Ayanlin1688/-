@@ -160,6 +160,15 @@ class ShellGroupHeader(QWidget):
     def resizeEvent(self, event):
         super().resizeEvent(event)
         self._apply_press_offset()
+        # T3：侧栏展开动画途中组标题行只有十几像素，标题文字会被截断。
+        # 宽度不够时先只留箭头，resize 到够宽再显示文字。
+        self._title_label.setVisible(self._title_fits())
+
+    def _title_fits(self) -> bool:
+        margins = px(SHELL_SPACE['sm']) + px(SHELL_SPACE['xs'])
+        arrow_w = max(self._arrow.width(), self._arrow.sizeHint().width())
+        text_w = self._title_label.fontMetrics().horizontalAdvance(self._title)
+        return self.width() >= margins + text_w + arrow_w
 
     def paintEvent(self, event):
         """hover 低 alpha 提亮 + 可选 1px 焦点环；选中高亮一律不绘制。"""

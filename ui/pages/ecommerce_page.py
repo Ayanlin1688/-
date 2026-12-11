@@ -3,6 +3,7 @@ from pathlib import Path
 from copy import deepcopy
 from collections import deque
 import os
+import logging
 import threading
 import time
 import inspect
@@ -2320,6 +2321,40 @@ class EcommercePage(QWidget):
             self.submission_view.cancel_button.setText(tr('取消中…'))
             self._append_log(tr('已请求取消；未开始的图片将跳过，等待已发出的请求结束。'), 'warning')
             self._sync_right_states()
+
+    def shutdown_workers(self, wait_ms=3000):
+        """T4：退出前收尾。停探针定时器、取消在途任务、等待无父线程退出。
+
+        电商页的 ``EcommerceWorker`` / ``EcommerceModelProbeWorker`` 都是
+        无父 QThread（见模块顶部 ``_LIVE_WORKERS`` 注释），主窗口的
+        ``findChildren(QThread)`` 抓不到，必须在页面层显式等待。
+        """
+        self._probe_autostart = False
+        self._probe_closing = True
+        for timer in getattr(self, '_model_probe_timers', {}).values():
+            try:
+                timer.stop()
+            except RuntimeError:
+                pass
+        try:
+            self._history_timer.stop()
+        except RuntimeError:
+            pass
+        try:
+            self.cancel_event.set()
+        except RuntimeError:
+            pass
+        workers = []
+        if self._worker is not None:
+            workers.append(self._worker)
+        workers.extend(list(getattr(self, '_model_probe_workers', {}).values()))
+        for worker in workers:
+            try:
+                if worker.isRunning() and not worker.wait(wait_ms):
+                    logging.getLogger(__name__).warning(
+                        '电商页线程 %s 在 %dms 内未退出', worker.__class__.__name__, wait_ms)
+            except RuntimeError:
+                continue
 
     @pyqtSlot(object)
     def _on_group(self, record, *, refresh_history=True):
