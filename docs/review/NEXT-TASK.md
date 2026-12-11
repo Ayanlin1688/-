@@ -131,3 +131,22 @@ PASS README 有 SHA256 校验 / 有系统要求
 ```
 
 顺带修掉我方 E2 探针的假负：改为直接构造 `EcommerceResultPanel` 比对两控件矩形，现在 8 项行为断言全 PASS。
+
+## 🔍 README 事实核查（08:34，WorkBuddy 已改 README，逐条对）
+
+已核对通过：标题去掉「阶段N」、版本 4.0.0、下载表与 `certutil` 校验、未签名说明、系统要求（Win10 1909/22H2 + Win11）、
+四张截图（`docs/assets/`，89–121KB，符合 ≤200KB 要求）、FAQ、无「私人仓库」字样。截图质量合格（1449×876 实拍）。
+
+**一处事实错误（需改）**：
+
+| 位置 | 现写 | 实际 |
+|---|---|---|
+| README 下载表 · Setup 说明 | 「四页向导：**许可 → 安装模式 → 目标路径 → 完成**」 | 实际顺序是：**启动先弹「选择安装模式」小窗 → 许可协议 → 目标路径 → 附加任务（创建桌面快捷方式）→ 完成**；`installer.iss` 里 `LicenseFile`（:37）、`PrivilegesRequiredOverridesAllowed=dialog`（:20）、`DisableDirPage=no`（:22）、`[Tasks] desktopicon`（:44-45）对应这五步 |
+
+建议改成：
+
+```
+| `YanlinMatrix-Setup-4.0.0.exe` | 安装版（启动选安装模式 → 许可协议 → 目标路径 → 附加任务 → 完成） |
+```
+
+顺带：`changelog.md` 的 `[4.0.0]` 条目内容与草案一致（变更 4 条 / 修复 3 条 / 已知限制），日期 2026-12-11 正确。
