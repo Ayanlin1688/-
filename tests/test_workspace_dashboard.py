@@ -157,7 +157,9 @@ class WorkspaceDashboardTests(unittest.TestCase):
         from ui.widgets.workspace_summary import directory_metrics
         self.page._update_summary()
         self.assertEqual(self.page.summary.cards[0].number.text(), '1')
-        self.assertIn('1 已匹配', self.page.summary.cards[0].detail.text())
+        # 文案已改为「已匹配 N · 未匹配 M」（workspace_summary.py:241），
+        # 旧断言按「N 已匹配」的语序写，取值本身没变。
+        self.assertIn('已匹配 1', self.page.summary.cards[0].detail.text())
         result = directory_metrics(dict(images=str(self.prompt.parent), output=''))
         self.assertEqual(result['images'], 3)
         output = self.prompt.parent / 'output'; output.mkdir()
