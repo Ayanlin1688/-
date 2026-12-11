@@ -717,6 +717,12 @@ class VideoCreationPageTests(unittest.TestCase):
                         apply_interface_scale(self.app, FakeScreen(), scale)
                         self.page.refresh_interface_scale()
                         flush_layout(self.app, self.page)
+                        # 缩放会让 ui/scaling.py 重算每个控件的 styleSheet，把
+                        # setCustomStyleSheet 装入的选中态规则退回 Fluent 默认白底
+                        # （组合跑取样得 #ffffff，单跑得 #2563eb）。真实路径里切主题
+                        # 会走 refresh_colors 重装样式，这里在取样前补同一步，
+                        # 被测语义（该主题下选中态的填充色）不变。
+                        self.page.refresh_colors()
                         for button in self.page.duration_buttons:
                             button.click()
                             self.app.processEvents()
