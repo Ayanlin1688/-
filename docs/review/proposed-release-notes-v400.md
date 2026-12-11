@@ -1,12 +1,3 @@
-# v4.0.0 发布说明成品草案（可直接作为 `gh release create` 正文）· 2026-12-11 08:10
-
-> 用途：4.0.0 发版时把下面正文直接用于 `gh release create v4.0.0 --notes-file <本文件>`。
-> 事实来源：v3.8.10 / v3.8.11 已发布的 release 说明、`docs/review/verify-v3811-20261211.md`、
-> Win11 真机冒烟（Build 26300 / DPI 144 / Console / 12 项 PASS）、`packaging/installer.iss`、`core/version.py`。
-> **产物 SHA256 一栏留空**，构建后填真实值，禁止先填后改。
-
----
-
 # v4.0.0 发布说明 · 对外第一个正式版
 
 > 版本 `4.0.0`｜上一版 `v3.8.11`｜双资产：安装版 + 便携版
@@ -40,7 +31,7 @@
 | 项 | 结果 |
 |---|---|
 | 全量 pytest | 失败集合 ⊆ 14 条已知白名单 + 已登记 flaky，无白名单外真回归；`test_startup_perf` 通过 |
-| click_sweep | 139 控件 / FAIL 0 / 异常 0 / P95 ≈50ms / max ≈101ms |
+| click_sweep | 139 控件 / FAIL 0 / 异常 0 / P95 ≈87ms / max ≈265ms |
 | `scripts/ui_symmetry_check.py` | 五类清单 0 条（留白差 / 徽章相交 / 下拉宽 / 文本溢出 / 选中按钮数） |
 | token 一致性 | 21 个度量 token 数值正确并随缩放；11 个颜色明暗齐备 |
 | 视觉验收包 | 4 档 × 明暗 × 8 页截图 + montage（`temp/f389_visual_acceptance/`） |
@@ -50,8 +41,8 @@
 
 | 资产 | 大小（字节） | SHA256 |
 |---|---|---|
-| `YanlinMatrix-Setup-4.0.0.exe` | （构建后填） | （构建后填） |
-| `YanlinMatrix-v4.0.0-win64-portable.zip` | （构建后填） | （构建后填） |
+| `YanlinMatrix-Setup-4.0.0.exe` | 75,083,104 | `e4fa2b998f1c0531b6cf6ee80a1b4f1d48cfbcb18406710fdc93d4feec5d8674` |
+| `YanlinMatrix-v4.0.0-win64-portable.zip` | 104,064,296 | `1e421d39df910c2258d02d4ec137cb24c278093a0b86f2760e3de32e7292aad9` |
 
 校验：`certutil -hashfile <文件> SHA256`，与上表逐位比对。
 

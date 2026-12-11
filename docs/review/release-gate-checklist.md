@@ -62,6 +62,9 @@
 - `test_theme_consistency::test_switch_and_theme_latency_without_growth`（v3.8.8 登记：全量长跑耗时偶发 3.095s 略超 3.0s 阈值，隔离单跑 PASS，属负载抖动）
 - `test_history_cleanup_ui::test_full_pending_pool_matches_batch_rows_beyond_history_display_limit_and_logs_orphans`（v3.8.9 登记：全量长跑偶发失败，隔离单跑 1 passed、基线 `bb843e1` 同样隔离 PASS，非本轮回归，属负载/顺序抖动）
 - `test_visual_motion::test_crossfade_really_fades_out_old_transparent_page_content`（v3.8.9 登记：全量长跑抓帧像素偶发 `(235,241,249)≠(255,0,0)`，隔离与基线 `bb843e1` worktree 同样失败于相同像素值，证明为基线遗留 flaky，非 v3.8.9 引入）
+- `test_release_layout_matrix::LateScaleLayoutCaptureTests::test_submit_buttons_have_identical_solid_pixels_and_state`（v4.0.0 登记：全量长跑抓帧像素偶发不一致，隔离单跑 1 passed，与版本号/门面改动无关，属负载/抓帧时序抖动）
+- `test_visual_motion::VisualMotionTests::test_button_hover_and_press_return_to_layout_without_duplicate_click`（v4.0.0 登记：全量长跑时序抖动，隔离单跑 2 passed 之一，非本轮回归）
+- `test_visual_motion::VisualMotionTests::test_combo_menu_selection_and_switch_keep_persisting_once`（v4.0.0 登记：全量长跑时序抖动，隔离单跑 2 passed 之一，非本轮回归）
 
 ### R1 单跑证据表（v3.8.9 收尾补齐，防止下次被当回归）
 

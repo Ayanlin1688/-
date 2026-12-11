@@ -8,7 +8,10 @@ from core.version import APP_VERSION
 class UpdateCheckTests(unittest.TestCase):
     def test_version_compare(self):
         self.assertTrue(is_newer('99.0.0'))
-        self.assertTrue(is_newer('3.10.0'))
+        # 次版本按整数比较（非字典序）：当前主.次 +1 / +10 均应判为“更新”，随版本号自适应
+        major, minor = (int(part) for part in APP_VERSION.split('.')[:2])
+        self.assertTrue(is_newer(f'{major}.{minor + 1}.0'))
+        self.assertTrue(is_newer(f'{major}.{minor + 10}.0'))  # 两位数次版本按数值而非字典序
         self.assertFalse(is_newer(APP_VERSION))
         self.assertFalse(is_newer('0.0.1'))
         self.assertFalse(is_newer(''))
