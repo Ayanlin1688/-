@@ -68,3 +68,21 @@ video_header.addWidget(video_header_spacer)   # 布局高度由子控件撑开
 python -X utf8 -c "import os;os.environ['QT_QPA_PLATFORM']='offscreen';import sys;sys.path.insert(0,'.');from core.config_manager import ConfigManager;from ui.main_window import MainWindow;from pathlib import Path;import tempfile;t=tempfile.TemporaryDirectory();m=ConfigManager(Path(t.name)/'config.json');m.load_config();w=MainWindow(m,network_time=False,model_sync=False);print(type(w.replica_page).__name__)"
 ```
 必须打印 `ReplicaPage`，不能是 AttributeError。
+
+## 📋 README 现状核查（08:02，面向 v4.0.0）
+
+现状：`README.md` 251 行，是**开发者手册**，不是公开仓门面。逐条差距：
+
+| # | 现状 | 4.0.0 要求 |
+|---|---|---|
+| 1 | 标题写「阶段5」 | 去掉内部阶段名 |
+| 2 | 版本写 **v3.8.0** | 改为 4.0.0（并说明版本号唯一来源 `core/version.py`） |
+| 3 | 首段只讲技术栈 | 首段一句话定位 + 三行核心能力 |
+| 4 | 安装章节是 `git clone` + venv + pip | **改为下载安装包**：Setup 与便携 zip、SHA256 校验命令、未签名说明（SmartScreen「未知发布者」处理） |
+| 5 | 写「私人仓库」「需要 GitHub 登录」 | 仓库已公开，删除该前提 |
+| 6 | 无系统要求 | 补：Windows 10 1909 / 22H2 / Windows 11，100%/125%/150%/175% 缩放支持 |
+| 7 | 无截图 | 补 4 张：工作台、图片生成、爆款复刻、设置-外观 |
+| 8 | 无 FAQ | 补：SmartScreen 提示、杀软误报、卸载后数据位置 `%APPDATA%\Yanlin`、首次启动空白配置 |
+| 9 | 无免责/定位 | 补一句定位与免责（免费内测 / 不承诺商用 / 自备 API Key） |
+
+另：`CHANGELOG.md` 89 行需覆盖到 v4.0.0，并列出 v3.8.0→v3.8.11 的 21 项视觉返工与 12 项功能修复。
