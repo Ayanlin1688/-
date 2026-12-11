@@ -259,7 +259,8 @@ class MainWindow(FluentWindow):
         from .components.brand_widgets import BRAND_LOGO_SOURCE
         self.setWindowIcon(QIcon(str(asset_path(BRAND_LOGO_SOURCE))))
         self.resize(1400, 900)
-        self.setMinimumSize(1000, 680)
+        from .tokens import WINDOW_MIN_SIZE
+        self.setMinimumSize(*WINDOW_MIN_SIZE)
         # 整壳替换：ShellSideBar + ShellTitleBar + ShellContentHost 真正接管导航外壳。
         # 旧 navigationInterface 实例保留以便回滚，但不再显示、不再注册导航项。
         self._use_shell_nav = True

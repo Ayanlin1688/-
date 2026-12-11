@@ -19,7 +19,7 @@ from ui.motion import reduced_motion, set_reduced_motion
 from ui.responsive import CoalescedCall, WrapLayout
 from ui.scaling import apply_interface_scale, auto_window_scale
 from ui.shell.tokens import SHELL_MOTION
-from ui.tokens import px
+from ui.tokens import WINDOW_MIN_SIZE, px
 from tests.test_interface_scaling import FakeScreen
 from tests.test_task_manager import wait_until
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
@@ -115,7 +115,7 @@ class ResponsiveLayoutTests(unittest.TestCase):
         self.config.config['appearance']['ui_scale'] = '1.6'
         self.window.apply_appearance()
         self.resize(960)
-        self.assertEqual(self.window.size(), QSize(960, 600))
+        self.assertEqual(self.window.size(), QSize(*WINDOW_MIN_SIZE))
         self.assertFalse(self.window._shell_sidebar.is_expanded())
         for layout in (self.page.toolbar.layout(), self.page.directory_bar.layout(),
                        self.page.task_monitor.layout(), self.page.summary.metrics_row):

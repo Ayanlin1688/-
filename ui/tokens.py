@@ -51,6 +51,11 @@ MOTION = {
 NAV_COLLAPSED_WIDTH = 64
 NAV_EXPAND_WIDTH = 240
 
+# 主窗口最小尺寸（单一来源）。ui/main_window.py 的 setMinimumSize 与
+# tests/test_window_geometry.py / test_window_resize.py / test_responsive_layout.py
+# 的断言都引用它，避免规格调整后测试与实际漂移。
+WINDOW_MIN_SIZE = (1000, 680)
+
 # ---------------------------------------------------------------------------
 # v3.8.11 视觉返工度量（spec-v3811-visual §2.1，全部为逻辑 px）。
 #

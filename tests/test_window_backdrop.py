@@ -22,6 +22,7 @@ from tests.test_task_manager import wait_until
 from ui.main_window import MainWindow
 from ui import materials
 from ui.materials import paint_background, paint_window_tint, legacy_background_snapshot
+from ui.tokens import WINDOW_MIN_SIZE
 from ui.window_backdrop import (
     AccentPolicy, CompositionData, FrameMargins, GuiThreadInfo, WindowsBackdropApi, WindowBackdrop,
     DWMWA_SYSTEMBACKDROP_TYPE, DWMSBT_NONE, DWMSBT_TRANSIENTWINDOW,
@@ -793,16 +794,21 @@ class WindowBackdropIntegrationTests(unittest.TestCase):
         self.enable_blur(build=19045)
         before = (self.window.windowOpacity(), self.window._window_margin, self.window._window_radius)
         self.window._interactive_move_resize(True)
-        self.window.resize(960, 600)
-        for point, hit in (((1, 300), 10), ((959, 300), 11), ((480, 1), 12), ((480, 599), 15),
-                           ((1, 1), 13), ((959, 1), 14), ((1, 599), 16), ((959, 599), 17)):
+        self.window.resize(*WINDOW_MIN_SIZE)
+        # 热区坐标按实际窗口尺寸推导：窗口最小尺寸一旦调整，固定坐标会落到
+        # 边缘之外而全部判成 0（本地实测 960×600 已小于 1000×680 下限）。
+        width, height = self.window.width(), self.window.height()
+        for point, hit in (((1, height // 2), 10), ((width - 1, height // 2), 11),
+                           ((width // 2, 1), 12), ((width // 2, height - 1), 15),
+                           ((1, 1), 13), ((width - 1, 1), 14),
+                           ((1, height - 1), 16), ((width - 1, height - 1), 17)):
             self.assertEqual(self.window._resize_hit_test(QPoint(*point)), hit)
         image = self.window.grab().toImage()
         self.assertGreater(image.pixelColor(1, 1).alpha(), 0)
         self.window._interactive_move_resize(False)
         self.assertEqual((self.window.windowOpacity(), self.window._window_margin, self.window._window_radius), before)
-        self.assertEqual(self.window.minimumWidth(), 800)
-        self.assertEqual(self.window.minimumHeight(), 560)
+        self.assertEqual(self.window.minimumWidth(), WINDOW_MIN_SIZE[0])
+        self.assertEqual(self.window.minimumHeight(), WINDOW_MIN_SIZE[1])
 
     def test_blur_off_still_paints_original_gradient(self):
         expensive, tint = PaintProbe(), PaintProbe()

@@ -20,6 +20,7 @@ from ui.main_window import MainWindow
 from ui.scaling import apply_interface_scale
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
 from ui.window_resize import resize_edges, resize_hit_test
+from ui.tokens import WINDOW_MIN_SIZE
 
 
 class ResizeHotZoneTests(unittest.TestCase):
@@ -127,13 +128,13 @@ class WindowResizeTests(unittest.TestCase):
         self.assertTrue(child is table or table.isAncestorOf(child))
         self.assertEqual(self.window._resize_hit_test(point), 17)
 
-    def test_minimum_size_remains_800_by_560_at_large_interface_scale(self):
+    def test_minimum_size_remains_min_at_large_interface_scale(self):
         self.config.config['appearance']['ui_scale'] = '1.6'
         self.window.apply_appearance()
         self.window.resize(800, 400)
         flush_layout(self.app, self.window)
-        self.assertEqual(self.window.minimumSize(), QSize(800, 560))
-        self.assertEqual(self.window.size(), QSize(800, 560))
+        self.assertEqual(self.window.minimumSize(), QSize(*WINDOW_MIN_SIZE))
+        self.assertEqual(self.window.size(), QSize(*WINDOW_MIN_SIZE))
         corner = QPoint(self.window.width() - 15, self.window.height() - 15)
         self.assertEqual(self.window._resize_hit_test(corner), 17)
 
