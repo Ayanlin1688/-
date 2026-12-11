@@ -15,7 +15,7 @@ Windows 桌面端 AIGC 批量创作工具：用一套提示词与素材，批量
 
 | 文件 | 用途 |
 |---|---|
-| `YanlinMatrix-Setup-4.0.0.exe` | 安装版（四页向导：许可 → 安装模式 → 目标路径 → 完成） |
+| `YanlinMatrix-Setup-4.0.0.exe` | 安装版（启动选安装模式 → 许可协议 → 目标路径 → 附加任务 → 完成） |
 | `YanlinMatrix-v4.0.0-win64-portable.zip` | 便携版，解压即用，不写注册表 |
 
 校验（务必对照 Release 页面公布的 SHA256）：
