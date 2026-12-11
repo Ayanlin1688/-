@@ -185,7 +185,7 @@ def h3_to_v2(prompt_text: str) -> str:
     blocks.extend((
         '', f"环境音：{_picture_to_v2(sections['overall_soundscape'])}",
         '', '【禁止项】', _V2_FORBIDDEN,
-        '', '【强制声明】',
+        '', '【强制声明】', _V2_REQUIRED,
         '原始概要：' + _picture_to_v2(sections['summary']),
         '主体保留：' + _picture_to_v2(sections['retention_analysis']),
         '配乐要求：' + _picture_to_v2(sections['non_diegetic_music']),

@@ -38,7 +38,7 @@ def _scale_filter():
     return f"scale='{width}':'{height}'"
 
 
-def compress_reference_video(src, target_bytes=TARGET_REFERENCE_BYTES, cancel_event=None):
+def compress_reference_video(src, *, target_bytes=TARGET_REFERENCE_BYTES, cancel_event=None):
     """Create a temporary H.264/AAC MP4 without modifying the source file.
 
     Returns ``(temporary_path, original_size, compressed_size)``. The caller

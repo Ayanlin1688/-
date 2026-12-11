@@ -124,8 +124,8 @@ def compile_prompt(prompt, image_count, model, shot=None, shot_count=1):
     return text
 
 
-def submission_fingerprint(project_id, model, prompt, image_urls, video_url,
-                           shot_index=0):
+def submission_fingerprint(project_id=None, model=None, prompt=None,
+                           image_urls=None, video_url=None, shot_index=0):
     """Canonical local receipt key; identical retries share the same key."""
     payload = {
         'project': str(project_id or ''), 'model': str(model or ''),

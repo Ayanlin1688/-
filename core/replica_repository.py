@@ -73,7 +73,11 @@ def _now():
 class ReplicaRepository:
     """SQLite is required before submitting a task so a restart cannot replay it."""
 
-    def __init__(self, path, projects_root=None):
+    def __init__(self, path=None, projects_root=None):
+        if path is None:
+            # 与配置/技能库同源：%APPDATA%\Yanlin，YANLIN_CONFIG_DIR 可覆盖为便携模式。
+            from .config_manager import default_config_path
+            path = default_config_path().parent / 'replica_projects.sqlite3'
         self.path = Path(path)
         self.projects_root = Path(projects_root or self.path.with_name('replica_projects')).resolve()
         self.lock = threading.RLock()

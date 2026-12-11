@@ -57,7 +57,11 @@ def _base_family(model):
         return 'video-v3'
     if normalized in {'wan-3.0', 'wan-3-480'} or re.match(r'^wan-?3(?:\.0)?(?:$|[-_(])', normalized):
         return 'video-v3'
-    if re.match(r'^muse(?:$|\()', normalized):
+    # 规范名（v3-special / muse-clip）与线上的「video-v3-特价版」「muse(按条计费)」
+    # 是同一协议的 SKU，别名直呼时也要归入 video-v3，否则会被当成未知模型。
+    if re.match(r'^v3-special(?:$|[-(])', normalized):
+        return 'video-v3'
+    if re.match(r'^muse(?:$|[-_(])', normalized):
         return 'video-v3'
     if re.match(r'^vidu(?:$|[-_(])', normalized):
         return 'video-v3'

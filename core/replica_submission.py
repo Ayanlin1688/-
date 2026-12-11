@@ -27,6 +27,10 @@ from .video_downloader import VideoDownloader
 class ReplicaError(RuntimeError):
     """A short Chinese message that is safe to display or persist."""
 
+    def __init__(self, message):
+        super().__init__(message)
+        self.message = message
+
 
 def _final_video_has_audio(path):
     """Return True/False when ffprobe can determine an audio stream, else None.
@@ -193,7 +197,10 @@ class ReplicaService:
         if callable(check_cancel):
             check_cancel()
 
-    def submit(self, project_id, check_cancel=None, on_progress=None):
+    def submit(self, project_id, check_cancel=None, on_progress=None,
+               shot_index=None, start=None):
+        if shot_index is not None:
+            return self.submit_shots(project_id, check_cancel, on_progress)
         project = self.repository.get(project_id)
         if project is None:
             raise ReplicaError('复刻项目不存在，请刷新列表')

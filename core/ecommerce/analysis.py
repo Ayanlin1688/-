@@ -20,9 +20,39 @@ from core.thinking_params import (
 )
 
 
-DEFAULT_ANALYSIS_MODEL = 'gemini-3.8-flash'
+DEFAULT_ANALYSIS_MODEL = 'gemini-4-neon'
 ANALYSIS_TIMEOUT_SECONDS = 180
 DEFAULT_ANALYSIS_TIMEOUT = (15, ANALYSIS_TIMEOUT_SECONDS)
+
+# 视觉分析按「Gemini 优先」排序；当前线路的分组若未开通，核心层自动回退，
+# 中转站开通 Gemini-4 分组后无需改代码即自动走 Gemini。
+VISION_FALLBACK = (
+    'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen',
+    'gemini-4-pro', 'gemini-3.8-flash',
+    'claude-sonnet-5', 'gpt-6.2-sol', 'grok-4.7',
+)
+MODEL_UNAVAILABLE_MARKERS = (
+    '分组已停用', 'model_not_found', 'No available channel',
+    'model not found', 'does not exist',
+)
+
+
+def _model_unavailable(status_code, body):
+    """只把 403/404/503 且带「模型不可用」标记的响应当作可切换信号。"""
+    if status_code not in (403, 404, 503):
+        return False
+    text = str(body or '').casefold()
+    return any(marker.casefold() in text for marker in MODEL_UNAVAILABLE_MARKERS)
+
+
+def model_candidates(requested, candidates=None):
+    """按「请求模型 → 候选列表」去重排序，空名不占位。"""
+    ordered = []
+    for name in (requested, *(candidates or VISION_FALLBACK)):
+        name = str(name or '').strip()
+        if name and name not in ordered:
+            ordered.append(name)
+    return ordered
 
 
 def _thinking_conflict(status_code, body):
@@ -184,9 +214,9 @@ def _read_sse(response, redact, on_content, on_reasoning, *, gemini=False):
     return ''.join(content_parts), ''.join(reasoning_parts)
 
 
-def analyze_stream(base_url, api_key, model, system_prompt, user_prompt, *,
-                   timeout=DEFAULT_ANALYSIS_TIMEOUT, on_content=None, on_reasoning=None, thinking=False,
-                   reference_paths=None, style_image_paths=None):
+def _analyze_once(base_url, api_key, model, system_prompt, user_prompt, *,
+                  timeout=DEFAULT_ANALYSIS_TIMEOUT, on_content=None, on_reasoning=None, thinking=False,
+                  reference_paths=None, style_image_paths=None):
     """Return complete content and reasoning, notifying callbacks per delta.
 
     Reuse the shared requests session and redaction. POST is sent once; a failed
@@ -219,7 +249,7 @@ def analyze_stream(base_url, api_key, model, system_prompt, user_prompt, *,
             payload = {
                 'systemInstruction': {'parts': [{'text': system_prompt}]},
                 'contents': [{'role': 'user', 'parts': [{'text': user_prompt}]}],
-                'generationConfig': {'temperature': 0.7, 'responseMimeType': 'application/json'},
+                'generationConfig': {'temperature': 0.7},
             }
             payload = apply_thinking_to_payload(payload, 'gemini', request_model, request_thinking)
         else:
@@ -300,6 +330,42 @@ def analyze_stream(base_url, api_key, model, system_prompt, user_prompt, *,
         ) from None
     finally:
         client.close()
+
+
+def analyze_stream(base_url, api_key, model, system_prompt, user_prompt, *,
+                   timeout=DEFAULT_ANALYSIS_TIMEOUT, on_content=None, on_reasoning=None, thinking=False,
+                   reference_paths=None, style_image_paths=None, candidates=None):
+    """按候选链依次尝试视觉模型；仅在「未输出任何内容且模型不可用」时回退。
+
+    一旦已经向 UI 吐过增量内容，就不再换模型重放，避免重复计费与半截文本。
+    """
+    emitted = False
+    last_error = None
+    for attempt_model in model_candidates(model, candidates):
+        def _track(text):
+            nonlocal emitted
+            emitted = True
+            if on_content:
+                on_content(text)
+
+        try:
+            return _analyze_once(
+                base_url, api_key, attempt_model, system_prompt, user_prompt,
+                timeout=timeout, on_content=(_track if on_content else None),
+                on_reasoning=on_reasoning, thinking=thinking,
+                reference_paths=reference_paths, style_image_paths=style_image_paths)
+        except EcommerceAnalysisError as exc:
+            # EcommerceAnalysisError 用 body_excerpt 保存脱敏后的原始响应体。
+            body = str(getattr(exc, 'body_excerpt', '') or exc)
+            if emitted or not _model_unavailable(getattr(exc, 'status_code', None), body):
+                raise
+            last_error = exc
+            logging.getLogger('storyboard').warning(
+                '模型 %s 在本线路不可用，自动切换下一个候选：%s', attempt_model, body[:120])
+            continue
+    raise EcommerceAnalysisError(
+        '当前线路没有可用的视觉分析模型（Gemini 分组可能已停用），'
+        f'最后错误：{last_error}') from last_error
 
 
 def parse_prompt_items(text, carousel_count, detail_count):

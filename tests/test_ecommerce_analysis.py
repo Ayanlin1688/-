@@ -334,7 +334,7 @@ class AnalysisStreamTests(unittest.TestCase):
         self.assertEqual(items, prompt_items())
         self.assertEqual(thoughts, ''.join(reasoning))
         self.assertEqual(''.join(content), text)
-        self.assertEqual(DEFAULT_ANALYSIS_MODEL, 'gemini-3.8-flash')
+        self.assertEqual(DEFAULT_ANALYSIS_MODEL, 'gemini-4-neon')
 
     def test_deepseek_v4_pro_keeps_sampling_parameters_when_switching_from_chat(self):
         with LocalAnalysisServer(b'data: [DONE]\n\n') as server:
@@ -352,7 +352,8 @@ class AnalysisStreamTests(unittest.TestCase):
         self.assertTrue(any('deepseek-chat 已切换为 deepseek-v4-pro' in line for line in logs.output))
 
     def test_actual_model_name_is_used_in_deepseek_error(self):
-        with LocalAnalysisServer(b'No available channel', status=503) as server:
+        # 非「模型不可用」的 503：核心层不得回退，只报当前实际模型名。
+        with LocalAnalysisServer(b'upstream temporarily unavailable', status=503) as server:
             with self.assertLogs('storyboard', level='INFO'):
                 with self.assertRaises(EcommerceAnalysisError) as caught:
                     self.analyze_via_local_fixture(
@@ -473,14 +474,15 @@ class AnalysisStreamTests(unittest.TestCase):
                                             DEFAULT_ANALYSIS_MODEL, '', ''), ('AB', '一二'))
 
     def test_http_503_has_status_redacted_bounded_body_and_no_retry(self):
-        body = ('No available channel for model; ' + FIXTURE_KEY + ' 渠道不可用 ' + 'x' * 600).encode('utf-8')
+        # 无「模型不可用」标记的 503 不属于可切换信号，必须只发一次请求。
+        body = ('upstream temporarily unavailable; ' + FIXTURE_KEY + ' 渠道不可用 ' + 'x' * 600).encode('utf-8')
         with LocalAnalysisServer(body, status=503) as server:
             with self.assertRaises(EcommerceAnalysisError) as caught:
                 analyze_stream(server.base_url, FIXTURE_KEY, DEFAULT_ANALYSIS_MODEL, '', '')
             self.assertEqual(len(server.calls), 1)
         error = caught.exception
         self.assertEqual(error.status_code, 503)
-        self.assertIn('No available channel', error.body_excerpt)
+        self.assertIn('upstream temporarily unavailable', error.body_excerpt)
         self.assertIn('渠道不可用', error.body_excerpt)
         self.assertEqual(len(error.body_excerpt), 500)
         self.assertNotIn(FIXTURE_KEY, error.body_excerpt)
@@ -543,7 +545,7 @@ class AnalysisStreamTests(unittest.TestCase):
         error = caught.exception
         self.assertEqual(error.category, 'analysis_timeout')
         self.assertEqual(error.user_message,
-                         '模型 gemini-3.8-flash：分析超时（180 秒），请切换模型或线路后重试')
+                         '模型 gemini-4-neon：分析超时（180 秒），请切换模型或线路后重试')
         self.assertFalse(error.retryable)
         self.assertFalse(error.switchable)
         self.assertNotIn(FIXTURE_KEY, str(error))
@@ -626,7 +628,7 @@ class GeminiAnalysisTests(unittest.TestCase):
         self.assertEqual(payload, {
             'systemInstruction': {'parts': [{'text': 'system'}]},
             'contents': [{'role': 'user', 'parts': [{'text': 'user'}]}],
-            'generationConfig': {'temperature': 0.7, 'responseMimeType': 'application/json'}})
+            'generationConfig': {'temperature': 0.7}})
         self.assertEqual(len(server.calls), 1)
 
     def test_native_gemini_thinking_config_merges_into_generation_config(self):
@@ -642,7 +644,7 @@ class GeminiAnalysisTests(unittest.TestCase):
                 payload = server.calls[0][3]
             # 基础 generationConfig 字段保留，thinkingConfig 只做合并。
             self.assertEqual(payload['generationConfig'], {
-                'temperature': 0.7, 'responseMimeType': 'application/json',
+                'temperature': 0.7,
                 'thinkingConfig': thinking_config})
             self.assertEqual(set(payload),
                              {'systemInstruction', 'contents', 'generationConfig'})

@@ -3,7 +3,7 @@
 from .video_prompt_limits import prompt_limit_for
 
 
-def validate_prompt(prompt, model, catalog=None):
+def validate_prompt(prompt, model=None, catalog=None):
     """Preserve the user's Unicode text and reject an invalid prompt."""
     if not isinstance(prompt, str) or not prompt.strip():
         raise ValueError('复刻要求不能为空')
@@ -13,7 +13,7 @@ def validate_prompt(prompt, model, catalog=None):
     return prompt
 
 
-def compose_prompt(prompt, image_count, model):
+def compose_prompt(prompt, image_count, model=None):
     """Append reference roles while retaining the user's exact wording."""
     prompt = validate_prompt(prompt, model)
     if type(image_count) is not int or not 1 <= image_count <= 6:

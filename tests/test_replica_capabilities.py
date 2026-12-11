@@ -376,5 +376,11 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
                 validate_project(project)
 
 
+def test_special_aliases_enabled():
+    """规范名（v3-special / muse-clip）直呼时也要命中能力表。"""
+    assert capabilities_for('v3-special')['enabled'] is True
+    assert capabilities_for('muse-clip')['enabled'] is True
+
+
 if __name__ == '__main__':
     unittest.main()

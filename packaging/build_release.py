@@ -81,6 +81,11 @@ def build_bundle() -> Path:
                      'ecommerce_platforms.json'):
         asset = ROOT / 'assets' / filename
         args += ['--add-data', f'{asset}{os.pathsep}assets']
+    # 图片/视频反推依赖 skills/ 下的提示词规范（visual-analysis、replica-hypit）。
+    # PyInstaller 的 --specpath 会在每次构建时重写 spec，所以这里必须显式带上。
+    skills_dir = ROOT / 'skills'
+    if skills_dir.is_dir():
+        args += ['--add-data', f'{skills_dir}{os.pathsep}skills']
     print('[build] PyInstaller 打包中（首次约 1–3 分钟）…')
     pyi.run(args)
     bundle = DIST / EXE_NAME

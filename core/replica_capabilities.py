@@ -42,6 +42,8 @@ _MODEL_RULES = {
     'magi2-1080': 'v3',
     'video-v3-特价版': 'v3-special',
     'muse(按条计费)': 'muse-clip',
+    'v3-special': 'v3-special',
+    'muse-clip': 'muse-clip',
     'seedance-2.5': 'conditional',
     'seedance2.5': 'conditional',
     'sd-2.5': 'conditional',

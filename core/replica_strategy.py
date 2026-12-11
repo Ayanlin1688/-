@@ -8,7 +8,7 @@ from __future__ import annotations
 
 
 def decide_shot_strategy(shot, product_changed=True, video_reference=True,
-                          is_end_card=False, is_static=False):
+                          is_end_card=True, is_static=False):
     """Decide the shot strategy and its channel/requirement contract.
 
     Priority (first match wins):

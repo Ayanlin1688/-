@@ -106,6 +106,7 @@ Maya says: "Let's go."
 文字/UI/水印/Logo/角标/可读文字/真实UI
 
 【强制声明】
+无背景音乐,仅保留环境音与人声和音效;画面禁字幕/文字/水印/Logo;禁止可读文字(指画面字幕文字,不含人声台词)
 原始概要：[reference generation] Metadata that must not become a shot.
 主体保留：<Subject 1>: fully_preserved
 <Subject 2>: fully_preserved
@@ -387,6 +388,14 @@ class ModelConversionTests(unittest.TestCase):
         unrelated_leading_line = '制作说明：保留这一行\n' + body
         untouched = convert_for_model(unrelated_leading_line, 'video-v2', enabled=False)
         self.assertEqual(untouched.text, unrelated_leading_line)
+
+
+def test_h3_to_v2_contains_required_clause():
+    """H3→V2 必须把平台强制口径写进【强制声明】，而不是只留分镜正文。"""
+    result = h3_to_v2(H3_PROMPT)
+    assert '【强制声明】' in result
+    assert '画面禁字幕' in result
+    assert '无背景音乐' in result
 
 
 if __name__ == '__main__':
