@@ -26,9 +26,49 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT = ROOT / 'temp' / 'ui_probe'
+SKIP_LOG = ROOT / 'temp' / 'ui_probe' / 'skip-log.jsonl'
 MODULE = 'ui.main_window'
 CLASS_NAME = 'MainWindow'
 DEFAULT_SCALES = '1,1.25,1.5,1.75'
+
+
+def record_skip(reason: str, extra: dict | None = None) -> dict:
+    """每次 SKIP 都留痕：门禁放行但不能悄无声息，供 --audit-skips 汇总。"""
+    from datetime import datetime
+    entry = {
+        'at': datetime.now().astimezone().isoformat(timespec='seconds'),
+        'reason': reason,
+        'project_root': str(ROOT),
+    }
+    if extra:
+        entry.update(extra)
+    try:
+        SKIP_LOG.parent.mkdir(parents=True, exist_ok=True)
+        with SKIP_LOG.open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+    return entry
+
+
+def audit_skips() -> int:
+    """打印 SKIP 汇总：总次数、按原因分组、最近 5 条。"""
+    if not SKIP_LOG.is_file():
+        print('无 SKIP 记录（%s 不存在）' % SKIP_LOG)
+        return 0
+    try:
+        entries = [json.loads(line) for line in SKIP_LOG.read_text(encoding='utf-8').splitlines() if line.strip()]
+    except (OSError, ValueError) as exc:
+        print('SKIP 日志解析失败：%s' % exc)
+        return 1
+    from collections import Counter
+    print('SKIP 记录：%d 条  日志=%s' % (len(entries), SKIP_LOG))
+    for reason, count in Counter(entry.get('reason', '?') for entry in entries).most_common():
+        print('  %-24s %d 次' % (reason, count))
+    print('最近 5 条：')
+    for entry in entries[-5:]:
+        print('  %s  %s  %s' % (entry.get('at'), entry.get('reason'), entry.get('detail', '')))
+    return 0
 
 
 def resolve_probe(explicit: str | None) -> Path | None:
@@ -48,6 +88,21 @@ def resolve_probe(explicit: str | None) -> Path | None:
         if candidate.is_file():
             return candidate
     return None
+
+
+def probe_candidates(explicit: str | None) -> list[str]:
+    """与 resolve_probe 同源的候选列表，仅用于 SKIP 留痕时记录搜索路径。"""
+    out = []
+    if explicit:
+        out.append(explicit)
+    if os.getenv('YANLIN_UI_PROBE'):
+        out.append(os.environ['YANLIN_UI_PROBE'])
+    if os.getenv('DSH_HOME'):
+        out.append(str(Path(os.environ['DSH_HOME']) / 'skills' / 'software-dev-guide-agent'
+                       / 'scripts' / 'qt_runtime_probe.py'))
+    out.append(str(Path.home() / '.dsh' / 'skills' / 'software-dev-guide-agent'
+                   / 'scripts' / 'qt_runtime_probe.py'))
+    return out
 
 
 def run_probe(probe: Path, out_dir: Path, scales: str) -> tuple[bool, str, dict]:
@@ -136,7 +191,12 @@ def main() -> int:
     parser.add_argument('--probe', help='qt_runtime_probe.py 路径')
     parser.add_argument('--scales', default=DEFAULT_SCALES, help='逗号分隔的缩放档，默认 1,1.25,1.5,1.75')
     parser.add_argument('--out', default=str(OUT), help='输出目录')
+    parser.add_argument('--audit-skips', action='store_true',
+                        help='只打印 SKIP 留痕汇总，不跑探针')
     args = parser.parse_args()
+
+    if args.audit_skips:
+        return audit_skips()
 
     OUT_ACTUAL = Path(args.out).resolve()
     OUT_ACTUAL.mkdir(parents=True, exist_ok=True)
@@ -151,8 +211,13 @@ def main() -> int:
 
     probe = resolve_probe(args.probe)
     if probe is None:
-        emit('探针: 未找到 → SKIP（不计入判定）')
+        entry = record_skip('probe-not-found',
+                            {'candidates': probe_candidates(args.probe),
+                             'scales': args.scales})
+        emit('探针: 未找到 → SKIP（不计入判定；已留痕 %s）' % SKIP_LOG.name)
+        emit('留痕时间: %s' % entry['at'])
         emit('提示: 设 YANLIN_UI_PROBE 指向 qt_runtime_probe.py，或让 DSH_HOME/skills 下存在 software-dev-guide-agent')
+        emit('审计: py -3.12 scripts/ui_probe_gate.py --audit-skips')
         emit('=' * 72)
         emit('总判定: SKIP')
         (OUT_ACTUAL / 'probe_report.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')

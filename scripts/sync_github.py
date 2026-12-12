@@ -47,12 +47,33 @@ def probe_verdict():
     return False, 'FAIL  ' + tail
 
 
+def record_gate_skip(reason, changed):
+    """把 --skip-ui-probe 的跳过写进与探针同一份日志，便于 --audit-skips 汇总。"""
+    import json
+    from datetime import datetime
+    path = ROOT / 'temp' / 'ui_probe' / 'skip-log.jsonl'
+    entry = {
+        'at': datetime.now().astimezone().isoformat(timespec='seconds'),
+        'reason': 'skip-ui-probe-flag',
+        'detail': reason,
+        'files': list(changed)[:20],
+        'project_root': str(ROOT),
+    }
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open('a', encoding='utf-8') as stream:
+            stream.write(json.dumps(entry, ensure_ascii=False) + '\n')
+    except OSError:
+        pass
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--message', default='refactor: 同步软件代码修改')
     parser.add_argument('--message-file', type=Path)
-    parser.add_argument('--skip-ui-probe', action='store_true',
-                        help='跳过 UI 探针门禁（仅在探针环境不可用时使用，并在提交说明里注明）')
+    parser.add_argument('--skip-ui-probe', metavar='REASON', default=None,
+                        help='跳过 UI 探针门禁并给出原因；提交说明里也必须出现 '
+                             '"[SKIP-UI-PROBE] <原因>"，否则拒绝提交')
     args = parser.parse_args()
     message = args.message_file.read_text(encoding='utf-8').strip() if args.message_file else args.message
 
@@ -66,7 +87,18 @@ def main():
                   '确需跳过请加 --skip-ui-probe 并在提交说明里写明原因', flush=True)
             return 1
     elif changed:
-        print(f'[SKIP] UI 探针门禁被 --skip-ui-probe 跳过（{len(changed)} 个 UI 文件）', flush=True)
+        # 跳过门禁必须留痕且可核对：空原因、或提交说明里没有对应标记，一律拒绝。
+        reason = (args.skip_ui_probe or '').strip()
+        marker = '[SKIP-UI-PROBE]'
+        if not reason:
+            print('ERROR: --skip-ui-probe 必须给出非空原因', flush=True)
+            return 1
+        if marker not in message or reason not in message:
+            print('ERROR: 提交说明里必须出现 "%s %s"，否则无法追溯这次跳过' % (marker, reason),
+                  flush=True)
+            return 1
+        record_gate_skip(reason, changed)
+        print('[SKIP] UI 探针门禁被跳过（%d 个 UI 文件）: %s' % (len(changed), reason), flush=True)
 
     config = ConfigManager().load_config()
     secrets = repository_secrets(config)
