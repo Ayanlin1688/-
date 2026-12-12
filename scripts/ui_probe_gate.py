@@ -392,7 +392,9 @@ def main() -> int:
         emit('审计: py -3.12 scripts/ui_probe_gate.py --audit-skips')
         emit('=' * 72)
         if args.allow_skip:
-            emit('总判定: PASS（探针不可用，已按 --allow-skip 放行；留痕见上）')
+            # 语义必须与「通过」区分：任何消费方（sync_github / CI / 人工）看到
+            # SKIP-ALLOWED 就该判 FAIL，否则补上 --allow-skip 就能整体放行成假绿。
+            emit('总判定: SKIP-ALLOWED（探针不可用，已按 --allow-skip 放行；留痕见上）')
             code = 0
         else:
             emit('总判定: FAIL（探针不可用：SKIP 不再视为通过）')

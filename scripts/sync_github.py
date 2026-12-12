@@ -67,6 +67,10 @@ def probe_verdict():
         # 档数下限：YANLIN_PROBE_SCALES 能把档位下调且自洽通过，这里硬断言跑满四档。
         if '4 档 ×' not in output:
             return False, 'FAIL（未跑满 4 档，实际：%s）' % tail
+        # 放行标记与通过标记必须分开：门禁带 --allow-skip 时输出 SKIP-ALLOWED 但退出码 0，
+        # 谁给本函数的 cmd 补上 --allow-skip 就会被这里挡住，不会变成整体假绿。
+        if 'SKIP-ALLOWED' in output:
+            return False, 'FAIL（门禁被 --allow-skip 放行，不算通过：%s）' % tail
         return True, 'PASS  ' + tail
     return False, 'FAIL  ' + tail
 
