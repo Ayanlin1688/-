@@ -24,6 +24,15 @@ DEFAULT_ANALYSIS_MODEL = 'gemini-4-neon'
 ANALYSIS_TIMEOUT_SECONDS = 180
 DEFAULT_ANALYSIS_TIMEOUT = (15, ANALYSIS_TIMEOUT_SECONDS)
 
+# 参考图上限：视觉模型请求的保守上限，测试按 4 锁定该行为。
+#
+# 已知不一致（保留，不要在没有上游验证的情况下改大）：反推页按 shots[:6] 抽帧并
+# 告诉用户「已抽取 M 帧」，而这里只取前 4 张，第 5/6 帧不会进入请求，也没有提示。
+# 想改大这个常量之前，必须先在一个真正可用的视觉模型上验证「6 张图的请求能被接受
+# 且各图都被计入 image_tokens」——本机当前的中转站分组已停用，无法验证，
+# 贸然放宽会把「静默少发」换成「整请求被上游拒绝」，那是更差的失败形态。
+MAX_ANALYSIS_REFERENCES = 4
+
 # 视觉分析按「Gemini 优先」排序；当前线路的分组若未开通，核心层自动回退，
 # 中转站开通 Gemini-4 分组后无需改代码即自动走 Gemini。
 VISION_FALLBACK = (
@@ -69,13 +78,14 @@ def _analysis_reference_selection(reference_paths, style_image_paths=()):
     paths = [str(Path(path)) for path in (reference_paths or ())]
     styles = [str(Path(path)) for path in (style_image_paths or ())]
     if styles:
+        # 电商图场景：3 张商品 + 1 张风格，刻意保持 4 张的配比。
         style_set = set(styles)
         products = [path for path in paths if path not in style_set]
         selected = products[:3]
         if styles[-1] in paths:
             selected.append(styles[-1])
-        return selected[:4]
-    return paths[:4]
+        return selected[:MAX_ANALYSIS_REFERENCES]
+    return paths[:MAX_ANALYSIS_REFERENCES]
 
 
 def _encode_analysis_reference(path):
