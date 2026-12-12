@@ -775,5 +775,9 @@ class PageTransition(QWidget):
 
     def paintEvent(self, event):
         painter = QPainter(self)
-        painter.drawPixmap(self.rect(), self.old)
+        # old 是切页前抓的快照，尺寸可能小于切换后的 rect（stack 宽度在 show()
+        # 后还会分步收敛一到两步，实测 1170→1127）。用 drawPixmap(self.rect(), ...)
+        # 会把旧页横向压扁，用户会看到 120ms 的形变；这里按快照原始尺寸绘制，
+        # 让未覆盖的右缘直接露出正在淡入的新页。
+        painter.drawPixmap(0, 0, self.old)
         painter.setOpacity(self.blend); painter.drawPixmap(self.rect(), self.new)

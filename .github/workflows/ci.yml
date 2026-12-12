@@ -35,7 +35,8 @@ jobs:
     name: UI 探针四档矩阵（Windows）
     runs-on: windows-latest
     timeout-minutes: 20
-    needs: tests
+    # 不依赖 tests：tests 挂掉时 needs 会让探针整个跳过，看起来却像通过（假绿）。
+    # 探针自带 pip install，独立可跑；两边的红都要能看到。
     env:
       QT_QPA_PLATFORM: offscreen
       # 逻辑 DPI 与字体回退在 CI 上不稳定，固定成与本地一致的基线

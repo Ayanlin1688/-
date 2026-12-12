@@ -547,8 +547,14 @@ class _BatchCase(unittest.TestCase):
         page = self.page
         page.rows[0].set_name('防抖草稿')
         self.assertTrue(page._draft_timer.isActive())
-        QTest.qWait(700)
-        self.assertTrue(self.draft_path().is_file())
+        # 500ms 去抖 + 磁盘写：固定 qWait(700) 只留 1.4x 余量，而落盘耗时无上界。
+        # 改成轮询到文件出现，同时仍用 assertFalse(timer.isActive()) 保证去抖语义。
+        deadline = 3000
+        waited = 0
+        while waited < deadline and not self.draft_path().is_file():
+            QTest.qWait(20)
+            waited += 20
+        self.assertTrue(self.draft_path().is_file(), '草稿未在 3000ms 内落盘')
         data = json.loads(self.draft_path().read_text(encoding='utf-8'))
         self.assertEqual(data['rows'][0]['product_name'], '防抖草稿')
         self.assertFalse(page._draft_timer.isActive())

@@ -91,7 +91,18 @@ class V387ClickLatencyTests(unittest.TestCase):
                 [c for c in spy.call_args_list
                  if c.args and c.args[0] == ('task_strategy', 'max_concurrency')], [],
                 '去抖期内不得写并发配置')
-            QTest.qWait(380)
+            # 去抖窗口 300ms，固定 qWait(380) 只有 1.2x 余量，满载时会晚到。
+            # 轮询到真正写入为止（上限 1500ms），仍断言恰好一次。
+            deadline = 1500
+            waited = 0
+            while waited < deadline:
+                self.app.processEvents()
+                writes = [c for c in spy.call_args_list
+                          if c.args and c.args[0] == ('task_strategy', 'max_concurrency')]
+                if writes:
+                    break
+                QTest.qWait(20)
+                waited += 20
             self.app.processEvents()
             writes = [c for c in spy.call_args_list
                       if c.args and c.args[0] == ('task_strategy', 'max_concurrency')]
