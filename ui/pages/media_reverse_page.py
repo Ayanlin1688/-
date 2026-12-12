@@ -57,8 +57,14 @@ _USER = (
     '视频：逐镜【镜头 01】输出镜头类型、相机动作、主体与动作、环境细节，并在每镜后输出'
     '英文 Video Generation Prompt。用清晰分段，不要输出 JSON。'
 )
-_GEMINI_FALLBACK = ('gemini-4-argon', 'gemini-4-carbon', 'gemini-4-hydrogen',
-                    'gemini-4-neon', 'gemini-3.8-flash', 'gemini-3.1-pro-preview')
+# 兜底列表：只在 set_catalog() 拿不到目录时用。正常路径是 model_catalog 从
+# 中转站 /v1/models 实时拉取 → changed 信号 → set_catalog() 按 gemini- 前缀
+# 过滤后填充下拉框（见下方 set_catalog / main_window 的接线），也就是
+# 「上游有什么 Gemini 就上什么」。
+# 这里只留上游确实存在的名字：gemini-4-argon / gemini-3.8-flash /
+# gemini-3.1-pro-preview 在中转站并不存在，留着会让首次打开时默认选中一个
+# 请求必然失败的模型。
+_GEMINI_FALLBACK = ('gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen')
 _EXT = {'video': ('.mp4', '.webm', '.mov'), 'image': ('.png', '.jpg', '.jpeg', '.webp')}
 
 
