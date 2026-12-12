@@ -21,7 +21,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          # 与 decisions#1 的验收基线一致（3.12.8 + PyQt5 5.15.11）。
+          # 之前 tests 与 build 都用 3.13，会让「CI 绿、本地红」这类差异更难定位；
+          # 打包也应在与开发一致的解释器上进行。
+          python-version: '3.12'
       - name: 安装依赖
         run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: 全量单元测试
@@ -103,7 +106,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.13'
+          # 与 decisions#1 的验收基线一致（3.12.8 + PyQt5 5.15.11）。
+          # 之前 tests 与 build 都用 3.13，会让「CI 绿、本地红」这类差异更难定位；
+          # 打包也应在与开发一致的解释器上进行。
+          python-version: '3.12'
       - name: 安装依赖
         run: python -m pip install --disable-pip-version-check -r requirements.txt "pyinstaller==6.22.2"
       - name: 构建免安装包与便携 zip

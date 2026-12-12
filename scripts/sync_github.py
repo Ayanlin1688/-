@@ -15,7 +15,9 @@ sys.path.insert(0, str(ROOT))
 from core.config_manager import ConfigManager
 from core.repository_sync import RepositorySync, GitSyncError, repository_secrets
 
-UI_SCOPE = ('ui', 'core', 'main.py')
+# tests 也纳入：只动测试的提交约占全部提交的 10%，平均只多 4.7 秒，
+# 但它堵住的是「先改测试让门禁变绿」这条唯一还敞着的绕过路径。
+UI_SCOPE = ('ui', 'core', 'main.py', 'tests')
 # 门禁自身、以及决定门禁怎么跑的脚本也要纳入：否则改 scripts/ui_probe_gate.py
 # 就能让门禁恒过而不触发任何检查（只读审计列出的绕过路径之一）。
 GATE_SCOPE = ('scripts/ui_probe_gate.py', 'scripts/sync_github.py', 'scripts/probe',
