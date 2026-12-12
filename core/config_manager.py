@@ -21,7 +21,7 @@ from .model_catalog import normalize_model_id
 DEFAULT_CONFIG: dict[str, Any] = {
     "paths": {"prompts": "", "images": "", "output": ""},
     "ecommerce": {
-        "analysis_model": "gemini-3.8-flash",
+        "analysis_model": "gemini-4-neon",
         "image_model": "gpt-image-2.5-sunburst",
         "default_tier": "1K",
         "default_carousel_ratio": "1:1",

@@ -505,7 +505,7 @@ class EcommercePage(QWidget):
         self.analysis_model_picker.setMinimumWidth(px(260))
         self.analysis_model_picker.set_models(
             catalog_snapshot(config_manager, 'chat'),
-            defaults.get('analysis_model', 'gemini-3.8-flash'), kind='chat')
+            defaults.get('analysis_model', 'gemini-4-neon'), kind='chat')
         self.analysis_line_label = CaptionLabel()
         self.analysis_line_combo = ComboBox()
         self.analysis_line_combo.setObjectName('ecommerceAnalysisLine')

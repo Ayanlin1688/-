@@ -14,7 +14,7 @@ from .model_catalog import classify_model, normalize_model_id
 _CHAT_MODEL_ORDER = (
     'claude-haiku-4-5',
     'claude-haiku-4-5-20251001',
-    'gemini-3.8-flash',
+    'gemini-4-neon',
     'gemini-3-flash-preview',
     'gpt-5.6-sol',
     'claude-sonnet-5',

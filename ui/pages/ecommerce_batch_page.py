@@ -66,7 +66,7 @@ DRAFT_FILENAME = 'ecommerce_batch_draft.json'
 DRAFT_VERSION = 1
 DRAFT_DEBOUNCE_MS = 500
 DEFAULT_IMAGE_MODEL = 'gpt-image-2.5-sunburst'
-DEFAULT_ANALYSIS_MODEL = 'gemini-3.8-flash'
+DEFAULT_ANALYSIS_MODEL = 'gemini-4-neon'
 FALLBACK_TIER = '2K'
 
 

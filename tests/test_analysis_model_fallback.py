@@ -33,7 +33,7 @@ def test_analyze_stream_falls_back_when_model_unavailable(monkeypatch):
 
     monkeypatch.setattr(analysis, '_analyze_once', fake)
     assert analysis.analyze_stream('u', 'k', 'gemini-4-neon', 's', 'p') == ('ok', '')
-    assert calls == ['gemini-4-neon', 'gemini-4-carbon']
+    assert calls == ['gemini-4-neon', 'gemini-4-hydrogen']
 
 
 def test_no_fallback_after_content_emitted(monkeypatch):

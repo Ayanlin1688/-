@@ -97,17 +97,17 @@ class LineProbeTests(unittest.TestCase):
         self.assertEqual(ProbeFixture.chat_calls, [])
 
     def test_chat_tries_allowlist_in_order_and_reports_hit_model(self):
-        ProbeFixture.chat_statuses = {'claude-haiku-4-5': 404, 'gemini-3.8-flash': 503}
+        ProbeFixture.chat_statuses = {'claude-haiku-4-5': 404, 'gemini-4-neon': 503}
         snapshot = {
             'gpt-5.6-sol': {'id': 'gpt-5.6-sol', 'kind': 'chat'},
-            'gemini-3.8-flash': {'id': 'gemini-3.8-flash', 'kind': 'chat'},
+            'gemini-4-neon': {'id': 'gemini-4-neon', 'kind': 'chat'},
             'claude-haiku-4-5': {'id': 'claude-haiku-4-5', 'kind': 'chat'},
             'gpt-image-2': {'id': 'gpt-image-2', 'kind': 'image'},
         }
         result = probe_line(self.base, 'fixture-api-key', 'chat', models=snapshot)
         self.assertTrue(result['ok'])
         self.assertEqual(ProbeFixture.chat_calls,
-                         ['claude-haiku-4-5', 'gemini-3.8-flash', 'gpt-5.6-sol'])
+                         ['claude-haiku-4-5', 'gemini-4-neon', 'gpt-5.6-sol'])
         self.assertEqual(result['model'], 'gpt-5.6-sol')
         self.assertIn('gpt-5.6-sol', result['message'])
 

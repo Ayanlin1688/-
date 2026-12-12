@@ -64,7 +64,7 @@ _USER = (
 # 这里只留上游确实存在的名字：gemini-4-argon / gemini-3.8-flash /
 # gemini-3.1-pro-preview 在中转站并不存在，留着会让首次打开时默认选中一个
 # 请求必然失败的模型。
-_GEMINI_FALLBACK = ('gemini-4-neon', 'gemini-4-carbon', 'gemini-4-hydrogen')
+_GEMINI_FALLBACK = ('gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite')
 _EXT = {'video': ('.mp4', '.webm', '.mov'), 'image': ('.png', '.jpg', '.jpeg', '.webp')}
 
 

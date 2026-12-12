@@ -170,7 +170,7 @@ class _BatchCase(unittest.TestCase):
         self.assertEqual(len(page.carousel_ratios.buttons()), 9)
         self.assertEqual(len(page.detail_ratios.buttons()), 9)
         self.assertEqual(sorted(page.carousel_ratios.buttons()), sorted(RATIOS))
-        self.assertEqual(page.analysis_model_value(), 'gemini-3.8-flash')
+        self.assertEqual(page.analysis_model_value(), 'gemini-4-neon')
         self.assertEqual(page.image_model_value(), 'gpt-image-2.5-sunburst')
         self.assertEqual(page.tier_value(), '1K')
         self.assertTrue(page.carousel_check.isChecked())
