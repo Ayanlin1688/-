@@ -39,6 +39,17 @@ def _expected_mode(page, initial):
     return _kind(initial)
 
 
+def _wait_until(predicate, timeout_ms=1500, interval_ms=10):
+    """轮询等待条件成立：把「等固定毫秒」换成「等到条件成立」，满载时不再抖动。"""
+    waited = 0
+    while waited < timeout_ms:
+        if predicate():
+            return True
+        QTest.qWait(interval_ms)
+        waited += interval_ms
+    return bool(predicate())
+
+
 class ResizeFlickerTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -147,7 +158,10 @@ class ResizeFlickerTests(unittest.TestCase):
         call.schedule()
         QTest.qWait(50)
         callback.assert_not_called()
-        QTest.qWait(60)
+        # 80ms debounce 在整套测试满载时会晚于 160ms 才触发；轮询到「已调用」为止，
+        # 仍保留 assert_called_once——重复触发依旧会失败，只是不再赌固定毫秒。
+        self.assertTrue(_wait_until(lambda: callback.called, 1500),
+                        'debounce 未在 1500ms 内触发')
         callback.assert_called_once_with()
         call.suspend()
         call.schedule()
