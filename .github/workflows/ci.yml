@@ -50,15 +50,30 @@ jobs:
       - name: 安装依赖
         run: python -m pip install --disable-pip-version-check -r requirements.txt
       - name: 校验 vendored 探针未被改动
+        env:
+          # 期望值在 PROBE.sha256 与本文件各存一份，形成双向自证：
+          # 只改探针+清单会被这里拦住；连本文件一起改则会出现在 code review 里。
+          # 更新探针时两处必须同步改，否则本步骤会失败（这是刻意的）。
+          EXPECT_QT_RUNTIME: 'be269cbb364ee0950d3c99e9f9c44282bf742433a33629943d9904e4c8803f10'
+          EXPECT_QT_STATE: '59a291fc47a85573913f6697560fb611fba17d05afc777efa1c097cdb13e686d'
         shell: pwsh
         run: |
-          $expected = Get-Content scripts/probe/PROBE.sha256 | Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+qt_' }
-          foreach ($line in $expected) {
+          $manifest = @{}
+          foreach ($line in (Get-Content scripts/probe/PROBE.sha256 | Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+qt_' })) {
             $hash, $name = $line -split '\s+'
-            $actual = (Get-FileHash "scripts/probe/$name" -Algorithm SHA256).Hash.ToLower()
-            if ($actual -ne $hash) { throw "vendored 探针被改动：$name 期望 $hash 实际 $actual" }
+            $manifest[$name] = $hash.ToLower()
           }
-          Write-Host "PASS: vendored 探针哈希一致"
+          if ($manifest['qt_runtime_probe.py'] -ne $env:EXPECT_QT_RUNTIME) {
+            throw "PROBE.sha256 被改动：qt_runtime_probe.py 清单值=$($manifest['qt_runtime_probe.py']) 期望=$($env:EXPECT_QT_RUNTIME)"
+          }
+          if ($manifest['qt_state_probe.py'] -ne $env:EXPECT_QT_STATE) {
+            throw "PROBE.sha256 被改动：qt_state_probe.py 清单值=$($manifest['qt_state_probe.py']) 期望=$($env:EXPECT_QT_STATE)"
+          }
+          foreach ($name in $manifest.Keys) {
+            $actual = (Get-FileHash "scripts/probe/$name" -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $manifest[$name]) { throw "vendored 探针被改动：$name 期望 $($manifest[$name]) 实际 $actual" }
+          }
+          Write-Host "PASS: 探针文件与清单、CI 内期望值三方一致"
       - name: 四档探针（SKIP/缺档一律视为失败）
         shell: pwsh
         run: |
