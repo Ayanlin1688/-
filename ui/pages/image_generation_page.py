@@ -1164,8 +1164,13 @@ class ImageGenerationPage(QWidget):
                     color('image_generation_submit'),
                     color('image_generation_submit_hover'), color('image_generation_submit_pressed'),
                     color('image_generation_submit_disabled'), colors['text3']))
+        # Fluent 的 QStyleSheetStyle 在主题切换时会重新 compose 按钮样式：直接
+        # setStyleSheet 的规则会被后续 compose 覆盖（组合跑时 cta 变成
+        # 'PushButton, ToolButton, ToggleButton, ...' 那串默认样式，与 submit 不再一致）。
+        # setCustomStyleSheet 会把规则登记为 Fluent 的主题源，compose 时保留。
+        from qfluentwidgets import setCustomStyleSheet
         for button in (self.submit_button, self.cta_button):
-            button.setStyleSheet(rule)
+            setCustomStyleSheet(button, rule, rule)
             button.setFixedHeight(px(44))
             button.setIconSize(QSize(px(16), px(16)))
 

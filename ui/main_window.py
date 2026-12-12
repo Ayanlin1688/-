@@ -2288,6 +2288,16 @@ class MainWindow(FluentWindow):
         self.workspace_page.shutdown()
         self._drain_page_threads()
         _LIVE_WINDOWS.discard(self)
+        # 应用级焦点来源过滤器随页面创建并装到 QApplication（见 ui/components/
+        # ui_visual_common.py 的 FocusSourceFilter）。PyQt 对象未及时析构时，多个过滤器
+        # 会同时响应鼠标按下，把键盘焦点环写进普通按钮、抬高其 sizeHint，使 hover/press
+        # 动画断言只在组合跑时失败。关窗时显式摘除本窗口子树内的过滤器。
+        try:
+            from .components.ui_visual_common import FocusSourceFilter
+            for focus_filter in self.findChildren(FocusSourceFilter):
+                focus_filter.uninstall()
+        except (ImportError, AttributeError, RuntimeError):
+            pass
         super().closeEvent(event)
 
     def _shutdown_pages(self):
