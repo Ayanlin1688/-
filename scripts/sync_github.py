@@ -1,10 +1,11 @@
 """Commit verified changes once, then push only to origin.
 
 提交前会对 ui/ core/ main.py 的改动跑一次 UI 探针门禁：几何、截断、对比度与折叠态
-全绿才允许提交，避免视觉回归混进历史。探针装在用户级 skill 目录，缺失时门禁输出
-SKIP 不阻断；确需跳过时用 ``--skip-ui-probe`` 并说明理由。
+全绿才允许提交，避免视觉回归混进历史。门禁输出 SKIP、或门禁脚本本身缺失时，一律
+按失败处理（SKIP 不再放行）；确需跳过时用 ``--skip-ui-probe`` 并说明理由。
 """
 import argparse
+import os
 import subprocess
 from pathlib import Path
 import sys
@@ -15,7 +16,13 @@ from core.config_manager import ConfigManager
 from core.repository_sync import RepositorySync, GitSyncError, repository_secrets
 
 UI_SCOPE = ('ui', 'core', 'main.py')
-PROBE_SCALES = '1'
+# 门禁自身、以及决定门禁怎么跑的脚本也要纳入：否则改 scripts/ui_probe_gate.py
+# 就能让门禁恒过而不触发任何检查（只读审计列出的绕过路径之一）。
+GATE_SCOPE = ('scripts/ui_probe_gate.py', 'scripts/sync_github.py', 'scripts/probe',
+              '.github/workflows/ci.yml', 'requirements.txt')
+# 默认四档。以前写死 '1'，于是本地与 CI 都只验 100% 一档，125%/150%
+# （Windows 笔记本最常见的两档）从来没进过门禁。
+PROBE_SCALES = os.getenv('YANLIN_PROBE_SCALES', '1,1.25,1.5,1.75')
 
 
 def _git_lines(*args):
@@ -33,16 +40,33 @@ def ui_changed_files():
     return sorted(collected)
 
 
+def gate_changed_files():
+    """门禁脚本自身的改动：改了门禁就必须重新完整跑一遍，不能借作用域豁免。"""
+    collected = set()
+    for args in (('diff', '--cached', '--name-only'),
+                 ('diff', '--name-only'),
+                 ('ls-files', '--others', '--exclude-standard')):
+        collected.update(_git_lines(*args, '--', *GATE_SCOPE))
+    return sorted(collected)
+
+
 def probe_verdict():
-    """返回 (是否放行, 说明)。探针缺失时放行并标 SKIP。"""
+    """返回 (是否放行, 说明)。门禁缺失或输出 SKIP 时一律不放行，避免假绿。"""
     gate = ROOT / 'scripts' / 'ui_probe_gate.py'
     if not gate.is_file():
-        return True, 'SKIP（scripts/ui_probe_gate.py 缺失）'
+        return False, 'FAIL（scripts/ui_probe_gate.py 缺失，门禁不可用）'
     proc = subprocess.run([sys.executable, '-X', 'utf8', str(gate), '--scales', PROBE_SCALES],
-                          capture_output=True, text=True, cwd=str(ROOT))
-    lines = [line for line in (proc.stdout or '').strip().splitlines() if line.strip()]
+                          capture_output=True, text=True, encoding='utf-8', errors='replace',
+                          cwd=str(ROOT))
+    output = (proc.stdout or '') + (proc.stderr or '')
+    lines = [line for line in output.strip().splitlines() if line.strip()]
     tail = ' | '.join(lines[-2:]) if lines else '(无输出)'
+    # 门禁不再有「总判定: SKIP」这条输出：探针缺失走退出码 3、可信度自检走 4、
+    # 结论失败走 1，全部落到下面的非零分支，不会再出现 SKIP 被当 PASS。
     if proc.returncode == 0:
+        # 档数下限：YANLIN_PROBE_SCALES 能把档位下调且自洽通过，这里硬断言跑满四档。
+        if '4 档 ×' not in output:
+            return False, 'FAIL（未跑满 4 档，实际：%s）' % tail
         return True, 'PASS  ' + tail
     return False, 'FAIL  ' + tail
 
@@ -77,7 +101,19 @@ def main():
     args = parser.parse_args()
     message = args.message_file.read_text(encoding='utf-8').strip() if args.message_file else args.message
 
-    changed = ui_changed_files()
+    # 探针基线与清单同批改动时，必须显式签字：否则「升级探针」和「让门禁恒过」
+    # 在 git 里长得一模一样（审计：清单与被测探针同源自证，无法自动辨别语义）。
+    baseline_touched = sorted(
+        set(_git_lines('diff', '--cached', '--name-only', '--', 'scripts/probe'))
+        | set(_git_lines('diff', '--name-only', '--', 'scripts/probe'))
+        | set(_git_lines('ls-files', '--others', '--exclude-standard', '--', 'scripts/probe')))
+    if baseline_touched and '[PROBE-BASELINE]' not in message:
+        print('ERROR: 改动了探针基线（%d 个文件：%s），提交说明里必须出现 '
+              '"[PROBE-BASELINE] <原因>"，否则无法区分「升级探针」与「让门禁恒过」'
+              % (len(baseline_touched), ', '.join(baseline_touched[:4])), flush=True)
+        return 1
+
+    changed = sorted(set(ui_changed_files()) | set(gate_changed_files()))
     if changed and not args.skip_ui_probe:
         ok, detail = probe_verdict()
         print(f'[{"PASS" if ok else "FAIL"}] UI 探针门禁（{len(changed)} 个 UI 文件）: {detail}',

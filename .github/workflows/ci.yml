@@ -31,6 +31,53 @@ jobs:
           YANLIN_STARTUP_PLATFORM: offscreen
         run: python -X utf8 scripts/check_startup.py
 
+  ui-probe:
+    name: UI 探针四档矩阵（Windows）
+    runs-on: windows-latest
+    timeout-minutes: 20
+    needs: tests
+    env:
+      QT_QPA_PLATFORM: offscreen
+      # 逻辑 DPI 与字体回退在 CI 上不稳定，固定成与本地一致的基线
+      QT_SCALE_FACTOR: '1'
+      QT_ENABLE_HIGHDPI_SCALING: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          # 与本地验收口径一致（3.12.8 + PyQt5 5.15.11），不要跟着 tests 用 3.13
+          python-version: '3.12'
+      - name: 安装依赖
+        run: python -m pip install --disable-pip-version-check -r requirements.txt
+      - name: 校验 vendored 探针未被改动
+        shell: pwsh
+        run: |
+          $expected = Get-Content scripts/probe/PROBE.sha256 | Where-Object { $_ -match '^[0-9a-fA-F]{64}\s+qt_' }
+          foreach ($line in $expected) {
+            $hash, $name = $line -split '\s+'
+            $actual = (Get-FileHash "scripts/probe/$name" -Algorithm SHA256).Hash.ToLower()
+            if ($actual -ne $hash) { throw "vendored 探针被改动：$name 期望 $hash 实际 $actual" }
+          }
+          Write-Host "PASS: vendored 探针哈希一致"
+      - name: 四档探针（SKIP/缺档一律视为失败）
+        shell: pwsh
+        run: |
+          # 输出里有中文断言（"4 档 ×" / "总判定: FAIL"），en-US runner 默认编码会失配
+          [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+          $OutputEncoding = [System.Text.Encoding]::UTF8
+          python -X utf8 scripts/ui_probe_gate.py --scales 1,1.25,1.5,1.75 2>&1 | Tee-Object -FilePath probe.log
+          $code = $LASTEXITCODE
+          if (Select-String probe.log -Pattern '总判定: FAIL' -Quiet) { throw "门禁 FAIL（exit=$code）" }
+          if ($code -ne 0) { throw "门禁非零退出（exit=$code）" }
+          if (-not (Select-String probe.log -Pattern '4 档 ×' -Quiet)) { throw "未跑到四档，实际输出见上" }
+      - name: 上传探针证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-probe-${{ github.run_number }}
+          path: temp/ui_probe
+          retention-days: 14
+
   build:
     name: 免安装包构建
     runs-on: windows-latest

@@ -160,8 +160,10 @@ class VisualMotionTests(unittest.TestCase):
             _wait_until(lambda: not dot.property('pulseRunning')),
             'status dot kept pulsing after minimize: pulseRunning=%r'
             % dot.property('pulseRunning'))
-        self.window.showNormal(); QTest.qWait(200)
-        self.assertTrue(dot.property('pulseRunning'))
+        self.window.showNormal()
+        self.assertTrue(
+            _wait_until(lambda: dot.property('pulseRunning'), 500),
+            'status dot did not resume after restoring the window')
         self.assertEqual(dot.color.name(), '#3b82f6')
 
     def test_dynamic_model_row_button_has_motion_and_remains_clickable(self):
@@ -187,11 +189,20 @@ class VisualMotionTests(unittest.TestCase):
         dot = queue.list.itemWidget(queue.task_item(0)).findChild(StatusDot)
         self.assertTrue(dot.property('pulseRunning'))
         scrollbar = queue.list.verticalScrollBar()
-        scrollbar.setValue(scrollbar.maximum()); QTest.qWait(200)
-        self.assertFalse(dot.property('pulseRunning'))
-        self.assertFalse(self.window._visual_clock.timer.isActive())
-        scrollbar.setValue(0); QTest.qWait(200)
-        self.assertTrue(dot.property('pulseRunning'))
+        scrollbar.setValue(scrollbar.maximum())
+        # 窗口级共享时钟要等所有 item 都不动才停表，固定 qWait(200) 在整套测试并发
+        # 负载下不够。停表正常应在 1 个 tick（16ms）内完成，500ms 已留 30 倍余量，
+        # 同时保住「多快停」这条性能护栏——用 _wait_until 的默认 1500ms 会掩盖变慢。
+        self.assertTrue(
+            _wait_until(lambda: not dot.property('pulseRunning'), 500),
+            'status dot kept pulsing after scrolling out of view')
+        self.assertTrue(
+            _wait_until(lambda: not self.window._visual_clock.timer.isActive(), 500),
+            'visual clock stayed active after scrolling out of view')
+        scrollbar.setValue(0)
+        self.assertTrue(
+            _wait_until(lambda: dot.property('pulseRunning'), 500),
+            'status dot did not resume after scrolling back into view')
 
     def test_crossfade_really_fades_out_old_transparent_page_content(self):
         workspace = self.window.workspace_page
@@ -228,11 +239,19 @@ class VisualMotionTests(unittest.TestCase):
     def test_long_press_near_original_edge_still_clicks_once(self):
         self.window.workspace_page.open_controls(); QTest.qWait(60)
         button = self.window.workspace_page.params_card.expand_button
-        global_press = button.mapToGlobal(QPoint(1, button.height()//2))
         QApplication.sendEvent(button, QEvent(QEvent.Enter)); QTest.qWait(230)
+        # 悬浮会让按钮变大并上移（106x32 -> 108x33，原点左/上各移 1px）。旧写法先在
+        # hover 前取 global 锚点，hover 后再 mapFromGlobal 反算 —— 锚点跨了两次不同的
+        # 坐标系，点击能否落进控件取决于两次几何之间的差值，属于不稳定耦合。
+        # 这里改在 hover 之后的局部坐标上取「距左边缘 1px、垂直居中」的同一点：
+        # 仍是贴边点击、仍只断言 clicked 恰好触发一次，但不再依赖跨 hover 的换算。
+        point = QPoint(1, button.height() // 2)
+        self.assertTrue(button.rect().contains(point),
+                        'long-press point must stay inside the button: %r vs %r'
+                        % (point, button.rect()))
         hits = []; button.clicked.connect(lambda: hits.append(1))
-        QTest.mousePress(button, Qt.LeftButton, pos=button.mapFromGlobal(global_press)); QTest.qWait(230)
-        QTest.mouseRelease(button, Qt.LeftButton, pos=button.mapFromGlobal(global_press)); QTest.qWait(250)
+        QTest.mousePress(button, Qt.LeftButton, pos=point); QTest.qWait(230)
+        QTest.mouseRelease(button, Qt.LeftButton, pos=point); QTest.qWait(250)
         self.assertEqual(hits, [1])
 
     def test_router_back_selects_page_immediately_without_snapshot_overlay(self):

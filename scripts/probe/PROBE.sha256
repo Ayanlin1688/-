@@ -1,0 +1,4 @@
+be269cbb364ee0950d3c99e9f9c44282bf742433a33629943d9904e4c8803f10  qt_runtime_probe.py
+59a291fc47a85573913f6697560fb611fba17d05afc777efa1c097cdb13e686d  qt_state_probe.py
+# vendored from C:\Users\Administrator\.dsh\skills\software-dev-guide-agent\scripts @ 2026-12-12
+# 更新方式：把 skill 目录同名文件覆盖到本目录后重算本文件，再跑 scripts/ui_probe_gate.py 验证
