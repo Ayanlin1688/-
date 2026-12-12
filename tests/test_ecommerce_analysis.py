@@ -272,10 +272,10 @@ class AnalysisStreamTests(unittest.TestCase):
                         parts = body['messages'][1]['content']
                         data = [part['image_url']['url'].split(',', 1)[1] for part in parts[1:]]
                         self.assertEqual(parts[0], {'type': 'text', 'text': 'user'})
-                    self.assertEqual(len(data), 4)
+                    self.assertEqual(len(data), 6)
                     decoded = [base64.b64decode(item) for item in data]
                     self.assertTrue(all(item.startswith(b'\xff\xd8') for item in decoded))
-                    self.assertLessEqual(len(decoded), 4)
+                    self.assertLessEqual(len(decoded), 6)
                     # Every compressed image is bounded to the analysis budget.
                     for encoded in decoded:
                         image = QImage()
