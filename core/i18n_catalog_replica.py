@@ -2,6 +2,8 @@
 
 ZH_EN = {
     '爆款复刻': 'Video replica',
+    '默认 replica-hypit': 'Default replica-hypit',
+    '不使用技能': 'No skill',
     '上传参考视频与商品图，用你的要求制作复刻视频。':
         'Use a reference video, product photos and your instructions to create a product video.',
     '上传素材中': 'Uploading references',

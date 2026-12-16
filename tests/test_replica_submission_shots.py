@@ -9,7 +9,7 @@ from unittest import mock
 
 from core.image_uploader import connection_probe_png
 from core.replica_repository import ReplicaRepository
-from core.replica_submission import ReplicaApiClient, ReplicaService
+from core.replica_submission import ReplicaApiClient, ReplicaError, ReplicaService
 
 
 _VIDEO = b'\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00fixture-video'
@@ -18,6 +18,7 @@ _VIDEO = b'\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00fixture-video'
 class _ShotHandler(BaseHTTPRequestHandler):
     requests_seen = []
     responses = [(200, {'id': 'fixture-task'})]
+    get_payload = {'status': 'queued', 'progress': 0}
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
@@ -28,7 +29,7 @@ class _ShotHandler(BaseHTTPRequestHandler):
         self._json(status, payload)
 
     def do_GET(self):
-        self._json(200, {'status': 'queued', 'progress': 0})
+        self._json(200, self.get_payload)
 
     def _json(self, status, payload):
         encoded = json.dumps(payload).encode('utf-8')
@@ -88,6 +89,7 @@ class ReplicaSubmissionShotsTests(unittest.TestCase):
             path.write_bytes(connection_probe_png())
         _ShotHandler.requests_seen = []
         _ShotHandler.responses = [(200, {'id': 'fixture-task'})]
+        _ShotHandler.get_payload = {'status': 'queued', 'progress': 0}
         _Uploader.seen, _Uploader.credentials = [], []
         self.base_url = f'http://127.0.0.1:{self.server.server_port}/v1'
         self.service = ReplicaService(self.config, self.repository,
@@ -212,6 +214,40 @@ class ReplicaSubmissionShotsTests(unittest.TestCase):
                     with self.assertRaises(Exception) as context:
                         self.service.submit_shots(project['id'])
                     self.assertIn('REFERENCE_UNRESOLVED', str(context.exception))
+
+    def test_skill_text_within_limit_is_appended_to_each_shot_prompt(self):
+        _ShotHandler.responses = [(200, {'id': 'task-skill-1'}), (200, {'id': 'task-skill-2'})]
+        project = self.project()
+        with mock.patch('core.replica_submission.probe_duration', return_value=8.0):
+            self.service.submit_shots(project['id'], skill_text='技能指令内容')
+        self.assertEqual(len(_ShotHandler.requests_seen), 2)
+        self.assertTrue(all('技能指令内容' in row[2]['prompt'] for row in _ShotHandler.requests_seen))
+
+    def test_skill_text_overflow_rejected_before_upload(self):
+        project = self.project(prompt='字' * 19750)
+        with mock.patch('core.replica_submission.probe_duration', return_value=5.0):
+            with self.assertRaises(ReplicaError) as context:
+                self.service.submit_shots(project['id'], skill_text='技' * 400)
+        self.assertIn('技能指令', str(context.exception))
+        self.assertIn('20000', str(context.exception))
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_ShotHandler.requests_seen, [])
+
+    def test_submit_forwards_skill_text_when_delegating_to_shots(self):
+        with mock.patch.object(self.service, 'submit_shots', return_value={'id': 'delegated'}) as shots:
+            result = self.service.submit('project-1', shot_index=1, skill_text='技能转发内容')
+        self.assertEqual(result, {'id': 'delegated'})
+        shots.assert_called_once()
+        self.assertEqual(shots.call_args.kwargs.get('skill_text'), '技能转发内容')
+
+    def test_query_replica_maps_failure_status_to_failed(self):
+        _ShotHandler.get_payload = {'status': 'failure', 'progress': 0, 'error': 'upstream failed'}
+        client = self.api_client(base_url=self.base_url, api_key='fixture-generation')
+        try:
+            result = client.query_replica('task-failure', 'video-v3')
+        finally:
+            client.close()
+        self.assertEqual(result['status'], 'failed')
 
     def test_submit_shots_empty_task_id_marks_submission_uncertain(self):
         _ShotHandler.responses = [(200, {'id': ''})]

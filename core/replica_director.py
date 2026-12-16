@@ -92,8 +92,12 @@ def probe_duration(path):
     return 0.0
 
 
-def compile_prompt(prompt, image_count, model, shot=None, shot_count=1):
-    """Append replica constraints while preserving the user's exact text."""
+def compile_prompt(prompt, image_count, model, shot=None, shot_count=1, skill_text=''):
+    """Append replica constraints while preserving the user's exact text.
+
+    ``skill_text`` is counted inside the model's prompt budget so the skill
+    instructions cannot push the final prompt over the upstream limit.
+    """
     prompt = validate_prompt(prompt, model)
     if type(image_count) is not int or not 1 <= image_count <= 6:
         raise ValueError('请添加 1–6 张商品图')
@@ -111,15 +115,18 @@ def compile_prompt(prompt, image_count, model, shot=None, shot_count=1):
         '只替换原视频中的商品；保持人物身份、动作、镜头运动、节奏、场景与声音不变。',
         '禁止原商品再次出现，禁止新增商品，禁止改变构图、尾帧与遮挡关系。',
     ]
-    text = prompt + '\n\n' + '\n'.join(block)
+    suffix = ('\n\n' + skill_text) if skill_text else ''
+    text = prompt + '\n\n' + '\n'.join(block) + suffix
     if len(text) > limit:
         short = [
             '【复刻约束】' + timing,
             '@视频1 仅作动作/镜头/节奏/声音参考。', *image_lines,
             '只替换原商品，保持人物、动作、场景与声音不变。',
         ]
-        text = prompt + '\n\n' + '\n'.join(short)
+        text = prompt + '\n\n' + '\n'.join(short) + suffix
     if len(text) > limit:
+        if skill_text:
+            raise ValueError(f'加入技能指令后，{model} 提示词不能超过{limit}字，请缩短复刻要求或停用技能')
         raise ValueError(f'加入参考素材说明后，{model} 提示词不能超过{limit}字，请缩短复刻要求')
     return text
 

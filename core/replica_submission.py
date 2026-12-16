@@ -134,7 +134,7 @@ class ReplicaApiClient(ApiClient):
         status = {
             'success': 'completed', 'succeeded': 'completed', 'done': 'completed',
             'running': 'processing', 'in_progress': 'processing', 'pending': 'queued',
-            'error': 'failed', 'cancelled': 'failed', 'canceled': 'failed',
+            'error': 'failed', 'failure': 'failed', 'cancelled': 'failed', 'canceled': 'failed',
         }.get(status, status)
         if status not in ('queued', 'processing', 'completed', 'failed'):
             raise ReplicaError('任务状态暂未确认，已保留任务编号，将继续查询')
@@ -198,9 +198,9 @@ class ReplicaService:
             check_cancel()
 
     def submit(self, project_id, check_cancel=None, on_progress=None,
-               shot_index=None, start=None):
+               shot_index=None, start=None, skill_text=''):
         if shot_index is not None:
-            return self.submit_shots(project_id, check_cancel, on_progress)
+            return self.submit_shots(project_id, check_cancel, on_progress, skill_text=skill_text)
         project = self.repository.get(project_id)
         if project is None:
             raise ReplicaError('复刻项目不存在，请刷新列表')
@@ -257,7 +257,8 @@ class ReplicaService:
                 image_urls.append(url)
                 self._update(project_id, on_progress, _claim_token=token, last_progress=5 + 10 * (index + 1) / len(images))
             self._check(check_cancel)
-            prompt = compile_prompt(project['prompt'], len(images), project['model'])
+            prompt = compile_prompt(project['prompt'], len(images), project['model'],
+                                    skill_text=skill_text)
             params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
                           resolution=project['resolution'], generate_audio=False)
             endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
@@ -327,6 +328,15 @@ class ReplicaService:
             if duration <= 0.0:
                 raise ReplicaError('REFERENCE_UNRESOLVED: 参考素材无法解析，请更换文件')
             shots = plan_shots(duration)
+            # 技能指令计入提示词上限：在上传/建任务之前校验，超限直接中文报错。
+            try:
+                for shot in shots:
+                    compile_prompt(project['prompt'], len(images), project['model'],
+                                   shot=dict(index=shot.get('index', shot.get('shot_index', 1)),
+                                             start=shot['start'], duration=shot['duration']),
+                                   shot_count=len(shots), skill_text=skill_text)
+            except ValueError as error:
+                raise ReplicaError(str(error)) from None
             self.repository.replace_shots(project_id, shots)
             if callable(on_progress):
                 on_progress(self._project_with_shots(project_id))
@@ -381,9 +391,7 @@ class ReplicaService:
                         prompt = compile_prompt(project['prompt'], len(images), project['model'],
                                                 shot=dict(index=shot['shot_index'], start=shot['start'],
                                                           duration=shot['duration']),
-                                                shot_count=len(shot_rows))
-                        if skill_text:
-                            prompt = prompt + '\n\n' + skill_text
+                                                shot_count=len(shot_rows), skill_text=skill_text)
                         params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
                                       resolution=project['resolution'], generate_audio=False)
                         endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)

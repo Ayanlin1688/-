@@ -140,6 +140,16 @@ class HttpTests(unittest.TestCase):
                     self.assertIn(text, result['failure']['guidance'])
                 self.assertEqual(session.request.call_count, 1)
 
+    def test_query_maps_failure_status_to_failed(self):
+        session = MagicMock()
+        response = session.request.return_value.__enter__.return_value
+        session.request.return_value.status_code = 200
+        response.json.return_value = dict(status='failure', progress=50)
+        client = ApiClient('http://localhost', 'fixture', session=session)
+        self.addCleanup(client.close)
+        result = client.query_task('paid-failure', 'video-v2')
+        self.assertEqual(result['status'], 'failed')
+
     def test_reference_classification_requires_failed_status_matching_code_and_message(self):
         for status, code, message in (
                 ('processing', 'video_generation_failed', '远程图片下载后校验失败'),
