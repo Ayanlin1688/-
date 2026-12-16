@@ -53,6 +53,15 @@ class RepositorySyncTests(unittest.TestCase):
             self.sync.sync('fix: 阻止泄露')
         self.assert_remote_empty()
 
+    def test_rejects_nested_repository_directory_before_commit(self):
+        nested = self.root / 'nested-wt'
+        self.git('init', str(nested), cwd=self.root)
+        (nested / 'x.txt').write_text('x', encoding='utf-8')
+        with self.assertRaisesRegex(GitSyncError, '嵌套仓库'):
+            self.sync.sync('fix: 阻止嵌套仓库目录')
+        self.assert_remote_empty()
+        self.assertNotIn('nested-wt', self.git('ls-files').splitlines())
+
     def test_rejects_forced_sensitive_staging(self):
         self.git('add', '-f', 'config.json')
         with self.assertRaises(GitSyncError):

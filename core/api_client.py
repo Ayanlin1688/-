@@ -185,7 +185,7 @@ class ApiClient(HttpClient):
         blocked = submission_block_reason(model, catalog)
         if blocked:
             raise ValueError(blocked)
-        endpoint = '/videos' if family in ('MiniMax-H3', GROK) else '/video/generations'
+        endpoint = '/videos' if family in ('MiniMax-H3', GROK, 'happywan') else '/video/generations'
         idempotency_key = (idempotency_key or '').strip() or None
         try:
             references = params.get('image_paths', image_urls) if family == GROK else image_urls
@@ -254,7 +254,7 @@ class ApiClient(HttpClient):
 
     def query_task(self, task_id, model, catalog=None):
         family = family_for(model, catalog)
-        endpoint = '/videos/' if family in ('MiniMax-H3', GROK) else '/video/generations/'
+        endpoint = '/videos/' if family in ('MiniMax-H3', GROK, 'happywan') else '/video/generations/'
         with self.request('GET', self.base_url + endpoint + quote(str(task_id), safe=''),
                           headers={'Cache-Control': 'no-cache', 'Pragma': 'no-cache'}) as response:
             raw = self.json(response)

@@ -112,13 +112,19 @@ class RepositorySync:
             if self._sensitive_path(name):
                 raise GitSyncError('已阻止同步敏感/生成文件：' + name)
             path = self.root / name
-            if staged:
-                content = self._git(['show', ':' + name], raw=True)
-            else:
+            if not staged:
                 if not path.exists():
                     continue
                 if path.is_symlink() or not path.resolve().is_relative_to(self.root):
                     raise GitSyncError('已阻止同步项目外链接：' + name)
+            if path.is_dir():
+                # `git ls-files --others` 把嵌套 git 仓库（如遗留 worktree）报成一条
+                # 目录条目；旧实现直接 read_bytes() 会抛 PermissionError 裸 traceback。
+                # 这里在 git add 之前就明确拒绝，避免把 gitlink 带进提交。
+                raise GitSyncError('已阻止同步嵌套仓库目录：' + name + '（请先移出仓库再同步）')
+            if staged:
+                content = self._git(['show', ':' + name], raw=True)
+            else:
                 content = path.read_bytes().decode('utf-8', errors='replace')
             self._check_content(name, content)
 
