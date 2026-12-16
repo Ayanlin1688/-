@@ -1,8 +1,9 @@
 """Commit verified changes once, then push only to origin.
 
 提交前会对 ui/ core/ main.py 的改动跑一次 UI 探针门禁：几何、截断、对比度与折叠态
-全绿才允许提交，避免视觉回归混进历史。门禁输出 SKIP、或门禁脚本本身缺失时，一律
-按失败处理（SKIP 不再放行）；确需跳过时用 ``--skip-ui-probe`` 并说明理由。
+全绿才允许提交，避免视觉回归混进历史。门禁默认 4 档 × 8 页（与 CI 对齐，覆盖全部
+页面而不只是启动页）；输出 SKIP、或门禁脚本本身缺失时，一律按失败处理（SKIP 不再
+放行）；确需跳过时用 ``--skip-ui-probe`` 并说明理由。
 """
 import argparse
 import os
@@ -25,6 +26,8 @@ GATE_SCOPE = ('scripts/ui_probe_gate.py', 'scripts/sync_github.py', 'scripts/pro
 # 默认四档。以前写死 '1'，于是本地与 CI 都只验 100% 一档，125%/150%
 # （Windows 笔记本最常见的两档）从来没进过门禁。
 PROBE_SCALES = os.getenv('YANLIN_PROBE_SCALES', '1,1.25,1.5,1.75')
+# 默认全 8 页，与 CI 的 --pages all 对齐，避免其它页面回归拖到 CI 才暴露。
+PROBE_PAGES = os.getenv('YANLIN_PROBE_PAGES', 'all')
 
 
 def _git_lines(*args):
@@ -57,7 +60,8 @@ def probe_verdict():
     gate = ROOT / 'scripts' / 'ui_probe_gate.py'
     if not gate.is_file():
         return False, 'FAIL（scripts/ui_probe_gate.py 缺失，门禁不可用）'
-    proc = subprocess.run([sys.executable, '-X', 'utf8', str(gate), '--scales', PROBE_SCALES],
+    proc = subprocess.run([sys.executable, '-X', 'utf8', str(gate), '--scales', PROBE_SCALES,
+                           '--pages', PROBE_PAGES],
                           capture_output=True, text=True, encoding='utf-8', errors='replace',
                           cwd=str(ROOT))
     output = (proc.stdout or '') + (proc.stderr or '')
@@ -69,6 +73,10 @@ def probe_verdict():
         # 档数下限：YANLIN_PROBE_SCALES 能把档位下调且自洽通过，这里硬断言跑满四档。
         if '4 档 ×' not in output:
             return False, 'FAIL（未跑满 4 档，实际：%s）' % tail
+        # 页数下限：默认/显式 all 时必须跑满 8 页（96 组），否则退回只跑启动页会假绿。
+        if str(PROBE_PAGES or '').strip().lower() == 'all' \
+                and '8 页' not in output and '96 组' not in output:
+            return False, 'FAIL（未跑满 8 页，实际：%s）' % tail
         # 放行标记与通过标记必须分开：门禁带 --allow-skip 时输出 SKIP-ALLOWED 但退出码 0，
         # 谁给本函数的 cmd 补上 --allow-skip 就会被这里挡住，不会变成整体假绿。
         if 'SKIP-ALLOWED' in output:

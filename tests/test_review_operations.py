@@ -1,5 +1,6 @@
 """Operational CLIs keep desktop data and verification fixtures isolated."""
 import contextlib
+import importlib
 import io
 import json
 import os
@@ -219,6 +220,50 @@ class OperationsReviewTests(unittest.TestCase):
             self.assertEqual(records[0]['status'], 'completed')
             self.assertEqual(records[0]['local_id'], report['tasks'][0]['local_id'])
             self.assertEqual(manager.path.read_bytes(), original)
+
+
+class SyncProbeGateReviewTests(unittest.TestCase):
+    def test_probe_verdict_requires_all_eight_pages_and_passes_pages_all(self):
+        from scripts import sync_github
+        completed = Mock(returncode=0, stdout=(
+            '1) 几何/截断/对比度/DPI 矩阵: 4 档 × 3 视口 × 8 页（共 96 组）：几何 0、对比度 0  PASS\n'
+            '总判定: PASS\n'), stderr='')
+        with patch.object(sync_github, 'PROBE_SCALES', '1,1.25,1.5,1.75'), \
+                patch.object(sync_github, 'PROBE_PAGES', 'all'), \
+                patch.object(sync_github.subprocess, 'run', return_value=completed) as run:
+            ok, detail = sync_github.probe_verdict()
+        self.assertTrue(ok, detail)
+        self.assertIn('PASS', detail)
+        cmd = run.call_args.args[0]
+        self.assertIn('--pages', cmd)
+        self.assertEqual(cmd[cmd.index('--pages') + 1], 'all')
+        self.assertEqual(cmd[cmd.index('--scales') + 1], '1,1.25,1.5,1.75')
+
+    def test_probe_verdict_rejects_workspace_only_output_when_all_requested(self):
+        from scripts import sync_github
+        completed = Mock(returncode=0, stdout=(
+            '1) 几何/截断/对比度/DPI 矩阵: 4 档 × 3 视口 × 1 页（共 12 组）：几何 0、对比度 0  PASS\n'
+            '总判定: PASS\n'), stderr='')
+        with patch.object(sync_github, 'PROBE_PAGES', 'all'), \
+                patch.object(sync_github.subprocess, 'run', return_value=completed):
+            ok, detail = sync_github.probe_verdict()
+        self.assertFalse(ok)
+        self.assertIn('未跑满 8 页', detail)
+
+    def test_probe_pages_defaults_to_all_and_honors_environment(self):
+        from scripts import sync_github
+        saved = os.environ.pop('YANLIN_PROBE_PAGES', None)
+        try:
+            importlib.reload(sync_github)
+            self.assertEqual(sync_github.PROBE_PAGES, 'all')
+            with patch.dict(os.environ, {'YANLIN_PROBE_PAGES': 'workspace'}):
+                importlib.reload(sync_github)
+                self.assertEqual(sync_github.PROBE_PAGES, 'workspace')
+        finally:
+            os.environ.pop('YANLIN_PROBE_PAGES', None)
+            if saved is not None:
+                os.environ['YANLIN_PROBE_PAGES'] = saved
+            importlib.reload(sync_github)
 
 
 class RepositoryProtectionReviewTests(unittest.TestCase):
