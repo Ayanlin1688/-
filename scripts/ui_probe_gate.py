@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -33,6 +34,9 @@ SKIP_LOG = ROOT / 'temp' / 'ui_probe' / 'skip-log.jsonl'
 MODULE = 'ui.main_window'
 CLASS_NAME = 'MainWindow'
 DEFAULT_SCALES = '1,1.25,1.5,1.75'
+DEFAULT_PAGES = 'workspace'
+KNOWN_PAGES = ('workspace', 'image_generation', 'video_creation', 'replica',
+               'media_reverse', 'ecommerce', 'history', 'settings')
 
 
 def record_skip(reason: str, extra: dict | None = None) -> dict:
@@ -207,7 +211,57 @@ def _missing_scales(requested: str, reported):
     return [('%g' % scale) for scale in want if scale not in got]
 
 
-def run_probe(probe: Path, out_dir: Path, scales: str) -> tuple[bool, str, dict]:
+def _requested_pages(spec: str):
+    """解析 ``--pages``：all 展开为全部 8 页；未知页名或空串返回 None（判 FAIL）。"""
+    tokens = [token.strip().lower() for token in str(spec or '').split(',')]
+    tokens = [token for token in tokens if token]
+    if not tokens:
+        return None
+    names = []
+    for token in tokens:
+        if token == 'all':
+            for name in KNOWN_PAGES:
+                if name not in names:
+                    names.append(name)
+        elif token in KNOWN_PAGES:
+            if token not in names:
+                names.append(token)
+        else:
+            return None
+    return names
+
+
+def _short_widget(label: str) -> str:
+    match = re.search(r"name='([^']+)'", label or '')
+    if match:
+        return '%s#%s' % ((label or '').split('(', 1)[0], match.group(1))
+    return (label or '?')[:40]
+
+
+def _isolate_config_dir(path: Path) -> Path:
+    """准备空配置目录并占位，阻止 ConfigManager(migrate=True) 把仓库根目录遗留的
+    config.json / history.sqlite3 复制进来——否则全页扫描会读到真实任务历史，
+    结果随本机数据漂移（本机历史行会多出几何与对比度问题），也偏离 CI 基线。"""
+    import sqlite3
+
+    path.mkdir(parents=True, exist_ok=True)
+    for name in ('config.json', 'models_cache.json'):
+        target = path / name
+        if not target.exists():
+            target.write_text('{}', encoding='utf-8')
+    for name in ('history.sqlite3', 'submissions.sqlite3'):
+        target = path / name
+        if not target.exists():
+            conn = sqlite3.connect(str(target))
+            try:
+                conn.execute('PRAGMA user_version')
+            finally:
+                conn.close()
+    return path
+
+
+def run_probe(probe: Path, out_dir: Path, scales: str,
+              pages: str = DEFAULT_PAGES) -> tuple[bool, str, dict]:
     stale = out_dir / 'qt-geometry-report.json'
     # 与状态侧对齐：先删旧报告。探针若在写文件之前崩掉，旧实现会读到上一次的
     # 结果并据此判 PASS（只有状态侧做过这层清理）。
@@ -217,21 +271,27 @@ def run_probe(probe: Path, out_dir: Path, scales: str) -> tuple[bool, str, dict]
         pass
     except OSError as exc:
         return False, '无法清理旧几何报告：%s' % exc, {}
+    # 隔离本机真实配置 / 历史库：全页扫描会进入带任务历史列表的页面，读真实
+    # 配置会让结果随用户数据漂移，也与 CI（无配置 → 默认值）的基线不一致。
+    isolated_config = _isolate_config_dir(out_dir / 'isolated-config')
     cmd = [sys.executable, '-X', 'utf8', str(probe),
            '--project-root', str(ROOT), '--module', MODULE, '--class-name', CLASS_NAME,
-           '--output-dir', str(out_dir), '--scales', scales]
+           '--output-dir', str(out_dir), '--scales', scales, '--pages', pages]
     env = dict(os.environ)
     env.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    env['YANLIN_CONFIG_DIR'] = str(isolated_config)
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=900, env=env,
                               cwd=str(ROOT))
     except subprocess.TimeoutExpired:
         return False, '探针超时（>900s）', {}
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout or '').strip().splitlines()[-3:]
-        return False, '探针退出码 %d: %s' % (proc.returncode, ' | '.join(tail)), {}
 
     report = out_dir / 'qt-geometry-report.json'
+    if proc.returncode != 0 and not report.is_file():
+        # 探针发现几何问题时会写出报告并以 1 退出；只有「非零且没有报告」才算
+        # 探针自身失败，有报告时交给下面的计数逻辑给出具体问题明细。
+        tail = (proc.stderr or proc.stdout or '').strip().splitlines()[-3:]
+        return False, '探针退出码 %d: %s' % (proc.returncode, ' | '.join(tail)), {}
     if not report.is_file():
         return False, '未生成 %s' % report.name, {}
     try:
@@ -250,17 +310,39 @@ def run_probe(probe: Path, out_dir: Path, scales: str) -> tuple[bool, str, dict]
     groups = [group for group in groups if isinstance(group, dict)]
     geom = contrast = pairs = 0
     worst = []
+    contrast_samples = []
+    seen_pages = set()
     for group in groups:
         for view in (group.get('viewports') or []):
             if not isinstance(view, dict):
                 continue
+            page_name = view.get('page')
+            if page_name:
+                seen_pages.add(str(page_name))
             geom += int(view.get('issues_count') or 0)
             contrast += int(view.get('contrast_issues_count') or len(view.get('contrast_issues') or []))
             pairs += int(view.get('contrast_pairs_checked') or 0)
             if view.get('issues_count'):
-                worst.append('%s@%s' % (view.get('viewport'), group.get('scale')))
+                label = '%s@%s' % (view.get('viewport'), group.get('scale'))
+                if page_name:
+                    label = '%s@%s' % (page_name, label)
+                worst.append(label)
+            for item in (view.get('contrast_issues') or []):
+                if not isinstance(item, dict):
+                    continue
+                contrast_samples.append(
+                    '%s@%s@%s %s %s<4.5' % (
+                        page_name or 'workspace', view.get('viewport'), group.get('scale'),
+                        _short_widget(str(item.get('widget') or '')), item.get('ratio', '?')))
     reported = [group.get('scale') for group in groups]
     view_count = sum(len(group.get('viewports') or []) for group in groups)
+    expected_pages = _requested_pages(pages)
+    bad_pages_request = expected_pages is None
+    if not seen_pages and not bad_pages_request and expected_pages == ['workspace']:
+        # 默认单页模式：探针不切页，报告里也没有 page 字段，按启动页 workspace 记账。
+        seen_pages = {'workspace'}
+    missing_pages = [name for name in (expected_pages or []) if name not in seen_pages]
+    pages_covered = sorted(seen_pages)
     # 某档 viewports 为空＝探针在该档失败（qt_runtime_probe 出错时正会写成
     # viewports: []），账面上是「0 问题」，必须单独判掉，否则整档等于没验。
     empty_groups = [group.get('scale') for group in groups
@@ -271,20 +353,38 @@ def run_probe(probe: Path, out_dir: Path, scales: str) -> tuple[bool, str, dict]
     summary = {'scales': reported, 'groups': len(groups), 'views': view_count,
                'contrast_pairs': pairs, 'geometry_issues': geom,
                'contrast_issues': contrast,
+               'pages': pages_covered, 'page_count': len(pages_covered),
+               'missing_pages': missing_pages, 'bad_pages_arg': bad_pages_request,
+               'contrast_samples': contrast_samples[:20],
                'missing_scales': missing, 'empty_groups': empty_groups,
                'bad_scales_arg': bad_request}
     ok = (geom == 0 and contrast == 0 and not bad_request
-          and not missing and not empty_groups)
+          and not missing and not empty_groups
+          and not bad_pages_request and not missing_pages)
     per_scale = (view_count // len(groups)) if groups else 0
-    detail = ('%d 档 × %d 视口（共 %d 组）：几何 %d、对比度 %d（取样 %d 对）%s'
-              % (len(groups), per_scale, view_count, geom, contrast, pairs,
-                 '' if not worst else '  问题视口: ' + ', '.join(worst[:4])))
+    show_pages = expected_pages != ['workspace'] or len(pages_covered) > 1
+    if show_pages and pages_covered:
+        per_page_view = per_scale // len(pages_covered)
+        detail = ('%d 档 × %d 视口 × %d 页（共 %d 组）：几何 %d、对比度 %d（取样 %d 对）%s'
+                  % (len(groups), per_page_view, len(pages_covered), view_count, geom, contrast, pairs,
+                     '' if not worst else '  问题视口: ' + ', '.join(worst[:4])))
+    else:
+        detail = ('%d 档 × %d 视口（共 %d 组）：几何 %d、对比度 %d（取样 %d 对）%s'
+                  % (len(groups), per_scale, view_count, geom, contrast, pairs,
+                     '' if not worst else '  问题视口: ' + ', '.join(worst[:4])))
     if bad_request:
         detail += '  --scales 非法或为空（%r），档位要求无法成立' % (scales,)
     elif missing:
         detail += '  缺档位: ' + ','.join(missing)
+    if bad_pages_request:
+        detail += '  --pages 非法或为空（%r），页面要求无法成立' % (pages,)
+    elif missing_pages:
+        detail += '  缺页面: ' + ','.join(missing_pages)
     if empty_groups:
         detail += '  空档位（该档无任何视口数据）: ' + ','.join('%s' % s for s in empty_groups)
+    if contrast_samples:
+        extra = '' if len(contrast_samples) <= 6 else ' …共 %d 条' % len(contrast_samples)
+        detail += '  低对比: ' + '; '.join(contrast_samples[:6]) + extra
     return ok, detail, summary
 
 
@@ -305,11 +405,13 @@ def run_state_probe(probe: Path, out_dir: Path) -> tuple[str, str]:
         except OSError as exc:
             return 'FAIL', '无法清理旧状态报告 %s：%s' % (stale.name, exc)
     started = time.time()
+    state_config = _isolate_config_dir(out_dir / 'isolated-config-state')
     cmd = [sys.executable, '-X', 'utf8', str(state_probe),
            '--project-root', str(ROOT), '--module', MODULE, '--class-name', CLASS_NAME,
            '--states', 'collapsed,expanded', '--output-dir', str(out_dir / 'states')]
     env = dict(os.environ)
     env.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    env['YANLIN_CONFIG_DIR'] = str(state_config)
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, timeout=600, env=env,
                               cwd=str(ROOT))
@@ -357,6 +459,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--probe', help='qt_runtime_probe.py 路径')
     parser.add_argument('--scales', default=DEFAULT_SCALES, help='逗号分隔的缩放档，默认 1,1.25,1.5,1.75')
+    parser.add_argument('--pages', default=DEFAULT_PAGES,
+                        help="逗号分隔的页面名，或 all（全部 8 页）；默认 workspace（仅启动页，快检）")
     parser.add_argument('--out', default=str(OUT), help='输出目录')
     parser.add_argument('--audit-skips', action='store_true',
                         help='只打印 SKIP 留痕汇总，不跑探针')
@@ -385,7 +489,7 @@ def main() -> int:
     if probe is None:
         entry = record_skip('probe-not-found',
                             {'candidates': probe_candidates(args.probe),
-                             'scales': args.scales})
+                             'scales': args.scales, 'pages': args.pages})
         emit('探针: 未找到 → SKIP（不计入判定；已留痕 %s）' % SKIP_LOG.name)
         emit('留痕时间: %s' % entry['at'])
         emit('提示: 设 YANLIN_UI_PROBE 指向 qt_runtime_probe.py，或让 DSH_HOME/skills 下存在 software-dev-guide-agent')
@@ -427,7 +531,7 @@ def main() -> int:
         (OUT_ACTUAL / 'probe_report.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         return 4
     emit('探针自检: PASS  （与 scripts/probe/PROBE.sha256 一致）')
-    geom_ok, geom_detail, _summary = run_probe(probe, OUT_ACTUAL, args.scales)
+    geom_ok, geom_detail, _summary = run_probe(probe, OUT_ACTUAL, args.scales, args.pages)
     emit('1) 几何/截断/对比度/DPI 矩阵（期望全 0）: %s  %s'
          % (geom_detail, 'PASS' if geom_ok else 'FAIL'))
 

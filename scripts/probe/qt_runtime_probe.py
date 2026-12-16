@@ -206,7 +206,23 @@ def _ink_band(widget, text):
     except Exception:
         text_w = widget.width()
     start = max(0, int(left))
-    end = min(widget.width(), int(left + text_w + 4))
+    band_w = int(text_w + 4)
+    # Centered / right-aligned labels (e.g. a hint under a CTA button) do not
+    # start their glyphs at x=0. Sampling the left edge there only sees the
+    # background gradient and mistakes its colour stops for ink -> false
+    # low-contrast reports. Follow the widget's own horizontal alignment.
+    alignment = getattr(widget, "alignment", None)
+    if not has_icon and callable(alignment):
+        try:
+            flags = alignment()
+            QtCore = qt_module("QtCore")
+            if flags & QtCore.Qt.AlignHCenter:
+                start = max(0, int((widget.width() - band_w) / 2))
+            elif flags & QtCore.Qt.AlignRight:
+                start = max(0, int(widget.width() - band_w))
+        except Exception:
+            pass
+    end = min(widget.width(), start + band_w)
     return start, max(start + 1, end)
 
 
@@ -226,6 +242,46 @@ def _count_band(image, x0, x1, y0, y1):
     return counts, opaque, total
 
 
+def _pick_colors_bucketed(counts, total, source):
+    """Gradient-aware fallback: merge near colours into 4-bit/channel buckets."""
+    buckets = {}
+    for (r, g, b), n in counts.items():
+        key = (r >> 4, g >> 4, b >> 4)
+        acc = buckets.setdefault(key, [0, 0, 0, 0])
+        acc[0] += n
+        acc[1] += r * n
+        acc[2] += g * n
+        acc[3] += b * n
+    stats = []
+    for n, sr, sg, sb in buckets.values():
+        stats.append((n, (int(round(sr / n)), int(round(sg / n)), int(round(sb / n)))))
+    stats.sort(key=lambda item: item[0], reverse=True)
+    if not stats:
+        return None
+    bg_n, bg = stats[0]
+    ink, ink_share, ink_ratio = None, 0.0, 0.0
+    for n, rgb in stats[1:]:
+        share = n / float(total)
+        if share < INK_MIN_SHARE:
+            continue
+        value = contrast_ratio(rgb, bg)
+        if ink is None or value > ink_ratio:
+            ink, ink_share, ink_ratio = rgb, share, value
+    if ink is None:
+        return None
+    return {
+        "background": rgb_hex(bg),
+        "background_share": round(bg_n / float(total), 3),
+        "background_source": source + ":bucketed",
+        "ink": rgb_hex(ink),
+        "ink_share": round(ink_share, 3),
+        "ratio": ink_ratio,
+        "sampled_px": total,
+        "top_colors": [{"hex": rgb_hex(rgb), "share": round(n / float(total), 3)}
+                       for n, rgb in stats[:4]],
+    }
+
+
 def _pick_colors(counts, source):
     """bg = 主色；ink = 其余高频色里与背景对比度最大者（占比 < 0.4% 视为噪点）。"""
     if not counts:
@@ -233,6 +289,13 @@ def _pick_colors(counts, source):
     total = sum(counts.values())
     ordered = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)[:SAMPLE_TOP_COLORS]
     bg, bg_n = ordered[0]
+    # 渐变/高变化背景（主色占比很低，精确色被大量近似色平分）会让渐变自身的
+    # 色差排进「墨水」候选，把渐变卡片上的白字误报成低对比。此时改用分桶统计
+    # 合并抗锯齿与渐变色阶，再按桶均色选墨水；平底区域仍走原精确直方图。
+    if bg_n / float(total) < 0.10 and len(counts) > SAMPLE_TOP_COLORS:
+        bucketed = _pick_colors_bucketed(counts, total, source)
+        if bucketed is not None:
+            return bucketed
     ink, ink_share, ink_ratio = None, 0.0, 0.0
     for rgb, n in ordered[1:]:
         share = n / total
@@ -575,21 +638,108 @@ def _parse_viewports(spec):
     return viewports or [(1180, 760), (1366, 768), (1600, 900)]
 
 
-def _run_single_scale(module, class_name, out_dir, scale, viewports):
+# Window attribute (property) holding each navigable page. The probe only
+# touches the public ``switchTo`` entry point, same as a user clicking the nav.
+PAGE_ATTRIBUTES = {
+    "workspace": "workspace_page",
+    "image_generation": "image_generation_page",
+    "video_creation": "video_creation_page",
+    "replica": "replica_page",
+    "media_reverse": "media_reverse_page",
+    "ecommerce": "ecommerce_page",
+    "history": "history_page",
+    "settings": "settings_page",
+}
+
+
+def _parse_pages(spec):
+    """Parse ``--pages``: default workspace; ``all`` expands to every page."""
+    names = []
+    for chunk in str(spec or "workspace").split(","):
+        name = chunk.strip().lower()
+        if not name:
+            continue
+        if name == "all":
+            for candidate in PAGE_ATTRIBUTES:
+                if candidate not in names:
+                    names.append(candidate)
+            continue
+        if name not in PAGE_ATTRIBUTES:
+            raise SystemExit(
+                "invalid page %r: expected 'all' or one of %s"
+                % (chunk.strip(), ", ".join(PAGE_ATTRIBUTES))
+            )
+        if name not in names:
+            names.append(name)
+    return names or ["workspace"]
+
+
+def _settle_after_switch(window, app, settle_ms=220):
+    """Wait for lazy page build, the <=120ms page fade and queued layout."""
+    import time
+
+    deadline = time.monotonic() + settle_ms / 1000.0
+    while time.monotonic() < deadline:
+        app.processEvents()
+        time.sleep(0.01)
+    QLayout = qt_module("QtWidgets").QLayout
+    for layout in window.findChildren(QLayout):
+        parent = layout.parentWidget()
+        try:
+            if parent is not None and parent.isVisible():
+                layout.activate()
+        except Exception:
+            pass
+    for _ in range(5):
+        app.processEvents()
+
+
+def _switch_page(window, name):
+    attr = PAGE_ATTRIBUTES[name]
+    if not hasattr(window, attr):
+        raise SystemExit(
+            "window %s has no page attribute %r" % (window.__class__.__name__, attr)
+        )
+    window.switchTo(getattr(window, attr))
+    app = qt_widgets().QApplication.instance()
+    _settle_after_switch(window, app)
+
+
+def _run_single_scale(module, class_name, out_dir, scale, viewports, pages=None):
     """Inspect one scale in this process. QT_SCALE_FACTOR must precede QApplication."""
+    pages = list(pages or ["workspace"])
     os.environ["QT_SCALE_FACTOR"] = f"{scale:g}"
     QtWidgets = qt_widgets()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     mod = importlib.import_module(module)
     win = getattr(mod, class_name)()
+    # Default single-page mode keeps the original startup-page path untouched
+    # (no switchTo, same screenshot names, same timing).
+    multi = pages != ["workspace"]
     results = []
-    for vw, vh in viewports:
-        shot = out_dir / f"viewport_{vw}x{vh}.png"
-        results.append(inspect_window_geometry(win, vw, vh, shot))
+    if multi:
+        vw0, vh0 = viewports[0]
+        win.resize(vw0, vh0)
+        win.show()
+        for _ in range(5):
+            app.processEvents()
+    for page_name in pages:
+        if multi:
+            _switch_page(win, page_name)
+        for vw, vh in viewports:
+            if multi:
+                shot = out_dir / f"{page_name}_viewport_{vw}x{vh}.png"
+            else:
+                shot = out_dir / f"viewport_{vw}x{vh}.png"
+            entry = inspect_window_geometry(win, vw, vh, shot)
+            if multi:
+                entry["page"] = page_name
+            results.append(entry)
     return results
 
 
-def _run_scale_matrix(proj, module, class_name, out_dir, scales, viewports, viewports_spec):
+def _run_scale_matrix(proj, module, class_name, out_dir, scales, viewports, viewports_spec,
+                      pages_spec="workspace"):
     """One subprocess per scale: QT_SCALE_FACTOR is read once, at QApplication birth."""
     entries = []
     for scale in scales:
@@ -602,6 +752,7 @@ def _run_scale_matrix(proj, module, class_name, out_dir, scales, viewports, view
             "--output-dir", str(sub_out),
             "--scales", f"{scale:g}",
             "--viewports", viewports_spec,
+            "--pages", pages_spec,
         ]
         env = dict(os.environ)
         env["QT_SCALE_FACTOR"] = f"{scale:g}"
@@ -625,8 +776,9 @@ def _run_scale_matrix(proj, module, class_name, out_dir, scales, viewports, view
     return {
         "project_root": str(proj),
         "target": f"{module}:{class_name}",
-        # 兼容旧读法：viewports_tested 恒为第一档（默认 100%）的三视口明细。
+        # 兼容旧读法：viewports_tested 恒为第一档（默认 100%）的明细。
         "viewports_tested": base,
+        "pages": _parse_pages(pages_spec),
         "scales": entries,
         "issues_total": sum(e.get("issues_total") or 0 for e in entries),
         "ok": all(e["ok"] for e in entries),
@@ -643,6 +795,9 @@ def main():
     parser.add_argument("--scales", default="1,1.25,1.5,1.75",
                         help="comma separated QT_SCALE_FACTOR values; >1 spawns one subprocess per scale")
     parser.add_argument("--viewports", default="1180x760,1366x768,1600x900")
+    parser.add_argument("--pages", default="workspace",
+                        help="comma separated page names switched via window.switchTo, "
+                             "or 'all' for every page; default workspace")
     args = parser.parse_args()
 
     proj = Path(args.project_root).resolve()
@@ -651,17 +806,20 @@ def main():
 
     scales = _parse_scales(args.scales)
     viewports = _parse_viewports(args.viewports)
+    pages = _parse_pages(args.pages)
 
     if len(scales) > 1:
         report = _run_scale_matrix(proj, args.module, args.class_name, out_dir,
-                                   scales, viewports, args.viewports)
+                                   scales, viewports, args.viewports, args.pages)
     else:
         sys.path.insert(0, str(proj))
-        results = _run_single_scale(args.module, args.class_name, out_dir, scales[0], viewports)
+        results = _run_single_scale(args.module, args.class_name, out_dir, scales[0], viewports,
+                                    pages)
         report = {
             "project_root": str(proj),
             "target": f"{args.module}:{args.class_name}",
             "scale": scales[0],
+            "pages": pages,
             "viewports_tested": results,
             "issues_total": sum(r["issues_count"] for r in results),
             "ok": all(r["issues_count"] == 0 for r in results),

@@ -1148,7 +1148,9 @@ class ImageGenerationPage(QWidget):
         # text2 维护，页面级固定色会覆盖它（深色下不可见），故不在此重刷。
         for label in (self.quick_caption, self.reference_note):
             label.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('image_generation_hint'))
-        self.cta_hint.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('navigation_selected_text'))
+        # CTA 卡片是蓝紫渐变底，提示文案必须用彩色底上的白色文字；
+        # 浅色主题原先取 navigation_selected_text(#2563EB) 与渐变同色，实测 1.08:1。
+        self.cta_hint.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('step_text_on_color'))
         self._refresh_submit_style()
         self._refresh_prompt_style(); self.count_spin.refresh_colors(); self._refresh_model_subcard_style(); self._update_prompt_state()
 

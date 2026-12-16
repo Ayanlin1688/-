@@ -35,7 +35,7 @@ jobs:
         run: python -X utf8 scripts/check_startup.py
 
   ui-probe:
-    name: UI 探针四档矩阵（Windows）
+    name: UI 探针四档×八页矩阵（Windows）
     runs-on: windows-latest
     timeout-minutes: 20
     # 不依赖 tests：tests 挂掉时 needs 会让探针整个跳过，看起来却像通过（假绿）。
@@ -58,7 +58,7 @@ jobs:
           # 期望值在 PROBE.sha256 与本文件各存一份，形成双向自证：
           # 只改探针+清单会被这里拦住；连本文件一起改则会出现在 code review 里。
           # 更新探针时两处必须同步改，否则本步骤会失败（这是刻意的）。
-          EXPECT_QT_RUNTIME: 'be269cbb364ee0950d3c99e9f9c44282bf742433a33629943d9904e4c8803f10'
+          EXPECT_QT_RUNTIME: '4e8437b2f8db2540a16ac2c10d0f2c6e6fcc0a68b82cecf8081f196a3eb0248f'
           EXPECT_QT_STATE: '59a291fc47a85573913f6697560fb611fba17d05afc777efa1c097cdb13e686d'
         shell: pwsh
         run: |
@@ -78,17 +78,18 @@ jobs:
             if ($actual -ne $manifest[$name]) { throw "vendored 探针被改动：$name 期望 $($manifest[$name]) 实际 $actual" }
           }
           Write-Host "PASS: 探针文件与清单、CI 内期望值三方一致"
-      - name: 四档探针（SKIP/缺档一律视为失败）
+      - name: 四档 × 八页探针（SKIP/缺档/缺页一律视为失败）
         shell: pwsh
         run: |
-          # 输出里有中文断言（"4 档 ×" / "总判定: FAIL"），en-US runner 默认编码会失配
+          # 输出里有中文断言（"4 档 ×" / "× 8 页" / "总判定: FAIL"），en-US runner 默认编码会失配
           [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
           $OutputEncoding = [System.Text.Encoding]::UTF8
-          python -X utf8 scripts/ui_probe_gate.py --scales 1,1.25,1.5,1.75 2>&1 | Tee-Object -FilePath probe.log
+          python -X utf8 scripts/ui_probe_gate.py --scales 1,1.25,1.5,1.75 --pages all 2>&1 | Tee-Object -FilePath probe.log
           $code = $LASTEXITCODE
           if (Select-String probe.log -Pattern '总判定: FAIL' -Quiet) { throw "门禁 FAIL（exit=$code）" }
           if ($code -ne 0) { throw "门禁非零退出（exit=$code）" }
           if (-not (Select-String probe.log -Pattern '4 档 ×' -Quiet)) { throw "未跑到四档，实际输出见上" }
+          if (-not (Select-String probe.log -Pattern '× 8 页' -Quiet)) { throw "未覆盖全部 8 页，实际输出见上" }
       - name: 上传探针证据
         if: always()
         uses: actions/upload-artifact@v4
