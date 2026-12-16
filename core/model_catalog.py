@@ -10,6 +10,8 @@ import unicodedata
 from urllib.parse import urlparse
 
 
+DOCS_VIDEO_FAMILY = 'openai-video-json'
+
 _FIELDS = (
     'id', 'name', 'display_name', 'description', 'kind', 'family',
     'resolutions', 'ratios', 'durations', 'audio', 'seed', 'max_images', 'max_videos', 'max_audios',
@@ -18,7 +20,7 @@ _FIELDS = (
 )
 _CAPABILITY_FIELDS = {'resolutions', 'ratios', 'durations', 'audio', 'seed',
                       'max_images', 'max_videos', 'max_audios'}
-_CACHE_FIELDS = set(_FIELDS) | {'capability_fields', 'video_reference', 'video_reference_status', 'prompt_limit'}
+_CACHE_FIELDS = set(_FIELDS) | {'capability_fields', 'video_reference', 'video_reference_status', 'prompt_limit', 'protocol'}
 _VIDEO_ENDPOINTS = {'openai-video', 'video', 'videos', 'video-generation'}
 _IMAGE_ENDPOINTS = {'openai', 'openai-image', 'gemini', 'image', 'images'}
 _IMAGE_MODEL_RE = re.compile(
@@ -128,6 +130,9 @@ def family_for(model, catalog=None):
     record = _catalog_record(model, catalog)
     if record is not None and record.get('family'):
         return str(record['family'])
+    if isinstance(record, dict) and record.get('protocol') == 'videos-json' \
+            and record.get('kind') == 'video':
+        return DOCS_VIDEO_FAMILY
     return _base_family(model)
 
 
@@ -208,10 +213,10 @@ def _defaults(family, model=''):
             resolutions = ('720p',)
         return dict(resolutions=resolutions, ratios=('16:9', '9:16', '1:1'), durations=durations,
                     audio=True, seed=True, max_images=30, max_videos=10, max_audios=10, protocol_known=True)
-    if family == 'happywan':
-        # HappyWan 的协议（POST /v1/videos，JSON 字段 model/prompt/duration/
-        # ratio/resolution/images/videos/audios）已由上游 docs 确认；具体能力
-        # 范围全部来自 docs 合并后的 record，这里不预填任何猜测值。
+    if family in ('happywan', DOCS_VIDEO_FAMILY):
+        # docs 确认的 POST /v1/videos JSON 协议家族（HappyWan 及以后新加入的
+        # 视频参考模型）；具体能力范围全部来自 docs 合并后的 record，这里
+        # 不预填任何猜测值，也不靠模型名前缀逐个加规则。
         return dict(resolutions=(), ratios=(), durations=(), audio=False, seed=False,
                     max_images=0, max_videos=0, max_audios=0, protocol_known=True)
     if family == 'grok-imagine-1.5-video':
@@ -635,7 +640,7 @@ def _valid_record(record):
 
 
 __all__ = ['ModelCatalog', 'builtin_models', 'options_for', 'family_for', 'classify_model', 'image_protocol',
-           'normalize_model_id']
+           'normalize_model_id', 'DOCS_VIDEO_FAMILY']
 
 
 def is_wan3(model):

@@ -464,6 +464,27 @@ class HttpTests(unittest.TestCase):
             self.assertEqual(server.gets[-1], '/videos/' + task)
             client.close()
 
+
+    def test_docs_json_family_uses_videos_endpoint_without_name_rule(self):
+        from tests.test_replica_capabilities import docs_json_catalog
+        catalog = docs_json_catalog()
+        with LocalServer() as server:
+            client = ApiClient(' ' + server.base + '/ ', ' secret-test ', log=lambda *args: None)
+            params = dict(duration=8, aspect_ratio='9:16', resolution='720p')
+            task = client.create_task('PixVerse-V7', '@参考图1 商品', ['https://image'], params, catalog)
+            self.assertTrue(task.startswith('task-'))
+            endpoint, headers, body = server.calls[-1]
+            self.assertEqual(endpoint, '/videos')
+            payload = json.loads(body)
+            self.assertEqual(payload['ratio'], '9:16')
+            self.assertEqual(payload['duration'], 8)
+            self.assertEqual(payload['resolution'], '720p')
+            self.assertNotIn('bypass_face_check', payload)
+            self.assertNotIn('generate_audio', payload)
+            self.assertEqual(client.query_task(task, 'PixVerse-V7', catalog)['progress'], 45)
+            self.assertEqual(server.gets[-1], '/videos/' + task)
+            client.close()
+
     def test_upload_order_download_skip_truncation_and_cancel(self):
         with LocalServer() as server, tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

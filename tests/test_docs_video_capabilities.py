@@ -72,6 +72,34 @@ class DocsVideoCapabilityTests(unittest.TestCase):
         self.assertNotEqual(capabilities('muse(按秒计费)', self.cat)['durations'],
                             capabilities('muse(按条计费)', self.cat)['durations'])
 
+
+    def test_docs_notes_protocol_assigns_unknown_video_model_to_shared_family(self):
+        notes = ('通过 JSON 的 model、prompt、duration、ratio、resolution、images、videos、audios 提交。'
+                 '创建使用 POST /v1/videos，查询使用 GET /v1/videos/{task_id}。')
+        rows = [dict(model_name='PixVerse-V7', supported_ratios=list(R),
+                     supported_resolutions=['720p'],
+                     duration=dict(min_seconds=3, max_seconds=60),
+                     reference_limits=dict(images=dict(max=30), videos=dict(max=5),
+                                           audios=dict(max=5)),
+                     modes=dict(video_reference=True), notes=notes)]
+        models = {'PixVerse-V7': _record_from_upstream(
+            {'id': 'PixVerse-V7', 'supported_endpoint_types': ['openai-video']})}
+        merged = merge_docs(models, parse_docs(rows))
+        record = merged['PixVerse-V7']
+        self.assertEqual(record['protocol'], 'videos-json')
+        self.assertEqual(record['family'], 'openai-video-json')
+        self.assertTrue(record['protocol_known'])
+        self.assertEqual(submission_block_reason('PixVerse-V7', merged), '')
+        caps = capabilities('PixVerse-V7', merged)
+        self.assertEqual(caps['durations'], tuple(range(3, 61)))
+        self.assertEqual(caps['resolutions'], ('720p',))
+        self.assertEqual((caps['max_images'], caps['max_videos'], caps['max_audios']),
+                         (30, 5, 5))
+        self.assertEqual(caps['source'], 'docs')
+        replica = capabilities_for('PixVerse-V7', merged)
+        self.assertTrue(replica['enabled'], replica['reason'])
+        self.assertEqual(replica['endpoint'], '/videos')
+
     def test_fallback_without_docs(self):
         models = {n: _record_from_upstream({'id': n}) for n in DOCS}
         self.assertEqual(capabilities('vidu-720', models)['durations'], tuple(range(2, 17)))

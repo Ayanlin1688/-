@@ -10,7 +10,7 @@ import re
 import unicodedata
 from urllib.parse import urlsplit
 
-from .model_catalog import family_for
+from .model_catalog import DOCS_VIDEO_FAMILY, family_for
 from .model_parameters import generation_fields
 from .replica_director import compile_prompt
 from .replica_prompt import compose_prompt, validate_prompt
@@ -19,7 +19,8 @@ from .video_capabilities import apply_catalog_capabilities, capabilities, output
 
 MAX_PRODUCT_IMAGES = 6
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
-_FAMILIES = {'MiniMax-H3', 'video-v2', 'video-v3', 'happywan'}
+_FAMILIES = {'MiniMax-H3', 'video-v2', 'video-v3', 'happywan', DOCS_VIDEO_FAMILY}
+_DOCS_JSON_FAMILIES = {'happywan', DOCS_VIDEO_FAMILY}
 _IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
 _CONFIRMED_FIELDS = {'durations', 'ratios', 'resolutions', 'max_images', 'max_videos', 'max_audios'}
 _MODEL_RULES = {
@@ -128,14 +129,17 @@ def capabilities_for(model, catalog=None):
     rule = _model_rule(model)
     family = 'video-v3' if rule == 'v3-wan480' else family_for(model, snapshot)
     happywan_incomplete = False
-    if rule == 'happywan':
-        # HappyWan 不在 _MODEL_RULES 里：仍以 docs 的 video_reference === true
-        # 为入列判据；能力字段不齐时不猜参数，保留可见但禁用并给出待确认原因。
-        if family != 'happywan' or record.get('video_reference') is not True \
+    if rule == 'happywan' or (not rule and family in _DOCS_JSON_FAMILIES):
+        # docs 驱动的 JSON /v1/videos 家族（HappyWan 与未知名称的新模型）：
+        # 以 docs 的 video_reference === true 为入列判据；能力字段不齐时
+        # 不猜参数，保留可见但禁用并给出待确认原因。
+        if family not in _DOCS_JSON_FAMILIES or record.get('video_reference') is not True \
                 or record.get('protocol_known') is False:
             rule = ''
-        elif not _complete_capability_fields(record):
-            happywan_incomplete = True
+        else:
+            if not _complete_capability_fields(record):
+                happywan_incomplete = True
+            rule = 'happywan' if family == 'happywan' else 'docs-json'
     # Future documentation-backed video models enter the replica list from
     # the same confirmed video_reference signal instead of another name map.
     elif not rule and family in _FAMILIES and record.get('video_reference') is True \
@@ -149,7 +153,7 @@ def capabilities_for(model, catalog=None):
                       resolutions=(), output_sizes={}, max_images=0, max_videos=0,
                       max_audios=0, supports_audio=False, supports_seed=False,
                       source='unconfirmed')
-    result.update(family=family, endpoint='/videos' if family in ('MiniMax-H3', 'happywan')
+    result.update(family=family, endpoint='/videos' if family in ('MiniMax-H3', 'happywan', DOCS_VIDEO_FAMILY)
                   else '/video/generations', enabled=False, visible=bool(rule), reason='')
     detail = record.get('capabilities')
     detail = detail if isinstance(detail, dict) else {}
@@ -307,9 +311,10 @@ def build_payload(model, prompt, image_urls, video_urls, params, catalog=None, a
     values.update(videos=videos, audios=audios)
     values.setdefault('generate_audio', False)
     _validate_parameters(model, values, caps)
-    if rule == 'happywan':
-        # HappyWan 单列：ratio/resolution/duration + videos/audios，不注入
-        # v3 的 bypass_face_check，也不做 aspect_ratio→ratio 改写。
+    if rule in ('happywan', 'docs-json') or caps['family'] in _DOCS_JSON_FAMILIES:
+        # docs 驱动的 JSON /v1/videos 协议：ratio/resolution/duration +
+        # videos/audios，不注入 v3 的 bypass_face_check，也不做
+        # aspect_ratio→ratio 改写。
         fields = generation_fields(model, values, len(images), catalog)
     elif rule == 'v3-wan480':
         return '/video/generations', dict(

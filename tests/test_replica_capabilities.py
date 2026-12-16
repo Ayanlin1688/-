@@ -37,6 +37,28 @@ def happywan_catalog():
     return merge_docs(models, parse_docs(rows))
 
 
+def docs_json_catalog():
+    """docs fixture：PixVerse-V7 + 虚构新模型（都只靠 docs 协议/能力入列）。"""
+    notes = ('通过 JSON 的 model、prompt、duration、ratio、resolution、images、videos、audios 提交。'
+             '创建使用 POST /v1/videos，查询使用 GET /v1/videos/{task_id}。')
+    specs = {
+        'PixVerse-V7': (3, 60, 30, 5, 5, '720p', True),
+        'NewVideo-X': (2, 20, 12, 4, 2, '1080p', True),
+        'muse（按秒计费）': (10, 40, 4, 0, 0, '720p', False),
+        'vidu-720': (2, 16, 10, 0, 3, '720p', False),
+    }
+    rows = [dict(model_name=name, supported_ratios=['16:9', '9:16', '1:1', '4:3', '3:4'],
+                 supported_resolutions=[res],
+                 duration=dict(min_seconds=low, max_seconds=high),
+                 reference_limits=dict(images=dict(max=images), videos=dict(max=videos),
+                                       audios=dict(max=audios)),
+                 modes=dict(video_reference=reference), notes=notes)
+            for name, (low, high, images, videos, audios, res, reference) in specs.items()]
+    models = {name: _record_from_upstream({'id': name, 'supported_endpoint_types': ['openai-video']})
+              for name in specs}
+    return merge_docs(models, parse_docs(rows))
+
+
 class ReplicaCapabilitiesTests(unittest.TestCase):
     def test_only_available_reference_video_protocols_enter_list(self):
         snapshot = directory('MiniMax-H3', 'video-v2', 'video-v3', 'muse', 'muse（按秒计费）', 'wan-3-480',
@@ -208,6 +230,73 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         self.assertIn('happywan-s-720', records)
         self.assertFalse(records['happywan-s-720']['protocol_known'])
         self.assertIn('待确认', records['happywan-s-720']['description'])
+
+
+    def test_pixverse_and_fictional_new_model_enter_from_docs_protocol_not_name(self):
+        snapshot = docs_json_catalog()
+        self.assertEqual(set(replica_models(snapshot)), {'PixVerse-V7', 'NewVideo-X'})
+        self.assertEqual(set(replica_model_records(snapshot)), {'PixVerse-V7', 'NewVideo-X'})
+        for name in ('muse（按秒计费）', 'vidu-720'):
+            with self.subTest(model=name):
+                self.assertNotIn(name, replica_models(snapshot))
+                self.assertFalse(capabilities_for(name, snapshot)['enabled'])
+        pix = capabilities_for('PixVerse-V7', snapshot)
+        self.assertTrue(pix['enabled'], pix['reason'])
+        self.assertEqual(pix['family'], 'openai-video-json')
+        self.assertEqual(pix['endpoint'], '/videos')
+        self.assertEqual(pix['durations'], tuple(range(3, 61)))
+        self.assertEqual(pix['default_duration'], 5)
+        self.assertEqual(pix['ratios'], ('16:9', '9:16', '1:1', '4:3', '3:4'))
+        self.assertEqual(pix['resolutions'], ('720p',))
+        self.assertEqual((pix['max_images'], pix['max_videos'], pix['max_audios']), (30, 5, 5))
+        self.assertEqual(pix['max_product_images'], 6)
+        new = capabilities_for('NewVideo-X', snapshot)
+        self.assertTrue(new['enabled'], new['reason'])
+        self.assertEqual(new['endpoint'], '/videos')
+        self.assertEqual(new['durations'], tuple(range(2, 21)))
+        self.assertEqual(new['resolutions'], ('1080p',))
+        self.assertEqual((new['max_images'], new['max_videos'], new['max_audios']), (12, 4, 2))
+        self.assertEqual(snapshot['PixVerse-V7']['protocol'], 'videos-json')
+        self.assertTrue(snapshot['PixVerse-V7']['protocol_known'])
+
+    def test_docs_json_payload_uses_ratio_and_documented_limits(self):
+        snapshot = docs_json_catalog()
+        images = ['https://reference.invalid/product.png']
+        videos = ['https://reference.invalid/reference.mp4']
+        params = dict(duration=60, ratio='9:16', resolution='720p',
+                      generate_audio=True, seed=42, bypass_face_check=True)
+        endpoint, payload = build_payload('PixVerse-V7', '复刻商品镜头', images, videos,
+                                          params, snapshot)
+        self.assertEqual(endpoint, '/videos')
+        self.assertEqual(payload, dict(
+            model='PixVerse-V7', prompt='复刻商品镜头', images=images, videos=videos,
+            audios=[], duration=60, ratio='9:16', resolution='720p'))
+        for changes, message in (
+            ({'duration': 2}, '时长'), ({'duration': 61}, '时长'),
+            ({'resolution': '1080p'}, '分辨率'), ({'ratio': '21:9'}, '比例'),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
+                build_payload('PixVerse-V7', '复刻商品镜头', images, videos,
+                              dict(params, **changes), snapshot)
+
+    def test_docs_json_model_with_incomplete_fields_stays_visible_pending(self):
+        notes = ('通过 JSON 的 model、prompt、duration、ratio、resolution、images、videos、audios 提交。'
+                 '创建使用 POST /v1/videos。')
+        row = dict(model_name='NewVideo-Y', supported_ratios=['16:9'],
+                   supported_resolutions=['720p'], duration=dict(min_seconds=2, max_seconds=20),
+                   reference_limits=dict(images=dict(max=12), videos=dict(max=4)),
+                   modes=dict(video_reference=True), notes=notes)
+        record = _record_from_upstream({'id': 'NewVideo-Y',
+                                        'supported_endpoint_types': ['openai-video']})
+        snapshot = merge_docs({'NewVideo-Y': record}, parse_docs([row]))
+        caps = capabilities_for('NewVideo-Y', snapshot)
+        self.assertFalse(caps['enabled'])
+        self.assertTrue(caps['visible'])
+        self.assertIn('待确认', caps['reason'])
+        records = replica_model_records(snapshot)
+        self.assertIn('NewVideo-Y', records)
+        self.assertFalse(records['NewVideo-Y']['protocol_known'])
+        self.assertIn('待确认', records['NewVideo-Y']['description'])
 
     def test_wan_480_v3_contract_has_fixed_parameters_and_reference_limits(self):
         snapshot = directory('wan-3-480')

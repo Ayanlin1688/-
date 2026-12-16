@@ -6,6 +6,8 @@ import time
 import unicodedata
 from pathlib import Path
 
+from .model_catalog import DOCS_VIDEO_FAMILY
+
 DOCS_MODELS_URL = 'https://docs.kkone.vip/api/models'
 DOCS_CACHE_NAME = 'docs_models_cache.json'
 
@@ -22,6 +24,17 @@ def fetch_docs_live(timeout=20):
     if not isinstance(payload, dict) or not isinstance(payload.get('data'), list):
         raise ValueError('能力文档结构无效')
     return payload['data']
+
+
+def _docs_protocol(row):
+    """Parse the wire protocol from docs notes instead of model names."""
+    notes = str(row.get('notes') or '')
+    if 'POST /v1/video/generations' in notes:
+        return 'video-generations'
+    fields = ('duration', 'ratio', 'resolution', 'images', 'videos', 'audios')
+    if 'POST /v1/videos' in notes and all(re.search(r'\b%s\b' % field, notes) for field in fields):
+        return 'videos-json'
+    return ''
 
 
 def _prompt_limit(row):
@@ -56,6 +69,9 @@ def parse_docs(rows):
         limit = _prompt_limit(row)
         if limit:
             item['prompt_limit'] = limit
+        protocol = _docs_protocol(row)
+        if protocol:
+            item['protocol'] = protocol
         result[docs_key(row['model_name'])] = item
     return result
 
@@ -99,5 +115,13 @@ def merge_docs(models, docs):
             record['video_reference_status'] = 'confirmed'
         if item.get('prompt_limit'):
             record['prompt_limit'] = item['prompt_limit']
+        if item.get('protocol'):
+            record['protocol'] = item['protocol']
+            # Docs-confirmed wire protocol: unknown-name video models join the
+            # shared JSON /v1/videos family instead of needing a name rule.
+            if item['protocol'] == 'videos-json' and record.get('kind') == 'video':
+                if not record.get('family'):
+                    record['family'] = DOCS_VIDEO_FAMILY
+                record['protocol_known'] = True
         record['capability_source'] = 'docs'
     return models

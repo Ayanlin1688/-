@@ -5,7 +5,7 @@ Only the existing text/image generation flows are exposed. No upload behavior li
 import re
 import unicodedata
 
-from .model_catalog import family_for, options_for, _VIDEO_ENDPOINTS
+from .model_catalog import DOCS_VIDEO_FAMILY, family_for, options_for, _VIDEO_ENDPOINTS
 
 V3_MODELS = {
     'video-v3', 'video-v3-480p', 'video-v3-flash-480p', 'video-v3-flash-720p',
@@ -65,7 +65,7 @@ def legacy_model_options(model):
 def model_options(model, catalog=None):
     from .video_capabilities import capabilities
     family = _protocol_family(model, catalog)
-    verified = family in ('MiniMax-H3', 'video-v2', 'video-v3', 'happywan')
+    verified = family in ('MiniMax-H3', 'video-v2', 'video-v3', 'happywan', DOCS_VIDEO_FAMILY)
     if catalog is None:
         if not verified:
             return legacy_model_options(model)
@@ -151,9 +151,9 @@ def generation_fields(model, params, image_count, catalog=None):
         if options['audio']:
             fields['generate_audio'] = params['generate_audio']
         return fields
-    if family == 'happywan':
-        # HappyWan 协议字段：duration/ratio/resolution + images/videos/audios，
-        # 不注入 bypass_face_check / generate_audio / seed。
+    if family in ('happywan', DOCS_VIDEO_FAMILY):
+        # docs 驱动的 JSON /v1/videos 协议字段：duration/ratio/resolution +
+        # images/videos/audios，不注入 bypass_face_check / generate_audio / seed。
         return dict(duration=duration, ratio=ratio, resolution=resolution, **media)
     if family == 'video-v3':
         # The table marks bypass_face_check as required although the example omits it.
