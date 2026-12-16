@@ -55,6 +55,39 @@ class ModelUiTests(unittest.TestCase):
         combo.setCurrentText('MiniMax-H3')
         self.assertEqual(combo.currentData(), 'MiniMax-H3')
 
+    def test_selector_placeholder_stops_default_selection_and_translates(self):
+        from core.i18n import set_language
+        from ui.components.model_selector import ModelComboBox
+        records = builtin_models()
+        combo = ModelComboBox()
+        self.addCleanup(combo.deleteLater)
+        combo.set_models(records, '', placeholder='请选择模型')
+        self.assertEqual(combo.currentData(), '')
+        self.assertEqual(combo.currentText(), '')
+        self.assertEqual(combo.itemText(combo.currentIndex()), '请选择模型')
+        # 显式选中可用模型时仍按选择落到该模型。
+        combo.set_models(records, 'video-v2', placeholder='请选择模型')
+        self.assertEqual(combo.currentData(), 'video-v2')
+        self.assertEqual(combo.currentText(), 'video-v2')
+        # 语言切换后占位文案同步翻译，仍停在占位项。
+        combo.set_models(records, '', placeholder='请选择模型')
+        set_language('en-US')
+        try:
+            combo.retranslate_ui()
+            self.assertEqual(combo.currentData(), '')
+            self.assertEqual(combo.itemText(combo.findData('')), 'Choose a model')
+            self.assertEqual(combo.itemText(combo.currentIndex()), 'Choose a model')
+        finally:
+            set_language('zh-CN')
+        # 不传 placeholder 的既有调用方保持原行为：落到第一个启用项。
+        legacy = ModelComboBox()
+        self.addCleanup(legacy.deleteLater)
+        legacy.set_models(records, '')
+        expected = next(legacy.itemData(i) for i in range(legacy.count())
+                        if legacy.items[i].isEnabled)
+        self.assertTrue(expected)
+        self.assertEqual(legacy.currentData(), expected)
+
     def test_selector_uses_only_unambiguous_provider_rename_alias(self):
         from ui.components.model_selector import ModelComboBox
         combo = ModelComboBox()

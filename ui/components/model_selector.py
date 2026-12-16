@@ -175,13 +175,14 @@ class ModelComboBox(ComboBox):
         text = self.itemText(self.currentIndex())
         self.setToolTip(text if self._plain else text + '\n' + self.descriptions.get(text, ''))
 
-    def set_models(self, records, selected=None, automatic=False, keep_missing=False, plain=False):
+    def set_models(self, records, selected=None, automatic=False, keep_missing=False, plain=False,
+                   placeholder=''):
         records = records if isinstance(records, dict) else {}
         # Video selectors (workspace, video creation, replica, video pool) must
         # never expose chat/image models, even if the catalog is mixed.
         records = {key: value for key, value in records.items()
                    if isinstance(value, dict) and value.get('kind') == 'video'}
-        self._last_models = (records, selected, automatic, keep_missing, plain)
+        self._last_models = (records, selected, automatic, keep_missing, plain, placeholder)
         self._plain = plain
         selected = self.currentText() if selected is None else selected
         selected = resolve_model_id(selected, records)
@@ -190,6 +191,14 @@ class ModelComboBox(ComboBox):
         self.clear()
         self.descriptions = {}
         self._compact = {}
+        placeholder_index = -1
+        if placeholder:
+            label = tr(placeholder)
+            self.addItem(label, userData='')
+            # 占位项与模型项一样要有描述，否则下拉菜单里的 tooltip 与文本不一致。
+            self.descriptions[label] = label
+            self._compact[label] = label
+            placeholder_index = 0
         if automatic:
             self.addItem(tr('自动识别 / 工作台默认'), userData='')
         for model, record in records.items():
@@ -204,9 +213,12 @@ class ModelComboBox(ComboBox):
             self.setItemEnabled(self.count()-1, False)
             if plain:
                 self.descriptions[selected] = selected
-        index = self.findData(selected)
+        index = self.findData(selected) if selected else -1
         if index < 0 or (not keep_missing and not self.items[index].isEnabled):
-            index = next((i for i, item in enumerate(self.items) if item.isEnabled), -1)
+            if placeholder_index >= 0:
+                index = placeholder_index
+            else:
+                index = next((i for i, item in enumerate(self.items) if item.isEnabled), -1)
         self.setCurrentIndex(index)
         if index < 0:
             self.setText(tr('暂无可提交模型'))
@@ -218,9 +230,10 @@ class ModelComboBox(ComboBox):
         cached = getattr(self, '_last_models', None)
         if not cached:
             return
-        records, selected, automatic, keep_missing, plain = cached
+        records, selected, automatic, keep_missing, plain, placeholder = cached
         try:
-            self.set_models(dict(records), selected, automatic=automatic, keep_missing=keep_missing, plain=plain)
+            self.set_models(dict(records), selected, automatic=automatic, keep_missing=keep_missing,
+                            plain=plain, placeholder=placeholder)
         except Exception:
             pass
 

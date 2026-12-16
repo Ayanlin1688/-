@@ -223,7 +223,7 @@ class ReplicaResponsiveTests(unittest.TestCase):
                         self.assertLessEqual(menu.width(), self.page.width())
                         self.assertEqual(
                             [action.text() for action in menu.actions()],
-                            [combo.itemData(index) for index in range(combo.count())],
+                            [combo.itemText(index) for index in range(combo.count())],
                         )
                         self.assertTrue(all(action.toolTip() == action.text()
                                             for action in menu.actions()))

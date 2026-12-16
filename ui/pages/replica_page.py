@@ -1363,7 +1363,10 @@ class ReplicaPage(QWidget):
         self.service.catalog = self._catalog
         if self.current_project_id:
             project = self.repository.get(self.current_project_id) or {}
-            if not selected or project.get('task_id') or project.get('status') not in {'draft', 'failed'}:
+            locked = project.get('task_id') or project.get('status') not in {'draft', 'failed'}
+            # 占位项（index 0、data ''）是用户显式「未选模型」，目录刷新时不能悄悄恢复旧模型；
+            # 只有没有可选项（index<0，如首次加载/旧 wan-3.0 分支）或项目已锁定才回退到项目保存值。
+            if locked or self.model_combo.currentIndex() < 0:
                 selected = project.get('model') or selected
         self._set_model_choices(selected)
         self._model_changed()
@@ -1371,9 +1374,13 @@ class ReplicaPage(QWidget):
 
     def _set_model_choices(self, selected):
         removed = str(selected or '').strip().casefold() == 'wan-3.0'
-        self.model_combo.set_models(replica_model_records(self._catalog), selected,
+        records = replica_model_records(self._catalog)
+        # 爆款复刻不替用户默认挑模型：目录非空时提供占位项，未显式选择即停在占位项；
+        # 目录为空时保持 0 项，由提示文案引导先同步模型目录。
+        placeholder = tr('请选择模型') if records else ''
+        self.model_combo.set_models(records, selected,
                                     keep_missing=bool(selected and self.current_project_id and not removed),
-                                    plain=True)
+                                    plain=True, placeholder=placeholder)
         if removed:
             blocker = QSignalBlocker(self.model_combo)
             self.model_combo.setCurrentIndex(-1)
@@ -1389,9 +1396,9 @@ class ReplicaPage(QWidget):
             self.set_catalog({})
 
     def _model_changed(self, *_):
-        model = self.model_combo.currentText()
+        model = self.model_combo.currentText().strip()
         # A4: 选中 id 全文进 tooltip，显示走 ElideRight，禁止缩字号掩盖截断。
-        version_text = model or tr('默认版本')
+        version_text = model or tr('请选择模型')
         self.version_value.setToolTip(version_text)
         # 显示宽度夹在 [COMBO_MIN_W, COMBO_MIN_W_MODEL]，长 id 只进 tooltip；
         # 不让 elide 后的文本把整列最小宽撑到视口之外。
@@ -1399,25 +1406,42 @@ class ReplicaPage(QWidget):
                         tokens.METRICS['COMBO_MIN_W_MODEL'])
         self.version_value.setText(QFontMetrics(self.version_value.font()).elidedText(
             version_text, Qt.ElideRight, available))
-        caps = capabilities_for(model, self._catalog)
         project = self.repository.get(self.current_project_id) if self.current_project_id else None
         locked = project and (project.get('task_id') or project.get('status') not in {'draft', 'failed'})
-        self._fill_combo(self.ratio_combo, (project['ratio'],) if locked else caps.get('ratios', ()), '9:16')
-        self._fill_combo(self.duration_combo, (project['duration'],) if locked else caps.get('durations', ()),
-                         caps.get('default_duration'), suffix=tr('秒'))
-        self._fill_combo(self.resolution_combo, (project['resolution'],) if locked else caps.get('resolutions', ()))
-        self.model_hint.setText(tr('仅显示支持视频参考的可用模型。') if replica_models(self._catalog)
-                                else tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
-        if model and not caps.get('enabled', False):
-            self.model_hint.setText(_safe_error(caps.get('reason') or tr('该模型暂不可提交，请同步模型目录。')))
-        if not model and project and str(project.get('model') or '').strip().casefold() == 'wan-3.0':
+        if model:
+            caps = capabilities_for(model, self._catalog)
+            ratios = (project['ratio'],) if locked else caps.get('ratios', ())
+            durations = (project['duration'],) if locked else caps.get('durations', ())
+            default_duration = caps.get('default_duration')
+            resolutions = (project['resolution'],) if locked else caps.get('resolutions', ())
+        else:
+            # 未选模型时不套用 capabilities_for('') 的兜底结果，避免把空模型
+            # 误当成某个已确认协议去填参数；已提交快照仍按项目保存值回显。
+            caps = {}
+            ratios = (project['ratio'],) if locked else ()
+            durations = (project['duration'],) if locked else ()
+            default_duration = None
+            resolutions = (project['resolution'],) if locked else ()
+        self._fill_combo(self.ratio_combo, ratios, '9:16')
+        self._fill_combo(self.duration_combo, durations, default_duration, suffix=tr('秒'))
+        self._fill_combo(self.resolution_combo, resolutions)
+        if model:
+            self.model_hint.setText(tr('仅显示支持视频参考的可用模型。') if replica_models(self._catalog)
+                                    else tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
+            if not caps.get('enabled', False):
+                self.model_hint.setText(_safe_error(caps.get('reason') or tr('该模型暂不可提交，请同步模型目录。')))
+        elif project and str(project.get('model') or '').strip().casefold() == 'wan-3.0':
             self.model_hint.setText(tr('该模型已不再支持，请重新选择模型'))
+        elif not replica_models(self._catalog):
+            self.model_hint.setText(tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
+        else:
+            self.model_hint.setText(tr('请先选择复刻模型'))
         self._prompt_changed()
         self._update_editable()
         self._update_workflow_model_badge()
 
     def _update_workflow_model_badge(self):
-        text = self.model_combo.currentText().strip() or tr('未选择模型')
+        text = self.model_combo.currentText().strip() or tr('请选择模型')
         # 长模型 id 用 ElideRight + tooltip，避免把右列最小宽顶到视口之外（I3）。
         self.workflow_model_badge.setMinimumWidth(0)
         self.workflow_model_badge.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -1531,7 +1555,8 @@ class ReplicaPage(QWidget):
         self.prompt_edit.setPlainText(project.get('prompt') or '')
         self.notes_edit.setPlainText(project.get('notes') or '')
         self.language_combo.setCurrentIndex(max(0, self.language_combo.findData(project.get('language') or 'zh-CN')))
-        selected = project.get('model') or self.model_combo.currentText()
+        # 新项目/未保存模型的项目不继承上一个项目的下拉选择，停在占位项。
+        selected = project.get('model') or ''
         self._set_model_choices(selected)
         self._model_changed()
         for combo, key in ((self.ratio_combo, 'ratio'), (self.duration_combo, 'duration'), (self.resolution_combo, 'resolution')):
@@ -1552,7 +1577,7 @@ class ReplicaPage(QWidget):
         return dict(title=self.project_title_edit.text().strip() or tr('未命名复刻项目'),
                     reference_video_path=self.reference_video_path, product_images=list(self.product_images),
                     prompt=self.prompt_edit.toPlainText(), notes=self.notes_edit.toPlainText(),
-                    model=self.model_combo.currentText() or project.get('model', ''),
+                    model=self.model_combo.currentText().strip(),
                     ratio=self.ratio_combo.currentData() or project.get('ratio', '9:16'),
                     duration=self.duration_combo.currentData() or project.get('duration', 5),
                     resolution=self.resolution_combo.currentData() or project.get('resolution', '720p'),
@@ -1576,6 +1601,10 @@ class ReplicaPage(QWidget):
         if not project:
             return
         values = self._editor_values()
+        if not values.get('model') and project.get('model'):
+            # 未选模型（占位/已下架旧模型）时保存不清空项目里保留的模型快照，
+            # 避免打开旧项目仅保存就丢失原始模型记录。
+            values.pop('model', None)
         if project.get('task_id') or project.get('status') not in {'draft', 'failed'}:
             return
         try:
@@ -1888,6 +1917,9 @@ class ReplicaPage(QWidget):
             self._warning(self.generate_hint.text())
             return
         project = self.repository.get(self.current_project_id)
+        if not str(project.get('model') or '').strip():
+            self._warning(tr('请先选择复刻模型'))
+            return
         try:
             validate_project(project, self._catalog)
         except Exception as error:
@@ -2285,7 +2317,11 @@ class ReplicaPage(QWidget):
             preview._update_metadata()
         selected = self.model_combo.currentText()
         project = self.repository.get(self.current_project_id) if self.current_project_id else None
-        self._set_model_choices(selected or (project or {}).get('model', ''))
+        # 与 set_catalog 一致：占位项是用户显式「未选模型」，语言切换不得恢复旧模型；
+        # 只有 index<0（无有效选择项/旧 wan-3.0 分支）才回退到项目保存值。
+        if self.model_combo.currentIndex() < 0:
+            selected = selected or (project or {}).get('model', '')
+        self._set_model_choices(selected)
         self._model_changed()
         self._rebuild_images()
         self._prompt_changed()

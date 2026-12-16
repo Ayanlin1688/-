@@ -123,9 +123,11 @@ class ReplicaPageTests(unittest.TestCase):
     def test_model_filter_and_dynamic_parameter_choices(self):
         self._new()
         models = {self.page.model_combo.itemData(i) for i in range(self.page.model_combo.count())}
-        self.assertEqual(models, {'MiniMax-H3', 'video-v2', 'video-v2-480P（按秒计费）',
-                                  'video-v3', 'video-v3-480p', 'video-v3-flash-480p',
-                                  'video-v3-flash-720p', 'wan-3-480', 'video-v3-特价版', 'seedance-2.5'})
+        # 首位是「请选择模型」占位项（userData=''），不替用户默认选中模型。
+        self.assertIn('', models)
+        self.assertEqual(models - {''}, {'MiniMax-H3', 'video-v2', 'video-v2-480P（按秒计费）',
+                                         'video-v3', 'video-v3-480p', 'video-v3-flash-480p',
+                                         'video-v3-flash-720p', 'wan-3-480', 'video-v3-特价版', 'seedance-2.5'})
         self.assertEqual(self.page.model_combo.findData('wan-3.0'), -1)
         self.page.model_combo.setCurrentText('seedance-2.5')
         self.assertIn('协议待确认', self.page.model_hint.text())
@@ -213,9 +215,14 @@ class ReplicaPageTests(unittest.TestCase):
         snapshot['video-v3']['pricing_text'] = '测试计费信息'
         snapshot['video-v3']['display_name'] = '用于测试的显示名称'
         self.page.set_catalog(snapshot)
+        placeholder_index = self.page.model_combo.findData('')
+        self.assertGreaterEqual(placeholder_index, 0)
+        self.assertEqual(self.page.model_combo.itemText(placeholder_index), '请选择模型')
         for index in range(self.page.model_combo.count()):
             with self.subTest(model=self.page.model_combo.itemData(index)):
                 model = self.page.model_combo.itemData(index)
+                if model == '':
+                    continue
                 self.assertEqual(self.page.model_combo.itemText(index), model)
                 self.assertNotIn(' · ', self.page.model_combo.itemText(index))
                 self.assertNotIn('计费未提供', self.page.model_combo.itemText(index))
@@ -641,6 +648,53 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertEqual(self.page.skill_combo.currentText(), '不使用技能')
         data = [self.page.skill_combo.itemData(i) for i in range(self.page.skill_combo.count())]
         self.assertEqual(data, [''])
+
+    def test_new_project_requires_explicit_model_selection(self):
+        # 初始页面与新建项目都停在占位项，不替用户默认挑第一个模型。
+        self.assertEqual(self.page.model_combo.currentData(), '')
+        self.assertEqual(self.page.model_combo.itemText(self.page.model_combo.currentIndex()), '请选择模型')
+        self.page.new_project()
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page.model_combo.currentData(), '')
+        self.assertEqual(self.page.model_combo.currentText(), '')
+        self.assertEqual(self.page.model_combo.itemText(self.page.model_combo.currentIndex()), '请选择模型')
+        self.assertEqual(self.page.model_hint.text(), '请先选择复刻模型')
+        self.assertEqual(self.page._editor_values()['model'], '')
+        self.assertEqual(self.page.version_value.toolTip(), '请选择模型')
+        self.assertEqual(self.page.workflow_model_badge.toolTip(), '请选择模型')
+        self.assertFalse(self.page.generate_button.isEnabled())
+
+        self._materials()
+        self.page.prompt_edit.setPlainText('复刻镜头节奏')
+        self.page.service = Mock(spec=ReplicaService)
+        with patch.object(self.page, '_start_worker') as start:
+            self.page.submit_generation()
+        start.assert_not_called()
+        self.assertEqual(self.page.message_label.text(), '请先选择复刻模型')
+
+        self.page.model_combo.setCurrentText('video-v3')
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page.model_combo.currentData(), 'video-v3')
+        self.assertEqual(self.page._editor_values()['model'], 'video-v3')
+        self.assertIn('20000', self.page.prompt_count_label.text())
+        self.assertTrue(self.page.generate_button.isEnabled())
+
+    def test_model_placeholder_translates_and_saved_project_model_stays_selected(self):
+        identity = self._new()
+        self.page.save_project()
+        self.assertEqual(self.repository.get(identity)['model'], 'video-v3')
+        self.page.show_projects()
+        self.page.new_project()
+        self.assertEqual(self.page.model_combo.currentData(), '')
+        set_language('en-US')
+        self.page.retranslate_ui()
+        self.assertEqual(self.page.model_combo.currentData(), '')
+        self.assertEqual(self.page.model_combo.itemText(self.page.model_combo.currentIndex()),
+                         'Choose a model')
+        self.assertEqual(self.page.model_hint.text(), 'Select a replica model first')
+        self.page.open_project(identity)
+        self.assertEqual(self.page.model_combo.currentData(), 'video-v3')
+        self.assertEqual(self.page._editor_values()['model'], 'video-v3')
 
 
 class ReplicaNativeMediaTests(unittest.TestCase):

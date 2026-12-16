@@ -19,6 +19,7 @@ ZH_EN = {
     '预览暂不可用，可通过打开文件查看': 'Preview unavailable. Open the file in your media player.',
     '未命名复刻项目': 'Untitled replica project',
     '尚未选择模型': 'No model selected',
+    '请先选择复刻模型': 'Select a replica model first',
     '继续制作': 'Continue',
     '新建复刻项目': 'New replica project',
     '搜索项目': 'Search projects',
