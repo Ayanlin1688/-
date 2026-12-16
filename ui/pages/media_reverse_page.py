@@ -61,10 +61,11 @@ _USER = (
 # 中转站 /v1/models 实时拉取 → changed 信号 → set_catalog() 按 gemini- 前缀
 # 过滤后填充下拉框（见下方 set_catalog / main_window 的接线），也就是
 # 「上游有什么 Gemini 就上什么」。
-# 这里只留上游确实存在的名字：gemini-4-argon / gemini-3.8-flash /
-# gemini-3.1-pro-preview 在中转站并不存在，留着会让首次打开时默认选中一个
-# 请求必然失败的模型。
-_GEMINI_FALLBACK = ('gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite')
+# 这里只留上游确实存在的名字：4-argon / 3.8-flash / 3.1-pro-preview /
+# 3.5-flash-lite 在中转站并不存在（2026-12-16 复测 /v1/models 的 gemini 系
+# 只有 gemini-4-neon / gemini-4-hydrogen / gemini-4-carbon），留着会让
+# 首次打开时默认选中一个请求必然失败的模型。
+_GEMINI_FALLBACK = ('gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon')
 _EXT = {'video': ('.mp4', '.webm', '.mov'), 'image': ('.png', '.jpg', '.jpeg', '.webp')}
 
 

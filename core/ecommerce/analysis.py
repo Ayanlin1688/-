@@ -39,16 +39,17 @@ DEFAULT_ANALYSIS_TIMEOUT = (15, ANALYSIS_TIMEOUT_SECONDS)
 # 若后续换线路后 6 张被拒（400/413/503），把这里改回 4，并让页面文案同步体现上限。
 MAX_ANALYSIS_REFERENCES = 6
 
-# 视觉分析按「Gemini 优先」排序。2026-12-12 对 api.kkone.vip 实测：
-#   gemini-4-neon          → 200，1x1 纯红 PNG 答「红色」（首选）
-#   gemini-4-hydrogen      → 200，读图正常
-#   gemini-3.5-flash-lite  → 在上游 /v1/models 中存在
-#   gemini-4-carbon        → 在 /v1/models 里存在，但实请求 503「No available channel」
-# 因此 carbon 后移（仍保留，渠道恢复后自动可用），并删掉上游根本不存在的
-# gemini-4-pro 与 gemini-3.8-flash —— 它们只会让每次分析白跑一次 model_not_found。
+# 视觉分析按「Gemini 优先」排序。2026-12-16 对 api.kkone.vip 复测：
+#   /v1/models 共 65 个模型，gemini 系只有 gemini-4-neon / gemini-4-hydrogen /
+#   gemini-4-carbon（另有同名 -pack，catalog 会标 available=False）。
+#   文本：三个 gemini-4 均 200；多模态（64x64 纯红 PNG）三个均答「红色」。
+#   注：1x1 极小图会让 neon/carbon 返回拒答文案，判据须用 64x64 图。
+#   3.5-flash-lite 实测 model_not_found「No available channel」，
+#   3-flash 已从目录消失 —— 二者已删除，避免每次分析白跑一次失败。
+#   carbon 渠道已恢复，回填到 gemini 组第三位。
+# 此前（2026-12-12）已删掉上游根本不存在的 4-pro 与 3.8-flash。
 VISION_FALLBACK = (
-    'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-3.5-flash-lite', 'gemini-3-flash',
-    'gemini-4-carbon',
+    'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-carbon',
     'claude-sonnet-5', 'gpt-6.2-sol', 'grok-4.7',
 )
 MODEL_UNAVAILABLE_MARKERS = (
