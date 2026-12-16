@@ -90,7 +90,7 @@ def fallback_limits(model):
 
 def docs_driven(model):
     name = _normalized_model_name(model)
-    return bool(re.match(r'^(?:video-v3|wan-?3|muse|vidu)(?:$|[-_.(0-9])', name))
+    return bool(re.match(r'^(?:video-v3|wan-?3|muse|vidu|happywan)(?:$|[-_.(0-9])', name))
 
 
 def _refresh_defaults(result, previous_default):
@@ -185,6 +185,17 @@ def capabilities(model, catalog=None):
         durations, ratios = legacy['durations'], legacy['ratios']
         resolutions = legacy['resolutions'] or ('720p',)
         limits = (legacy['max_images'], 0, 0)
+    elif family == 'happywan':
+        # HappyWan 的时长/比例/分辨率/素材上限全部来自 docs 合并后的 record；
+        # 缺失字段保持为空，由 replica 侧判「待确认」，不在这里猜默认值。
+        durations = tuple(record.get('durations') or ())
+        ratios = tuple(record.get('ratios') or ())
+        resolutions = tuple(record.get('resolutions') or ())
+        limits = (cap_value('max_images', 0), cap_value('max_videos', 0), cap_value('max_audios', 0))
+        audio, seed = False, False
+        if durations:
+            default = 5 if 5 in durations else durations[0]
+            presets = tuple(value for value in (5, 10, 15, 30) if value in durations) or durations[:1]
     elif re.search(r'veo|gemini', lower):
         # Keep the separate Gemini route's catalog options; OpenAI fallback
         # must not replace dimensions supplied for that protocol.
@@ -213,7 +224,7 @@ def capabilities(model, catalog=None):
                   ratios=ratios, resolutions=resolutions, output_sizes=sizes,
                   max_images=limits[0], max_videos=limits[1], max_audios=limits[2],
                   supports_audio=audio, supports_seed=seed, source=source)
-    if family in ('video-v2', 'video-v3'):
+    if family in ('video-v2', 'video-v3', 'happywan'):
         before = (result['ratios'], result['resolutions'])
         apply_catalog_capabilities(model, record, result)
         if (result['ratios'], result['resolutions']) != before:

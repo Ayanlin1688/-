@@ -69,6 +69,25 @@ class VideoCapabilitiesTests(unittest.TestCase):
         self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']),
                          (10, 3, 3))
 
+    def test_happywan_capabilities_are_docs_driven(self):
+        record = dict(id='happywan-s-720', kind='video', family='happywan', available=True,
+                      protocol_known=True, capability_source='docs',
+                      capability_fields=['ratios', 'resolutions', 'durations',
+                                         'max_images', 'max_videos', 'max_audios'],
+                      ratios=['16:9', '9:16', '1:1', '4:3', '3:4'], resolutions=['720p'],
+                      durations=list(range(4, 46)), max_images=50, max_videos=10,
+                      max_audios=10, audio=False, seed=False)
+        result = capabilities('happywan-s-720', {'happywan-s-720': record})
+        self.assertEqual(result['durations'], tuple(range(4, 46)))
+        self.assertEqual(result['default_duration'], 5)
+        self.assertEqual(result['ratios'], ('16:9', '9:16', '1:1', '4:3', '3:4'))
+        self.assertEqual(result['resolutions'], ('720p',))
+        self.assertEqual((result['max_images'], result['max_videos'], result['max_audios']),
+                         (50, 10, 10))
+        self.assertEqual(result['source'], 'docs')
+        self.assertFalse(result['supports_audio'])
+        self.assertFalse(result['supports_seed'])
+
     def test_h3_case_variants_keep_verified_resolutions_and_limits(self):
         for model in ('MiniMax-H3', 'minimax-h3', 'MINIMAX-H3（按秒计费）'):
             with self.subTest(model=model):

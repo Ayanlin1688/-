@@ -82,6 +82,27 @@ class ModelContractTests(unittest.TestCase):
                 self.assertEqual(body['aspect_ratio'], '9:16')
                 self.assertEqual(body['images'], ['https://example.com/ref.jpg'])
 
+    def test_happywan_generation_fields_use_ratio_and_omit_v3_only_flags(self):
+        from core.model_parameters import generation_fields
+        model = 'happywan-s-720'
+        catalog = self.catalog_record(
+            model, 'happywan', ratios=['16:9', '9:16', '1:1', '4:3', '3:4'],
+            resolutions=['720p'], durations=list(range(4, 46)),
+            max_images=50, max_videos=10, max_audios=10, audio=False, seed=False,
+            capability_source='docs',
+            capability_fields=['ratios', 'resolutions', 'durations',
+                               'max_images', 'max_videos', 'max_audios'])
+        options = model_options(model, catalog)
+        self.assertTrue(options['protocol_known'])
+        self.assertEqual(options['resolutions'], ('720p',))
+        fields = generation_fields(model, params(
+            duration=8, aspect_ratio='9:16', resolution='720p', generate_audio=True,
+            seed='42', bypass_face_check=True,
+            videos=['https://example.com/v.mp4'], audios=['https://example.com/a.wav']), 1, catalog)
+        self.assertEqual(fields, dict(
+            duration=8, ratio='9:16', resolution='720p',
+            videos=['https://example.com/v.mp4'], audios=['https://example.com/a.wav']))
+
     def test_h3_reference_video_and_audio_require_an_image_before_http(self):
         with LocalServer() as server:
             client = ApiClient(server.base, 'test'); self.addCleanup(client.close)

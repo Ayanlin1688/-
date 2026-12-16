@@ -65,7 +65,7 @@ def legacy_model_options(model):
 def model_options(model, catalog=None):
     from .video_capabilities import capabilities
     family = _protocol_family(model, catalog)
-    verified = family in ('MiniMax-H3', 'video-v2', 'video-v3')
+    verified = family in ('MiniMax-H3', 'video-v2', 'video-v3', 'happywan')
     if catalog is None:
         if not verified:
             return legacy_model_options(model)
@@ -151,6 +151,10 @@ def generation_fields(model, params, image_count, catalog=None):
         if options['audio']:
             fields['generate_audio'] = params['generate_audio']
         return fields
+    if family == 'happywan':
+        # HappyWan 协议字段：duration/ratio/resolution + images/videos/audios，
+        # 不注入 bypass_face_check / generate_audio / seed。
+        return dict(duration=duration, ratio=ratio, resolution=resolution, **media)
     if family == 'video-v3':
         # The table marks bypass_face_check as required although the example omits it.
         # Send false explicitly; the application does not enable bypass behavior.

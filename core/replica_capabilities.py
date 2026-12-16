@@ -19,7 +19,7 @@ from .video_capabilities import apply_catalog_capabilities, capabilities, output
 
 MAX_PRODUCT_IMAGES = 6
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
-_FAMILIES = {'MiniMax-H3', 'video-v2', 'video-v3'}
+_FAMILIES = {'MiniMax-H3', 'video-v2', 'video-v3', 'happywan'}
 _IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
 _CONFIRMED_FIELDS = {'durations', 'ratios', 'resolutions', 'max_images', 'max_videos', 'max_audios'}
 _MODEL_RULES = {
@@ -63,7 +63,28 @@ _REPLICA_MATRIX = {
 
 def _model_rule(model):
     name = unicodedata.normalize('NFKC', str(model or '')).strip().casefold()
-    return _MODEL_RULES.get(name, '')
+    rule = _MODEL_RULES.get(name, '')
+    if not rule and re.match(r'^happywan(?:$|[-_(])', name):
+        return 'happywan'
+    return rule
+
+
+def _complete_capability_fields(record):
+    """Docs 六项能力字段是否齐全（HappyWan 等按 docs 自动入列的家族用）。"""
+    detail = record.get('capabilities')
+    detail = detail if isinstance(detail, dict) else {}
+    fields = record.get('capability_fields') or ()
+    confirmed = {key for key in fields if isinstance(key, str)} if isinstance(fields, (list, tuple, set)) else set()
+    if not (_CONFIRMED_FIELDS.issubset(detail) or _CONFIRMED_FIELDS.issubset(confirmed)):
+        return False
+    values = dict(record, **detail)
+    if any(not isinstance(values.get(key), (list, tuple)) or not values[key]
+           for key in ('durations', 'ratios', 'resolutions')):
+        return False
+    if any(type(values.get(key)) is not int or values[key] < 0
+           for key in ('max_images', 'max_videos', 'max_audios')):
+        return False
+    return True
 
 
 def _confirmed_metadata(record):
@@ -106,11 +127,21 @@ def capabilities_for(model, catalog=None):
     record = record if isinstance(record, dict) else {}
     rule = _model_rule(model)
     family = 'video-v3' if rule == 'v3-wan480' else family_for(model, snapshot)
+    happywan_incomplete = False
+    if rule == 'happywan':
+        # HappyWan 不在 _MODEL_RULES 里：仍以 docs 的 video_reference === true
+        # 为入列判据；能力字段不齐时不猜参数，保留可见但禁用并给出待确认原因。
+        if family != 'happywan' or record.get('video_reference') is not True \
+                or record.get('protocol_known') is False:
+            rule = ''
+        elif not _complete_capability_fields(record):
+            happywan_incomplete = True
     # Future documentation-backed video models enter the replica list from
     # the same confirmed video_reference signal instead of another name map.
-    if not rule and family in _FAMILIES and record.get('video_reference') is True \
+    elif not rule and family in _FAMILIES and record.get('video_reference') is True \
             and record.get('protocol_known') is not False:
-        rule = 'h3' if family == 'MiniMax-H3' else 'v2' if family == 'video-v2' else 'v3'
+        rule = ('h3' if family == 'MiniMax-H3' else 'v2' if family == 'video-v2'
+                else 'happywan' if family == 'happywan' else 'v3')
     if rule and family in _FAMILIES:
         result = capabilities(model, snapshot)
     else:
@@ -118,13 +149,14 @@ def capabilities_for(model, catalog=None):
                       resolutions=(), output_sizes={}, max_images=0, max_videos=0,
                       max_audios=0, supports_audio=False, supports_seed=False,
                       source='unconfirmed')
-    result.update(family=family, endpoint='/videos' if family == 'MiniMax-H3'
+    result.update(family=family, endpoint='/videos' if family in ('MiniMax-H3', 'happywan')
                   else '/video/generations', enabled=False, visible=bool(rule), reason='')
     detail = record.get('capabilities')
     detail = detail if isinstance(detail, dict) else {}
-    no_video = any(item.get(flag) is False for item in (record, detail)
-                   for flag in ('supports_video_reference', 'supports_reference_video', 'video_reference'))
-    if any(item.get('max_videos') == 0 for item in (record, detail)):
+    no_video = (not happywan_incomplete) and any(
+        item.get(flag) is False for item in (record, detail)
+        for flag in ('supports_video_reference', 'supports_reference_video', 'video_reference'))
+    if (not happywan_incomplete) and any(item.get('max_videos') == 0 for item in (record, detail)):
         no_video = True
     pending_reference = (record.get('video_reference_status') == 'pending'
                          and record.get('video_reference') is None and not no_video)
@@ -164,6 +196,8 @@ def capabilities_for(model, catalog=None):
     elif no_video:
         result.update(visible=False, max_videos=0,
                       reason='该模型仅支持参考图，不能用于视频复刻')
+    elif happywan_incomplete:
+        result['reason'] = '该模型能力参数待确认，暂不能用于爆款复刻'
     elif pending_reference:
         result['reason'] = '该模型视频参考能力待确认，暂不能用于爆款复刻'
     elif not rule or family not in _FAMILIES or record.get('protocol_known') is False:
@@ -273,12 +307,16 @@ def build_payload(model, prompt, image_urls, video_urls, params, catalog=None, a
     values.update(videos=videos, audios=audios)
     values.setdefault('generate_audio', False)
     _validate_parameters(model, values, caps)
-    if rule == 'v3-wan480':
+    if rule == 'happywan':
+        # HappyWan 单列：ratio/resolution/duration + videos/audios，不注入
+        # v3 的 bypass_face_check，也不做 aspect_ratio→ratio 改写。
+        fields = generation_fields(model, values, len(images), catalog)
+    elif rule == 'v3-wan480':
         return '/video/generations', dict(
             model=model, prompt=prompt, images=images, videos=videos, audios=audios,
             ratio=values['aspect_ratio'], duration=values['duration'],
             resolution=values['resolution'])
-    if rule == 'conditional':
+    elif rule == 'conditional':
         fields = dict(duration=values['duration'], ratio=values['aspect_ratio'],
                       resolution=values['resolution'], bypass_face_check=False,
                       videos=videos, audios=audios)

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 
 from core.image_uploader import connection_probe_png
+from core.kkone_docs import merge_docs, parse_docs
 from core.model_catalog import _record_from_upstream
 from core.replica_capabilities import (
     build_payload, capabilities_for, replica_model_records, replica_models, validate_project,
@@ -12,6 +13,28 @@ from core.replica_capabilities import (
 
 def directory(*models):
     return {model: _record_from_upstream({'id': model}) for model in models}
+
+
+def happywan_catalog():
+    """docs fixture 行：5 个 happywan（video_reference=true）+ 两个 false 的模型。"""
+    specs = {
+        'happywan-s-480': (4, 45, 50, 10, 10, '480p', True),
+        'happywan-s-720': (4, 45, 50, 10, 10, '720p', True),
+        'happywan-s-1080': (4, 45, 50, 10, 10, '1080p', True),
+        'happywan-720（按条计费）': (4, 30, 10, 5, 5, '720p', True),
+        'happywan-1080（按条计费）': (4, 30, 10, 5, 5, '1080p', True),
+        'muse（按秒计费）': (10, 40, 4, 0, 0, '720p', False),
+        'vidu-720': (2, 16, 10, 0, 3, '720p', False),
+    }
+    rows = [dict(model_name=name, supported_ratios=['16:9', '9:16', '1:1', '4:3', '3:4'],
+                 supported_resolutions=[res],
+                 duration=dict(min_seconds=low, max_seconds=high),
+                 reference_limits=dict(images=dict(max=images), videos=dict(max=videos),
+                                       audios=dict(max=audios)),
+                 modes=dict(video_reference=reference))
+            for name, (low, high, images, videos, audios, res, reference) in specs.items()]
+    models = {name: _record_from_upstream({'id': name}) for name in specs}
+    return merge_docs(models, parse_docs(rows))
 
 
 class ReplicaCapabilitiesTests(unittest.TestCase):
@@ -120,6 +143,71 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         self.assertTrue(caps['enabled'], caps['reason'])
         self.assertEqual(caps['endpoint'], '/video/generations')
         self.assertEqual(caps['durations'], tuple(range(5, 31)))
+
+    def test_happywan_enters_replica_list_from_docs_video_reference_signal(self):
+        snapshot = happywan_catalog()
+        expected = {
+            'happywan-s-480', 'happywan-s-720', 'happywan-s-1080',
+            'happywan-720（按条计费）', 'happywan-1080（按条计费）',
+        }
+        self.assertEqual(set(replica_models(snapshot)), expected)
+        self.assertEqual(set(replica_model_records(snapshot)), expected)
+        for name in ('muse（按秒计费）', 'vidu-720'):
+            with self.subTest(model=name):
+                self.assertNotIn(name, replica_models(snapshot))
+                self.assertFalse(capabilities_for(name, snapshot)['enabled'])
+        caps = capabilities_for('happywan-s-720', snapshot)
+        self.assertTrue(caps['enabled'], caps['reason'])
+        self.assertEqual(caps['family'], 'happywan')
+        self.assertEqual(caps['endpoint'], '/videos')
+        self.assertEqual(caps['durations'], tuple(range(4, 46)))
+        self.assertEqual(caps['default_duration'], 5)
+        self.assertEqual(caps['ratios'], ('16:9', '9:16', '1:1', '4:3', '3:4'))
+        self.assertEqual(caps['resolutions'], ('720p',))
+        self.assertEqual((caps['max_images'], caps['max_videos'], caps['max_audios']), (50, 10, 10))
+        self.assertEqual(caps['max_product_images'], 6)
+        clip = capabilities_for('happywan-1080（按条计费）', snapshot)
+        self.assertTrue(clip['enabled'], clip['reason'])
+        self.assertEqual(clip['durations'], tuple(range(4, 31)))
+        self.assertEqual(clip['resolutions'], ('1080p',))
+        self.assertEqual((clip['max_images'], clip['max_videos'], clip['max_audios']), (10, 5, 5))
+
+    def test_happywan_payload_keeps_documented_fields_and_single_reference_video(self):
+        snapshot = happywan_catalog()
+        images = ['https://reference.invalid/product.png']
+        videos = ['https://reference.invalid/reference.mp4']
+        params = dict(duration=8, ratio='9:16', resolution='720p',
+                      generate_audio=True, seed=42, bypass_face_check=True)
+        endpoint, payload = build_payload('happywan-s-720', '复刻商品镜头', images, videos,
+                                          params, snapshot)
+        self.assertEqual(endpoint, '/videos')
+        self.assertEqual(payload, dict(
+            model='happywan-s-720', prompt='复刻商品镜头', images=images, videos=videos,
+            audios=[], duration=8, ratio='9:16', resolution='720p'))
+        for changes, message in (
+            ({'duration': 3}, '时长'), ({'duration': 46}, '时长'),
+            ({'resolution': '1080p'}, '分辨率'), ({'ratio': '21:9'}, '比例'),
+        ):
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
+                build_payload('happywan-s-720', '复刻商品镜头', images, videos,
+                              dict(params, **changes), snapshot)
+        with self.assertRaisesRegex(ValueError, '1 个参考视频'):
+            build_payload('happywan-s-720', '复刻商品镜头', images, videos * 2, params, snapshot)
+        with self.assertRaisesRegex(ValueError, '1 个参考视频'):
+            build_payload('happywan-s-720', '复刻商品镜头', images, [], params, snapshot)
+
+    def test_happywan_without_complete_capability_fields_stays_visible_pending(self):
+        record = _record_from_upstream({'id': 'happywan-s-720',
+                                        'modes': {'video_reference': True}})
+        snapshot = {'happywan-s-720': record}
+        caps = capabilities_for('happywan-s-720', snapshot)
+        self.assertFalse(caps['enabled'])
+        self.assertTrue(caps['visible'])
+        self.assertIn('待确认', caps['reason'])
+        records = replica_model_records(snapshot)
+        self.assertIn('happywan-s-720', records)
+        self.assertFalse(records['happywan-s-720']['protocol_known'])
+        self.assertIn('待确认', records['happywan-s-720']['description'])
 
     def test_wan_480_v3_contract_has_fixed_parameters_and_reference_limits(self):
         snapshot = directory('wan-3-480')

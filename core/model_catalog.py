@@ -67,6 +67,8 @@ def _base_family(model):
         return 'video-v3'
     if re.match(r'^magi2(?:$|[-_(])', normalized):
         return 'video-v3'
+    if re.match(r'^happywan(?:$|[-_(])', normalized):
+        return 'happywan'
     if re.match(r'^video-v1(?:$|[-(])', normalized):
         return 'video-v1'
     if re.match(r'^video-v2(?:$|[-(])', normalized):
@@ -206,6 +208,12 @@ def _defaults(family, model=''):
             resolutions = ('720p',)
         return dict(resolutions=resolutions, ratios=('16:9', '9:16', '1:1'), durations=durations,
                     audio=True, seed=True, max_images=30, max_videos=10, max_audios=10, protocol_known=True)
+    if family == 'happywan':
+        # HappyWan 的协议（POST /v1/videos，JSON 字段 model/prompt/duration/
+        # ratio/resolution/images/videos/audios）已由上游 docs 确认；具体能力
+        # 范围全部来自 docs 合并后的 record，这里不预填任何猜测值。
+        return dict(resolutions=(), ratios=(), durations=(), audio=False, seed=False,
+                    max_images=0, max_videos=0, max_audios=0, protocol_known=True)
     if family == 'grok-imagine-1.5-video':
         return dict(resolutions=('480p', '720p', '1080p'), ratios=('16:9', '9:16', '1:1', '2:3', '3:2'), durations=tuple(range(1, 16)),
                     audio=False, seed=False, max_images=9, max_videos=0, max_audios=0, protocol_known=True)
