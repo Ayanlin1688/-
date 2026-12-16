@@ -261,6 +261,7 @@ class ApiClient(HttpClient):
         status = str(extract(raw, ('status', 'state')) or 'queued').lower()
         status = {'success': 'completed', 'succeeded': 'completed', 'done': 'completed',
                   'running': 'processing', 'in_progress': 'processing', 'pending': 'queued',
+                  'submitted': 'queued', 'not_start': 'queued', 'not_started': 'queued',
                   'error': 'failed', 'failure': 'failed', 'cancelled': 'failed', 'canceled': 'failed'}.get(status, status)
         if status not in {'queued', 'processing', 'completed', 'failed'}:
             raise RequestError(f'未知任务状态：{status}')

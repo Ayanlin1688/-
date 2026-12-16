@@ -210,6 +210,15 @@ class ReplicaSubmissionTests(unittest.TestCase):
                 self.service.submit(project['id'])
                 self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
 
+    def test_single_submit_skill_text_overflow_rejected_before_upload(self):
+        project = self.project(prompt='字' * 19750)
+        record = self.service.submit(project['id'], skill_text='技' * 400)
+        self.assertEqual(record['status'], 'failed')
+        self.assertIn('技能指令', record['error'])
+        self.assertIn('20000', record['error'])
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
     def test_wan_480_invalid_parameters_are_rejected_before_upload(self):
         self.service.catalog = {'wan-3-480': _record_from_upstream({'id': 'wan-3-480'})}
         for changes, message in (

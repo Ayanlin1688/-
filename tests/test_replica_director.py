@@ -41,6 +41,21 @@ class ReplicaDirectorTests(unittest.TestCase):
             compile_prompt('字' * 20001, 1, 'video-v3')
         self.assertLessEqual(len(compile_prompt('字' * 100, 1, 'video-v3')), 20000)
 
+    def test_compile_prompt_includes_skill_text_in_full_and_short_blocks(self):
+        skill = '只替换商品时保留品牌标识。'
+        full = compile_prompt('保持动作，替换商品', 2, 'video-v3', skill_text=skill)
+        self.assertIn('【复刻执行约束】', full)
+        self.assertTrue(full.endswith(skill))
+        short = compile_prompt('字' * 6880, 1, 'MiniMax-H3', skill_text=skill)
+        self.assertIn('【复刻约束】', short)
+        self.assertNotIn('【复刻执行约束】', short)
+        self.assertTrue(short.endswith(skill))
+        self.assertLessEqual(len(short), 7000)
+
+    def test_compile_prompt_skill_text_overflow_uses_skill_error_message(self):
+        with self.assertRaisesRegex(ValueError, '加入技能指令后，MiniMax-H3 提示词不能超过7000字'):
+            compile_prompt('字' * 6900, 1, 'MiniMax-H3', skill_text='技' * 200)
+
     def test_fingerprint_is_stable_and_shot_sensitive(self):
         left = submission_fingerprint('p1', 'video-v3', 'prompt', ['a'], 'v', 1)
         right = submission_fingerprint('p1', 'video-v3', 'prompt', ['a'], 'v', 1)

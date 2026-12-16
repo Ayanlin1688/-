@@ -134,6 +134,7 @@ class ReplicaApiClient(ApiClient):
         status = {
             'success': 'completed', 'succeeded': 'completed', 'done': 'completed',
             'running': 'processing', 'in_progress': 'processing', 'pending': 'queued',
+            'submitted': 'queued', 'not_start': 'queued', 'not_started': 'queued',
             'error': 'failed', 'failure': 'failed', 'cancelled': 'failed', 'canceled': 'failed',
         }.get(status, status)
         if status not in ('queued', 'processing', 'completed', 'failed'):
@@ -228,6 +229,12 @@ class ReplicaService:
             # edit saved between the initial validation and claim is respected.
             project = self.repository.get(project_id)
             validate_project(project, self.catalog, check_files=True)
+            # 技能指令计入提示词上限：上传素材前预检，避免超限时白传后置失败。
+            try:
+                compile_prompt(project['prompt'], len(project['product_images']), project['model'],
+                               skill_text=skill_text)
+            except ValueError as error:
+                raise ReplicaError(str(error)) from None
             self._check(check_cancel)
             video = self.repository.copy_media(project_id, project['reference_video_path'], 'video')
             images = [self.repository.copy_media(project_id, path, 'image') for path in project['product_images']]

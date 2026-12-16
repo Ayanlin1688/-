@@ -249,6 +249,17 @@ class ReplicaSubmissionShotsTests(unittest.TestCase):
             client.close()
         self.assertEqual(result['status'], 'failed')
 
+    def test_query_replica_maps_submitted_and_not_start_to_queued(self):
+        for status in ('SUBMITTED', 'NOT_START', 'NOT_STARTED'):
+            with self.subTest(status=status):
+                _ShotHandler.get_payload = {'code': 'success', 'data': {'status': status}}
+                client = self.api_client(base_url=self.base_url, api_key='fixture-generation')
+                try:
+                    result = client.query_replica('task-queued', 'video-v3')
+                finally:
+                    client.close()
+                self.assertEqual(result['status'], 'queued')
+
     def test_submit_shots_empty_task_id_marks_submission_uncertain(self):
         _ShotHandler.responses = [(200, {'id': ''})]
         project = self.project()

@@ -140,6 +140,18 @@ class HttpTests(unittest.TestCase):
                     self.assertIn(text, result['failure']['guidance'])
                 self.assertEqual(session.request.call_count, 1)
 
+    def test_query_maps_submitted_and_not_start_statuses_to_queued(self):
+        for status in ('SUBMITTED', 'NOT_START', 'NOT_STARTED'):
+            with self.subTest(status=status):
+                session = MagicMock()
+                response = session.request.return_value.__enter__.return_value
+                session.request.return_value.status_code = 200
+                response.json.return_value = {'code': 'success', 'data': {'status': status}}
+                client = ApiClient('http://localhost', 'fixture', session=session)
+                self.addCleanup(client.close)
+                result = client.query_task('queued-task', 'video-v2')
+                self.assertEqual(result['status'], 'queued')
+
     def test_query_maps_failure_status_to_failed(self):
         session = MagicMock()
         response = session.request.return_value.__enter__.return_value
