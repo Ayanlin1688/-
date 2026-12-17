@@ -33,10 +33,10 @@
 
 | 文件 | 字节数 | SHA256 |
 |---|---|---|
-| `YanlinMatrix-Setup-4.1.0.exe` | 75,123,038 | `84848b82f3ce607cf5220e73eda35bfc5eb971ac60dc8aa6ff2c6e666c6f4776` |
-| `YanlinMatrix-v4.1.0-win64-portable.zip` | 104,103,232 | `c32ed5b936366aec787217636d10bd2c938bba0782534ddb0a93d1147b814b3d` |
-| `YanlinMatrix-Setup-4.1.0-iexpress.exe` | 103,696,896 | `f1e1b7d5889942748f526dc8d18bc17c05b23e5313665d50b2298e422f31ceab` |
-| `update-manifest.json` | 461 | `1b3ee68daa5df61ff12dd1850b8f78d2c70a6bb79bc4cdbf03f2f8d7ce285aa3` |
+| `YanlinMatrix-Setup-4.1.0.exe` | 75,077,682 | `52032bd8b80e281dfd66976848c6c8bf4e6be3d31ce1ac39be5ee63545b57e98` |
+| `YanlinMatrix-v4.1.0-win64-portable.zip` | 104,068,033 | `3a9aacad5e32314ab12b948a15c3012fbdb0a384794328ca2b668db28fa11df9` |
+| `YanlinMatrix-Setup-4.1.0-iexpress.exe` | 103,662,080 | `1ea62da450506c99f7a2ffa88898c84719714d95fe29a21adb7dd49ba6c2800b` |
+| `update-manifest.json` | 461 | `1f250cce3dcd0116ac64cb0b105da2d632766210b9609686c7f349458ad313a5` |
 
 校验命令：
 
