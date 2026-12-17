@@ -1750,9 +1750,8 @@ class MainWindow(FluentWindow):
         真实页作为它的唯一子控件填充。这样 ``stackedWidget.widget(i)`` 的返回值在
         构建前后始终是同一个对象，切页不会出现错位或空白。
 
-        HistoryPage 在构造期已预建并挂进占位（锁定历史记录快照）。其工厂被替换成
-        记忆化版本：首次访问仍然调用工厂一次（守住「每页只构建一次」的计数契约），
-        但返回同一份预建实例，因此不会重复构造、也不会重新 refresh_records。
+        所有懒页（含 HistoryPage）都只在首次访问时构建一次并缓存；历史页的
+        HistoryPage.__init__ 自己会 refresh_records，不需要额外预建。
         """
         page = self._pages.get(key)
         if page is not None:
@@ -1838,11 +1837,8 @@ class MainWindow(FluentWindow):
         elif key == 'ecommerce':
             self._call_if_present(page, 'refresh_model_pickers')
         elif key == 'history':
-            # HistoryPage 构造时（或构造期预建时）已经 refresh_records；
-            # 这里绝不能再 refresh，否则会把晚于窗口构建的复刻项目提前塞进历史。
-            # 但预建发生在启动语言下，且 HistoryPage 未登记 i18n 总线，若此后
-            # 切过语言，首次访问须补一次文案重翻（retranslate_ui 只读记录，
-            # 不会重新 refresh_records，快照仍定格在构造期）。
+            # HistoryPage 构造时已经 refresh_records；这里不能再 refresh，否则
+            # 首次进入会重复重建整张表。只补一次文案重翻（retranslate_ui 只读记录）。
             self._call_if_present(page, 'retranslate_ui')
         elif key == 'settings':
             self._catch_up_settings(page)
@@ -2029,20 +2025,9 @@ class MainWindow(FluentWindow):
             self.addSubInterface(self._page_placeholders['history'], FIF.HISTORY, tr('任务历史')),
             self.addSubInterface(self._page_placeholders['settings'], FIF.SETTING, tr('设置')),
         ]
-        # 构造期预建 HistoryPage：把历史记录快照锁定在工作台构建时刻。
-        # 实例挂进占位容器，stackedWidget.widget(i) / currentWidget() / window.history_page
-        # 三者仍是同一个占位对象（is 关系稳定，既有断言不破）；但不登记 _pages、
-        # 不在构造期连跨页信号，因此构造完成后 _pages 仍只有 workspace。
-        prebuilt_history = self._build_history_page()
-        prebuilt_history.setObjectName(self._page_object_name('history'))
-        self._page_placeholders['history']._bind_page(prebuilt_history)
-        self._prebuilt_pages['history'] = prebuilt_history
-
-        # 记忆化工厂：首次访问仍「调用工厂一次」（守住 test_startup_perf 的计数契约），
-        # 但返回同一份预建实例，不重复构造、不重新 refresh_records。
-        def _memoized_history_factory(_page=prebuilt_history):
-            return _page
-        self._page_factories['history'] = _memoized_history_factory
+        # HistoryPage 不再在构造期预建：它的 100 行表格重建在真实历史库上约 1.5 s，
+        # 会拖慢首屏。历史页与其余懒页一样在首次进入时由 _ensure_page 构建；
+        # HistoryPage.__init__ 自己会 refresh_records，取的是首次进入时刻的数据。
 
         if getattr(self, '_use_shell_nav', False):
             self._build_shell_navigation()
