@@ -15,6 +15,13 @@ class _StepCircle(QWidget):
         self.setProperty('stepState', 'pending')
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
 
+    @staticmethod
+    def foreground_color(color, state):
+        """圆内字/勾/叹号的前景色：按当前圆填充色选对比更优的一档。"""
+        if state in ('done', 'failed'):
+            return QColor(materials.preferred_text_color(color.name()))
+        return QColor(color)
+
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
@@ -32,15 +39,15 @@ class _StepCircle(QWidget):
             radius = max(2, px(3))
             painter.drawEllipse(rect.center(), radius, radius)
             return
-        painter.setPen(QColor(materials.ecommerce_color('step_text_on_color'))
-                       if state in ('done', 'failed') else color)
+        foreground = self.foreground_color(color, state)
+        painter.setPen(foreground)
         font = self.font()
         font.setFamily(materials.ui_font_family())
         font.setPixelSize(px(12))
         font.setBold(state == 'done')
         painter.setFont(font)
         if state == 'done':
-            painter.setPen(QPen(QColor(materials.ecommerce_color('step_text_on_color')), max(1.5, float(px(2))), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            painter.setPen(QPen(foreground, max(1.5, float(px(2))), Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
             cx, cy = rect.center().x(), rect.center().y()
             r = rect.width() * 0.24
             painter.drawLine(QPointF_a := rect.center() + QPointF(-r * 0.9, r * 0.05), rect.center() + QPointF(-r * 0.2, r * 0.75))

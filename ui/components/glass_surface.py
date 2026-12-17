@@ -338,11 +338,17 @@ class GlassPrimaryButton(QPushButton):
     def _refresh_style(self):
         th = materials.palette()
         accent, accent2 = th['accent'], th['accent2']
-        lift = round(14 * self._hover) - round(10 * self._press_strength())
+        foreground = materials.preferred_text_color(accent, accent2)
+        # 先把悬浮位移夹到文字仍可读的范围内，再以夹取后的实际位移为基准
+        # 叠加按压位移：若先合成再夹取，浅色默认主题下 hover 与 hover+press
+        # 会被夹到同一个上限，按下完全没有视觉反馈。
+        hover_lift = _clamp_lift(accent, accent2, round(14 * self._hover), foreground)
+        press_lift = round(10 * self._press_strength())
+        lift = hover_lift - press_lift
         radius = px(10)
-        # hover 提亮 / press 压暗都会移动渐变底色：文字跟着底色取更优对比，
-        # 若仍不足 4.5:1 就把位移向 0 收缩（保留方向，不牺牲可读性）。
-        start, end, text_color = _safe_state_colors(accent, accent2, lift)
+        # 文字色锁定基准态那一档，全程不变；最终位移仍做对比度夹取（≥4.5:1）。
+        start, end, text_color = _safe_state_colors(
+            accent, accent2, lift, foreground=foreground)
         self.setStyleSheet(
             "QPushButton{border:none;border-radius:%dpx;padding:0 %dpx;"
             "color:%s;font-weight:600;"
@@ -495,20 +501,29 @@ def _lighten(hex_color, amount):
     return color.name()
 
 
-def _safe_state_colors(accent, accent2, lift, target=4.5):
-    """主按钮 hover/press 状态的实际底色与文字色；对比不足时把 lift 向 0 收缩。"""
-    def colours(value):
-        start, end = _lighten(accent, value), _lighten(accent2, value)
-        text_color = materials.preferred_text_color(start, end)
-        fg = materials._parse_accent(text_color)
-        contrast = min(materials.contrast_ratio(fg, materials._parse_accent(start)),
-                       materials.contrast_ratio(fg, materials._parse_accent(end)))
-        return start, end, text_color, contrast
-
+def _clamp_lift(accent, accent2, lift, foreground, target=4.5):
+    """把渐变明度位移夹到 foreground 对两端底色都 ≥target 的范围（朝 0 收缩）。"""
+    fg = materials._parse_accent(foreground)
     step = 1 if lift > 0 else -1
     current = lift
-    while True:
-        start, end, text_color, contrast = colours(current)
-        if contrast >= target or current == 0:
-            return start, end, text_color
+    while current != 0:
+        start, end = _lighten(accent, current), _lighten(accent2, current)
+        contrast = min(materials.contrast_ratio(fg, materials._parse_accent(start)),
+                       materials.contrast_ratio(fg, materials._parse_accent(end)))
+        if contrast >= target:
+            break
         current -= step
+    return current
+
+
+def _safe_state_colors(accent, accent2, lift, target=4.5, foreground=None):
+    """主按钮 hover/press 状态的实际底色与文字色；对比不足时把 lift 向 0 收缩。
+
+    文字色锁定在基准态那一档（``#FFFFFF`` / ``#0F172A`` 中对 accent 渐变更优的
+    一个），不随 lift 逐帧重选：两种前景之间的中灰过渡色在 accent 底色上不可能
+    达到 4.5:1，动画中切换会造成字色（以及被收缩的 lift）肉眼突变。锁定后只把
+    位移向 0 收缩，所有状态都保持 ≥4.5:1 且字色全程一致。
+    """
+    text_color = foreground or materials.preferred_text_color(accent, accent2)
+    value = _clamp_lift(accent, accent2, lift, text_color, target)
+    return _lighten(accent, value), _lighten(accent2, value), text_color

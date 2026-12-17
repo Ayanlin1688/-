@@ -1173,10 +1173,19 @@ class ImageGenerationPage(QWidget):
         # 'PushButton, ToolButton, ToggleButton, ...' 那串默认样式，与 submit 不再一致）。
         # setCustomStyleSheet 会把规则登记为 Fluent 的主题源，compose 时保留。
         from qfluentwidgets import setCustomStyleSheet
+        enabled_tint = color('image_generation_on_color')
+        # qfluentwidgets 禁用态绘制图标时会再叠 0.3628 透明度，这里按禁用底色
+        # 选对比更优的前景（深色白 / 浅色深墨），补偿后仍与禁用文字同档可读。
+        disabled_tint = materials.preferred_text_color(color('image_generation_submit_disabled'))
         for button in (self.submit_button, self.cta_button):
             setCustomStyleSheet(button, rule, rule)
+            # 图标与按钮自身 QSS 的文字色同源：该页用固定配色 token，不随全局
+            # accent 覆盖的 on_accent 漂移（否则图标与文字会一深一白）。
+            button._icon_tint_color = enabled_tint
+            button._icon_disabled_tint_color = disabled_tint
             button.setFixedHeight(px(44))
             button.setIconSize(QSize(px(16), px(16)))
+            materials.tint_primary_icons(button)
 
     def retranslate_ui(self):
         self.title_label.setText(tr('图片生成')); self.page_header.set_caption(tr('使用 AI 生成高质量图片内容'))

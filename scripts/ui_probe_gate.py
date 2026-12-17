@@ -490,11 +490,16 @@ def run_state_probe(probe: Path, out_dir: Path, theme: str = 'light') -> tuple[s
     width_fail = int(totals.get('width_assert_failures') or 0)
     # 探针已经统计了折叠态对比度，早先门禁却没读，导致折叠态对比度回归恒绿。
     contrast = int(totals.get('contrast_issues') or 0)
+    # 与几何报告同口径：主题必须是探针进程实际渲染的主题，不能只看配置回显。
+    reported_theme = str(data.get('theme') or '').strip().lower()
+    theme_ok = reported_theme == theme
     widths = {name: state.get('sidebar_width') for name, state in states.items()}
-    ok = issues == 0 and width_fail == 0 and contrast == 0
-    return ('PASS' if ok else 'FAIL'), (
-        'collapsed=%s expanded=%s  几何 %d、宽度断言失败 %d、对比度 %d'
-        % (widths.get('collapsed'), widths.get('expanded'), issues, width_fail, contrast))
+    ok = issues == 0 and width_fail == 0 and contrast == 0 and theme_ok
+    detail = ('collapsed=%s expanded=%s  几何 %d、宽度断言失败 %d、对比度 %d'
+              % (widths.get('collapsed'), widths.get('expanded'), issues, width_fail, contrast))
+    if not theme_ok:
+        detail += '  主题回显不符: 期望 %s，报告 %r' % (theme, reported_theme or '(缺失)')
+    return ('PASS' if ok else 'FAIL'), detail
 
 
 def main() -> int:

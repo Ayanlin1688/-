@@ -80,6 +80,8 @@ def style_button(button, primary=False):
         except Exception:
             pass
     button._studio_motion = WidgetMotion(button, primary=primary)
+    if primary:
+        materials.tint_primary_icons(button)
     return button
 
 

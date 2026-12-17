@@ -56,7 +56,8 @@ out.mkdir(parents=True, exist_ok=True)
 cfg = json.loads((Path(os.environ['YANLIN_CONFIG_DIR']) / 'config.json').read_text(encoding='utf-8'))
 requested = cfg['appearance']['theme']
 side = json.loads((Path(__file__).parent / 'fake_behavior.json').read_text(encoding='utf-8'))
-issues = int(side.get(requested, {}).get('state_issues', 0))
+beh = side.get(requested, {})
+issues = int(beh.get('state_issues', 0))
 states = {}
 for name in ('collapsed', 'expanded'):
     states[name] = {'expanded': name == 'expanded',
@@ -67,6 +68,11 @@ for name in ('collapsed', 'expanded'):
 report = {'states': states,
           'totals': {'issues': issues, 'width_assert_failures': 0, 'contrast_issues': 0},
           'ok': issues == 0}
+if 'state_reported_theme' in beh:
+    if beh['state_reported_theme'] is not None:
+        report['theme'] = beh['state_reported_theme']
+else:
+    report['theme'] = requested
 (out / 'qt-state-report.json').write_text(json.dumps(report), encoding='utf-8')
 '''
 
@@ -142,6 +148,18 @@ class ProbeGateThemeTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("主题回显不符: 期望 dark，报告 'light'", result.stdout)
         self.assertIn('总判定: FAIL', result.stdout)
+
+    def test_state_theme_echo_mismatch_or_missing_fails(self):
+        mismatch, _ = self._run_gate({'dark': {'state_reported_theme': 'light'}})
+        self.assertEqual(mismatch.returncode, 1, mismatch.stdout + mismatch.stderr)
+        self.assertIn('主题 dark 折叠态:', mismatch.stdout)
+        self.assertIn("主题回显不符: 期望 dark，报告 'light'", mismatch.stdout)
+        self.assertIn('总判定: FAIL', mismatch.stdout)
+
+        missing, _ = self._run_gate({'dark': {'state_reported_theme': None}})
+        self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
+        self.assertIn("主题回显不符: 期望 dark，报告 '(缺失)'", missing.stdout)
+        self.assertIn('总判定: FAIL', missing.stdout)
 
     def test_light_only_theme_is_compatible_and_skips_dark(self):
         result, out = self._run_gate({'dark': {'issues': 5}}, themes='light')

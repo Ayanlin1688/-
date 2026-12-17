@@ -37,7 +37,9 @@ jobs:
   ui-probe:
     name: UI 探针四档×八页矩阵（Windows）
     runs-on: windows-latest
-    timeout-minutes: 20
+    # 门禁最坏耗时：2 主题 ×（几何 900s + 折叠态 600s）= 3000s（50 分钟），
+    # 原 20 分钟会在最坏情况下先于门禁自身超时被 job 掐掉。留出安装/上传余量。
+    timeout-minutes: 55
     # 不依赖 tests：tests 挂掉时 needs 会让探针整个跳过，看起来却像通过（假绿）。
     # 探针自带 pip install，独立可跑；两边的红都要能看到。
     env:
@@ -59,7 +61,7 @@ jobs:
           # 只改探针+清单会被这里拦住；连本文件一起改则会出现在 code review 里。
           # 更新探针时两处必须同步改，否则本步骤会失败（这是刻意的）。
           EXPECT_QT_RUNTIME: '3a277f8802610d0e53ae0f54849cf10027c88e14b01d2e6f8600a7bb2ea791bb'
-          EXPECT_QT_STATE: '59a291fc47a85573913f6697560fb611fba17d05afc777efa1c097cdb13e686d'
+          EXPECT_QT_STATE: '785170d9f67c29b8d001062338777f703fa735cca70fea4d40454179d4ee0310'
         shell: pwsh
         run: |
           $manifest = @{}
@@ -88,8 +90,14 @@ jobs:
           $code = $LASTEXITCODE
           if (Select-String probe.log -Pattern '总判定: FAIL' -Quiet) { throw "门禁 FAIL（exit=$code）" }
           if ($code -ne 0) { throw "门禁非零退出（exit=$code）" }
-          if (-not (Select-String probe.log -Pattern '4 档 ×' -Quiet)) { throw "未跑到四档，实际输出见上" }
-          if (-not (Select-String probe.log -Pattern '× 8 页' -Quiet)) { throw "未覆盖全部 8 页，实际输出见上" }
+          foreach ($theme in @('light', 'dark')) {
+            if (-not (Select-String probe.log -Pattern "^主题 ${theme}:.*4 档 ×.*8 页.*PASS\s*$" -Quiet)) {
+              throw "主题 $theme 未 PASS（或缺四档/八页），实际输出见上"
+            }
+            if (-not (Select-String probe.log -Pattern "^主题 ${theme} 折叠态:.*PASS\s*$" -Quiet)) {
+              throw "主题 $theme 折叠态未 PASS，实际输出见上"
+            }
+          }
       - name: 上传探针证据
         if: always()
         uses: actions/upload-artifact@v4

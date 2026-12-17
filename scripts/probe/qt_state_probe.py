@@ -126,7 +126,7 @@ def _restore_responsive_override(window, frozen):
 
 def probe(project_root, module_name, class_name, states, viewports, out_dir, sidebar_attr):
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from qt_runtime_probe import inspect_window_geometry, qt_widgets
+    from qt_runtime_probe import _detect_theme, inspect_window_geometry, qt_widgets
 
     QtWidgets = qt_widgets()
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -135,10 +135,12 @@ def probe(project_root, module_name, class_name, states, viewports, out_dir, sid
     window = getattr(importlib.import_module(module_name), class_name)()
     window.show()
     _process_events(app)
+    theme = _detect_theme()
 
     sidebar = getattr(window, sidebar_attr, None)
     report = {
         "target": f"{module_name}:{class_name}",
+        "theme": theme,
         "sidebar": {
             "attr": sidebar_attr,
             "found": sidebar is not None,

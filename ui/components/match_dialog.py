@@ -117,6 +117,7 @@ class MatchDialog(StudioDialog):
         self.reset_models_button = PushButton(FIF.SYNC, tr('全部重置为自动识别'))
         self.reset_models_button.clicked.connect(self.reset_models)
         self.save_button = PrimaryPushButton(FIF.SAVE, tr("保存调整"))
+        materials.tint_primary_icons(self.save_button)
         self.close_button = PushButton(tr("关闭"))
         self.rematch_button.clicked.connect(self._rematch)
         self.save_button.clicked.connect(self._save)

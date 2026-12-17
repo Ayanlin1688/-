@@ -3,7 +3,7 @@ from functools import lru_cache
 import math
 import weakref
 
-from PyQt5.QtCore import Qt, QRectF, QPointF, QPoint, QSize
+from PyQt5.QtCore import Qt, QRectF, QPointF, QPoint, QSize, QObject, QEvent
 from PyQt5.QtGui import QColor, QFont, QFontDatabase, QPainter, QPainterPath, QPixmap, QLinearGradient, QRadialGradient, QPen
 from PyQt5.QtWidgets import QApplication, QGraphicsEffect
 
@@ -661,6 +661,154 @@ def apply_theme_to_labels():
     _LABEL_REGISTRY[:] = alive
 
 
+def _parse_css_color(value):
+    """把 QSS 颜色（#hex / rgb() / rgba()）解析成 QColor；失败返回 None。"""
+    text = str(value or '').strip()
+    if not text:
+        return None
+    color = QColor(text)
+    if color.isValid():
+        return color
+    lowered = text.lower()
+    if lowered.startswith(('rgb(', 'rgba(')) and text.endswith(')'):
+        parts = [part.strip() for part in text[text.find('(') + 1:-1].split(',')]
+        if len(parts) >= 3:
+            try:
+                red, green, blue = (max(0, min(255, int(float(part)))) for part in parts[:3])
+                alpha = 1.0
+                if len(parts) >= 4:
+                    raw = parts[3]
+                    alpha = float(raw[:-1]) / 100.0 if raw.endswith('%') else float(raw)
+                return QColor(red, green, blue, max(0, min(255, round(alpha * 255))))
+            except ValueError:
+                return None
+    return None
+
+
+def _disabled_primary_icon_color():
+    """PrimaryPushButton 禁用态的图标色。
+
+    QSS 的 ``PrimaryPushButton:disabled`` 文字色来自 control_skin 的
+    ``disabled_text``（双主题均为白色系，仅透明度不同）；qfluentwidgets 在
+    禁用态绘制图标时本身已叠加 0.3628 透明度，所以这里给不透明的前景色
+    （取 token 的 RGB），让禁用图标与禁用文字同亮度、且不再沿用 on_accent
+    的深墨色。若未来主题把 disabled_text 改成非白色，这里也能跟随其 RGB。
+    """
+    token = control_skin_color('primary', 'disabled_text', THEME)
+    parsed = _parse_css_color(token)
+    return parsed.name().upper() if parsed is not None else '#FFFFFF'
+
+
+class _PrimaryIconTintFilter(QObject):
+    """按钮启用态变化时重染图标：禁用态不能沿用启用态的 on_accent。"""
+
+    def eventFilter(self, obj, event):
+        try:
+            if event.type() == QEvent.EnabledChange:
+                _tint_primary_button(obj)
+        except (RuntimeError, AttributeError):
+            pass
+        return False
+
+
+def _tint_primary_button(button, icon_base_type=None, color=None):
+    """把单个 PrimaryPushButton 的 Fluent 图标染成 ``color``（幂等）。
+
+    ``color`` 缺省按按钮当前状态与显式覆盖取：启用态优先
+    ``button._icon_tint_color``，否则取主题 ``on_accent``；禁用态优先
+    ``button._icon_disabled_tint_color``，否则取禁用文字色。
+    同时在按钮上安装 EnabledChange 过滤器，setEnabled 后自动重染。
+    """
+    if icon_base_type is None:
+        try:
+            from qfluentwidgets.common.icon import FluentIconBase
+        except Exception:
+            return
+        icon_base_type = FluentIconBase
+    base = getattr(button, '_base_icon', None)
+    current = getattr(button, '_icon', None)
+    if isinstance(current, icon_base_type):
+        # 首次着色：保存原始枚举，setIcon 之后 _icon 会变成 QIcon 无法再取回。
+        base = current
+        button._base_icon = base
+        button._tinted_icon = None
+    elif current is not None:
+        tinted = getattr(button, '_tinted_icon', None)
+        if tinted is not None and current is not tinted:
+            # 调用方已换成自定义 QIcon：不要用旧 base 覆盖回去。
+            return
+    if not isinstance(base, icon_base_type):
+        return
+    if color is None:
+        try:
+            enabled = button.isEnabled()
+        except (RuntimeError, AttributeError):
+            return
+        if enabled:
+            color = getattr(button, '_icon_tint_color', None) or THEME.get('on_accent', '#FFFFFF')
+        else:
+            color = (getattr(button, '_icon_disabled_tint_color', None)
+                     or _disabled_primary_icon_color())
+    if (getattr(button, '_icon_color', None) == color
+            and not isinstance(current, icon_base_type)):
+        return
+    try:
+        tinted = base.icon(color=QColor(color))
+    except (TypeError, AttributeError):
+        return
+    button.setIcon(tinted)
+    button._tinted_icon = tinted
+    button._icon_color = color
+    if getattr(button, '_icon_tint_filter', None) is None:
+        try:
+            tint_filter = _PrimaryIconTintFilter(button)
+            button.installEventFilter(tint_filter)
+            button._icon_tint_filter = tint_filter
+        except (RuntimeError, TypeError):
+            pass
+
+
+def tint_primary_icons(root=None):
+    """让 PrimaryPushButton 的图标跟随当前主题 on_accent / 禁用前景色。
+
+    qfluentwidgets 的 PrimaryPushButton 会按 Fluent 主题自行反色绘制
+    FluentIconBase，不读取 QSS 的 ``color``，所以深色主题下文字已是深墨
+    （on_accent）而图标仍是白色。这里把 Fluent 图标烘焙成 on_accent 的 QIcon，
+    并在 ``_base_icon`` 保留原始枚举，切主题时据此重新着色；禁用态改用禁用
+    前景色（白色系），按钮启用态变化由过滤器自动重染。按钮可用
+    ``_icon_tint_color`` / ``_icon_disabled_tint_color`` 指定与自身文字同源的
+    前景色（如图片生成页的固定配色）。只改图标色，不动按钮 QSS / 文字 / 背景。
+    """
+    try:
+        from qfluentwidgets import PrimaryPushButton
+        from qfluentwidgets.common.icon import FluentIconBase
+    except Exception:
+        return
+    if root is None:
+        app = QApplication.instance()
+        roots = list(app.topLevelWidgets()) if app is not None else []
+    else:
+        roots = [root]
+    seen = set()
+    for widget in roots:
+        candidates = []
+        try:
+            if isinstance(widget, PrimaryPushButton):
+                candidates.append(widget)
+            if hasattr(widget, 'findChildren'):
+                candidates.extend(widget.findChildren(PrimaryPushButton))
+        except (RuntimeError, TypeError):
+            continue
+        for button in candidates:
+            try:
+                if id(button) in seen:
+                    continue
+                seen.add(id(button))
+                _tint_primary_button(button, FluentIconBase)
+            except (RuntimeError, AttributeError):
+                continue
+
+
 def restyle_theme_buttons():
     from .widgets.workspace_surface import restyle_buttons
     from qfluentwidgets import setCustomStyleSheet
@@ -670,6 +818,7 @@ def restyle_theme_buttons():
         if button is not None:
             rules = button.styleSheet()
             setCustomStyleSheet(button, rules, rules)
+    tint_primary_icons()
 
 
 def background_brush(rect):

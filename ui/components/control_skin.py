@@ -279,6 +279,9 @@ def _skin(widget):
     if kind:
         _set_control_rules(widget, kind)
         _register_mode_widget(widget, kind)
+        if kind == 'primary':
+            # PrimaryPushButton 的 Fluent 图标不吃 QSS color，单独染成 on_accent。
+            materials.tint_primary_icons(widget)
 
     if isinstance(widget, TitleBarButton):
         color = QColor(255, 255, 255) if not light else QColor(*th['ink'], 210)
