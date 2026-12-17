@@ -645,9 +645,31 @@ class ReplicaPageTests(unittest.TestCase):
         self.page._refresh_skill_combo()
         self.assertEqual(self.page.selected_skill_id, '')
         self.assertEqual(self.page.skill_combo.currentData(), '')
-        self.assertEqual(self.page.skill_combo.currentText(), '不使用技能')
+        self.assertEqual(self.page.skill_combo.currentText(), '暂无技能')
+        self.assertFalse(self.page.skill_combo.isEnabled())
         data = [self.page.skill_combo.itemData(i) for i in range(self.page.skill_combo.count())]
         self.assertEqual(data, [''])
+        self.assertEqual(self.page.skill_combo.count(), 1)
+
+        set_language('en-US')
+        try:
+            self.page.retranslate_ui()
+            self.assertEqual(self.page.skill_combo.currentText(), 'No skills available')
+            self.assertFalse(self.page.skill_combo.isEnabled())
+            self.assertEqual(self.page.skill_combo.currentData(), '')
+            self.assertEqual(self.page.selected_skill_id, '')
+        finally:
+            set_language('zh-CN')
+        self.page.retranslate_ui()
+        self.assertEqual(self.page.skill_combo.currentText(), '暂无技能')
+
+        # 恢复启用后下拉重新可用；此前已归一为 ''（不使用技能），保持该状态。
+        self.page.skill_registry.set_enabled('replica-hypit', True)
+        self.page._refresh_skill_combo()
+        self.assertTrue(self.page.skill_combo.isEnabled())
+        self.assertEqual(self.page.skill_combo.currentData(), '')
+        self.assertEqual(self.page.skill_combo.currentText(), '不使用技能')
+        self.assertEqual(self.page.skill_combo.findData(None), 0)
 
     def test_new_project_requires_explicit_model_selection(self):
         # 初始页面与新建项目都停在占位项，不替用户默认挑第一个模型。
@@ -660,8 +682,10 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertEqual(self.page.model_combo.itemText(self.page.model_combo.currentIndex()), '请选择模型')
         self.assertEqual(self.page.model_hint.text(), '请先选择复刻模型')
         self.assertEqual(self.page._editor_values()['model'], '')
-        self.assertEqual(self.page.version_value.toolTip(), '请选择模型')
-        self.assertEqual(self.page.workflow_model_badge.toolTip(), '请选择模型')
+        self.assertEqual(self.page.version_value.toolTip(), '—')
+        self.assertEqual(self.page.version_value.text(), '—')
+        self.assertEqual(self.page.workflow_model_badge.toolTip(), '尚未选择模型')
+        self.assertEqual(self.page.workflow_model_badge.text(), '尚未选择模型')
         self.assertFalse(self.page.generate_button.isEnabled())
 
         self._materials()
@@ -672,10 +696,17 @@ class ReplicaPageTests(unittest.TestCase):
         start.assert_not_called()
         self.assertEqual(self.page.message_label.text(), '请先选择复刻模型')
 
-        self.page.model_combo.setCurrentText('video-v3')
+        # 改模型仍会触发自动保存（仅由 _model_changed → _prompt_changed 一条链路驱动）。
+        with patch.object(self.page, '_schedule_save') as schedule:
+            self.page.model_combo.setCurrentText('video-v3')
+        self.assertGreaterEqual(schedule.call_count, 1)
         flush_layout(self.app, self.page)
         self.assertEqual(self.page.model_combo.currentData(), 'video-v3')
         self.assertEqual(self.page._editor_values()['model'], 'video-v3')
+        self.assertEqual(self.page.version_value.toolTip(), 'video-v3')
+        self.assertEqual(self.page.version_value.text(), 'video-v3')
+        self.assertEqual(self.page.workflow_model_badge.toolTip(), 'video-v3')
+        self.assertEqual(self.page.workflow_model_badge.text(), 'video-v3')
         self.assertIn('20000', self.page.prompt_count_label.text())
         self.assertTrue(self.page.generate_button.isEnabled())
 

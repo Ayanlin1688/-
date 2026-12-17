@@ -79,6 +79,17 @@ class ModelUiTests(unittest.TestCase):
             self.assertEqual(combo.itemText(combo.currentIndex()), 'Choose a model')
         finally:
             set_language('zh-CN')
+        # 直接调用 retranslate_ui 时中英双向都要正确（placeholder 存原始 key，不被二次翻译）。
+        combo.set_models(records, '', placeholder='请选择模型')
+        set_language('en-US')
+        try:
+            combo.retranslate_ui()
+            self.assertEqual(combo.itemText(combo.currentIndex()), 'Choose a model')
+            set_language('zh-CN')
+            combo.retranslate_ui()
+            self.assertEqual(combo.itemText(combo.currentIndex()), '请选择模型')
+        finally:
+            set_language('zh-CN')
         # 不传 placeholder 的既有调用方保持原行为：落到第一个启用项。
         legacy = ModelComboBox()
         self.addCleanup(legacy.deleteLater)

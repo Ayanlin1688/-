@@ -1176,8 +1176,6 @@ class ReplicaPage(QWidget):
         # Ignored + 显式 minimumWidth：WrapLayout 取 minimumSize 换行，不压缩也不被长文本撑宽。
         self.model_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.model_combo.currentIndexChanged.connect(self._model_changed)
-        # 模型选择变化也触发自动保存（占位=清空模型需要持久化）。
-        self.model_combo.currentIndexChanged.connect(self._schedule_save)
         self.model_field.layout().addWidget(self.model_combo)
         self.version_field = self._parameter_host('版本')
         self.version_value = QLabel(f'v{APP_VERSION}', self.version_field)
@@ -1379,7 +1377,7 @@ class ReplicaPage(QWidget):
         records = replica_model_records(self._catalog)
         # 爆款复刻不替用户默认挑模型：目录非空时提供占位项，未显式选择即停在占位项；
         # 目录为空时保持 0 项，由提示文案引导先同步模型目录。
-        placeholder = tr('请选择模型') if records else ''
+        placeholder = '请选择模型' if records else ''
         self.model_combo.set_models(records, selected,
                                     keep_missing=bool(selected and self.current_project_id and not removed),
                                     plain=True, placeholder=placeholder)
@@ -1400,7 +1398,7 @@ class ReplicaPage(QWidget):
     def _model_changed(self, *_):
         model = self.model_combo.currentText().strip()
         # A4: 选中 id 全文进 tooltip，显示走 ElideRight，禁止缩字号掩盖截断。
-        version_text = model or tr('请选择模型')
+        version_text = model or '—'
         self.version_value.setToolTip(version_text)
         # 显示宽度夹在 [COMBO_MIN_W, COMBO_MIN_W_MODEL]，长 id 只进 tooltip；
         # 不让 elide 后的文本把整列最小宽撑到视口之外。
@@ -1443,7 +1441,7 @@ class ReplicaPage(QWidget):
         self._update_workflow_model_badge()
 
     def _update_workflow_model_badge(self):
-        text = self.model_combo.currentText().strip() or tr('请选择模型')
+        text = self.model_combo.currentText().strip() or tr('尚未选择模型')
         # 长模型 id 用 ElideRight + tooltip，避免把右列最小宽顶到视口之外（I3）。
         self.workflow_model_badge.setMinimumWidth(0)
         self.workflow_model_badge.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
@@ -1467,6 +1465,13 @@ class ReplicaPage(QWidget):
         blocker = QSignalBlocker(self.skill_combo)
         self.skill_combo.clear()
         enabled_skills = [skill for skill in self.skill_registry.list_skills() if skill.enabled]
+        if not enabled_skills:
+            self.skill_combo.addItem(tr('暂无技能'), userData='')
+            self.skill_combo.setEnabled(False)
+            self.skill_combo.setCurrentIndex(0)
+            self.selected_skill_id = ''
+            del blocker
+            return
         default_skill = next((skill for skill in enabled_skills if skill.id == 'replica-hypit'), None)
         default_index = -1
         if default_skill is not None:
@@ -1479,7 +1484,7 @@ class ReplicaPage(QWidget):
             if skill.id == 'replica-hypit':
                 continue
             self.skill_combo.addItem(skill.name or skill.id, userData=skill.id)
-        self.skill_combo.setEnabled(bool(enabled_skills))
+        self.skill_combo.setEnabled(True)
         selected = self.selected_skill_id
         if selected is None or selected == 'replica-hypit':
             index = default_index if default_index >= 0 else none_index
