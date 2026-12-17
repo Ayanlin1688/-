@@ -6,8 +6,11 @@ Covers:
 - image-generation accent fills use theme-aware text tokens;
 - model chip / brand-blue fills keep white text readable.
 """
+import json
 import os
 import re
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -24,8 +27,9 @@ from ui.components.glass_surface import GlassPrimaryButton
 from ui.pages.image_generation_page import ImageGenerationPage
 
 ACCENTS = (None, '#2563EB', '#4F46E5', '#A855F7', '#0D9488')
-# qfluentwidgets PushButton.paintEvent 禁用态给图标叠加的透明度（库内常量）。
-DISABLED_ICON_OPACITY = 0.3628
+# qfluentwidgets PrimaryPushButton._drawIcon 禁用态给图标叠加的透明度
+# （会覆盖 PushButton.paintEvent 的 0.3628；按 Fluent 主题区分）。
+DISABLED_ICON_OPACITY = {'dark': 0.786, 'light': 0.9}
 
 
 def ratio(fg, bg):
@@ -51,17 +55,31 @@ def dominant_icon_color(button):
     return max(counts, key=counts.get) if counts else None
 
 
-def disabled_button_background(theme):
+def disabled_button_background(theme, background='bg1'):
     fill = materials._parse_css_color(
         materials.control_skin_color('primary', 'disabled_fill', materials.THEMES[theme]))
-    return blend(fill, QColor(materials.THEMES[theme]['bg1']))
+    return blend(fill, QColor(materials.THEMES[theme][background]))
 
 
-def disabled_rendered_icon(icon_color, background):
+def disabled_rendered_icon(icon_color, background, theme):
     tint = QColor(icon_color)
     faded = QColor(tint.red(), tint.green(), tint.blue(),
-                   round(255 * DISABLED_ICON_OPACITY))
+                   round(255 * DISABLED_ICON_OPACITY[theme]))
     return blend(faded, background)
+
+
+def workspace_disabled_background(theme, background='bg1'):
+    from ui.widgets.workspace_surface import DISABLED_BG
+    fill = materials._parse_css_color(DISABLED_BG[theme])
+    return blend(fill, QColor(materials.THEMES[theme][background]))
+
+
+def luminance(color):
+    def channel(value):
+        value = value / 255.0
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+    return (0.2126 * channel(color.red()) + 0.7152 * channel(color.green())
+            + 0.0722 * channel(color.blue()))
 
 
 def rgb(color):
@@ -176,34 +194,131 @@ class ThemeContrastFixTests(unittest.TestCase):
         self.addCleanup(button.hide)
         button.show()
         self.addCleanup(apply_ui_mode, 'dark')
+        # 禁用态图标按 qfluentwidgets 实际透明度预补偿，与禁用文字最终合成色一致。
         for theme, enabled_color in (('dark', '#0F172A'), ('light', '#FFFFFF')):
             with self.subTest(theme=theme):
                 apply_ui_mode(theme)
+                disabled_color = materials._disabled_primary_icon_color()
+                text = materials._parse_css_color(materials.control_skin_color(
+                    'primary', 'disabled_text', materials.THEMES[theme]))
                 self.assertTrue(button.isEnabled())
                 self.assertEqual(button._icon_color, enabled_color)
                 self.assertEqual(dominant_icon_color(button), enabled_color)
 
                 button.setEnabled(False)
                 self.app.processEvents()
-                # 禁用态不再沿用深墨 on_accent，而是与禁用文字同属白色系。
-                self.assertEqual(button._icon_color, '#FFFFFF')
-                self.assertNotEqual(button._icon_color, '#0F172A')
-                self.assertEqual(dominant_icon_color(button), '#FFFFFF')
-                background = disabled_button_background(theme)
-                rendered = disabled_rendered_icon(button._icon_color, background)
-                if theme == 'dark':
+                self.assertEqual(button._icon_color, disabled_color)
+                self.assertEqual(dominant_icon_color(button), disabled_color)
+                for background_name in ('bg1', 'bg2'):
+                    background = disabled_button_background(theme, background_name)
+                    rendered = disabled_rendered_icon(button._icon_color, background, theme)
+                    rendered_text = blend(text, background)
+                    self.assertLessEqual(
+                        abs(luminance(rendered) - luminance(rendered_text)), 0.03,
+                        (theme, background_name, rendered.name(), rendered_text.name()))
                     self.assertGreaterEqual(
-                        materials.contrast_ratio(rgb(rendered), rgb(background)), 2.5)
-                else:
-                    # 浅色禁用底色很浅、禁用文字本身也是白色，对比度天然偏低；
-                    # 断言图标仍是比底色更亮的浅色前景，而非深墨。
-                    self.assertGreater(rendered.lightness(), background.lightness())
-                    self.assertNotEqual(button._icon_color, '#0F172A')
+                        materials.contrast_ratio(rgb(rendered), rgb(background)), 4.5,
+                        (theme, background_name))
 
                 button.setEnabled(True)
                 self.app.processEvents()
                 self.assertEqual(button._icon_color, enabled_color)
                 self.assertEqual(dominant_icon_color(button), enabled_color)
+
+    def test_primary_button_disabled_text_and_icon_meet_contrast(self):
+        for theme in ('dark', 'light'):
+            materials.apply_theme_tokens(theme)
+            token = materials.control_skin_color(
+                'primary', 'disabled_text', materials.THEMES[theme])
+            text = materials._parse_css_color(token)
+            icon_color = materials._disabled_primary_icon_color()
+            for background_name in ('bg1', 'bg2'):
+                with self.subTest(theme=theme, background=background_name):
+                    background = disabled_button_background(theme, background_name)
+                    rendered_text = blend(text, background)
+                    rendered_icon = disabled_rendered_icon(icon_color, background, theme)
+                    self.assertLessEqual(
+                        abs(luminance(rendered_icon) - luminance(rendered_text)), 0.03,
+                        (theme, background_name, rendered_icon.name(), rendered_text.name()))
+                    self.assertGreaterEqual(
+                        materials.contrast_ratio(rgb(rendered_text), rgb(background)), 4.5)
+                    self.assertGreaterEqual(
+                        materials.contrast_ratio(rgb(rendered_icon), rgb(background)), 4.5)
+
+    def test_workspace_style_button_disabled_icon_matches_disabled_text(self):
+        from qfluentwidgets import FluentIcon as FIF, PrimaryPushButton
+        from ui.theme import apply_ui_mode
+        from ui.widgets.workspace_surface import style_button
+
+        button = style_button(PrimaryPushButton(FIF.PLAY, '开始生成'), primary=True)
+        self.addCleanup(button.deleteLater)
+        self.addCleanup(button.hide)
+        button.show()
+        self.addCleanup(apply_ui_mode, 'dark')
+        enabled_colors = {'light': '#FFFFFF', 'dark': '#0F172A'}
+        for theme in ('light', 'dark'):
+            with self.subTest(theme=theme):
+                button.setEnabled(True)
+                apply_ui_mode(theme)
+                enabled_color = enabled_colors[theme]
+                self.assertTrue(button.isEnabled())
+                self.assertEqual(button._icon_color, enabled_color)
+                self.assertEqual(dominant_icon_color(button), enabled_color)
+
+                button.setEnabled(False)
+                self.app.processEvents()
+                token = materials.control_skin_color(
+                    'primary', 'disabled_text', materials.THEMES[theme])
+                parsed_text = materials._parse_css_color(token)
+                for background_name in ('bg1', 'bg2'):
+                    background = workspace_disabled_background(theme, background_name)
+                    rendered_text = blend(parsed_text, background)
+                    rendered_icon = disabled_rendered_icon(
+                        button._icon_color, background, theme)
+                    self.assertLessEqual(
+                        abs(luminance(rendered_icon) - luminance(rendered_text)), 0.03,
+                        (theme, background_name, rendered_icon.name(),
+                         rendered_text.name()))
+                    self.assertGreaterEqual(
+                        materials.contrast_ratio(rgb(rendered_icon), rgb(background)), 4.5)
+                    self.assertGreaterEqual(
+                        materials.contrast_ratio(rgb(rendered_text), rgb(background)), 4.5)
+
+                button.setEnabled(True)
+                self.app.processEvents()
+                self.assertEqual(button._icon_color, enabled_color)
+                self.assertEqual(dominant_icon_color(button), enabled_color)
+                button.setEnabled(False)
+                self.app.processEvents()
+                self.assertNotEqual(button._icon_color, enabled_color)
+
+    def test_clamp_lift_handles_fractional_lift_without_hanging(self):
+        root = Path(__file__).resolve().parent.parent
+        code = (
+            "import json, os\n"
+            "os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')\n"
+            "from ui import materials\n"
+            "from ui.components.glass_surface import _clamp_lift\n"
+            "materials.apply_theme_tokens('light')\n"
+            "th = materials.palette()\n"
+            "fg = materials.preferred_text_color(th['accent'], th['accent2'])\n"
+            "out = {}\n"
+            "for v in (2.5, -2.5, 2, -2, 0.4, -0.4, 14.0, 14):\n"
+            "    out[str(v)] = _clamp_lift(th['accent'], th['accent2'], v, fg)\n"
+            "print(json.dumps(out))\n"
+        )
+        proc = subprocess.run(
+            [sys.executable, '-X', 'utf8', '-c', code],
+            capture_output=True, text=True, timeout=30, cwd=str(root))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout.strip().splitlines()[-1])
+        self.assertIsInstance(data['2.5'], int)
+        self.assertIsInstance(data['-2.5'], int)
+        self.assertEqual(data['2.5'], data['2'])
+        self.assertEqual(data['-2.5'], data['-2'])
+        self.assertEqual(data['0.4'], 0)
+        self.assertEqual(data['-0.4'], 0)
+        self.assertEqual(data['14.0'], data['14'])
 
     def test_glass_primary_button_hover_and_pressed_gradients_differ(self):
         pattern = re.compile(
@@ -284,8 +399,49 @@ class ThemeContrastFixTests(unittest.TestCase):
         self.assertNotEqual(page.submit_button._icon_color, '#0F172A')
         disabled_bg = blend(QColor(materials.ecommerce_color('image_generation_submit_disabled')),
                             QColor(materials.THEMES['dark']['bg1']))
-        rendered = disabled_rendered_icon(page.submit_button._icon_color, disabled_bg)
-        self.assertGreaterEqual(materials.contrast_ratio(rgb(rendered), rgb(disabled_bg)), 2.5)
+        rendered = disabled_rendered_icon(page.submit_button._icon_color, disabled_bg, 'dark')
+        self.assertGreaterEqual(materials.contrast_ratio(rgb(rendered), rgb(disabled_bg)), 4.5)
+
+    def test_image_generation_disabled_text_and_icon_meet_contrast(self):
+        from ui.theme import apply_ui_mode
+
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        config = ConfigManager(Path(temp.name) / 'config.json')
+        config.model_catalog_controller = Mock()
+        config.model_catalog_controller.snapshot_for.return_value = {}
+        page = ImageGenerationPage(config)
+        self.addCleanup(page.deleteLater)
+        self.addCleanup(page.close)
+        self.addCleanup(apply_ui_mode, 'dark')
+        expected_tint = {'light': '#0F172A', 'dark': '#FFFFFF'}
+        expected_text = {'light': 'rgba(15,23,42,0.9)', 'dark': 'rgba(255,255,255,0.786)'}
+        for theme in ('light', 'dark'):
+            with self.subTest(theme=theme):
+                apply_ui_mode(theme)
+                page.refresh_colors()
+                bg_token = materials.ecommerce_color('image_generation_submit_disabled')
+                background = blend(QColor(bg_token), QColor(materials.THEMES[theme]['bg1']))
+                parsed_text = materials._parse_css_color(expected_text[theme])
+                self.assertIsNotNone(parsed_text, expected_text[theme])
+                rendered_text = blend(parsed_text, background)
+                self.assertGreaterEqual(
+                    materials.contrast_ratio(rgb(rendered_text), rgb(background)), 4.5)
+                for button in (page.submit_button, page.cta_button):
+                    self.assertEqual(button._icon_disabled_tint_color, expected_tint[theme])
+                    self.assertIn('color:%s' % expected_text[theme], button.styleSheet())
+                    button.setEnabled(False)
+                    self.app.processEvents()
+                    self.assertEqual(button._icon_color, expected_tint[theme])
+                    rendered_icon = disabled_rendered_icon(
+                        button._icon_color, background, theme)
+                    self.assertLessEqual(
+                        abs(luminance(rendered_icon) - luminance(rendered_text)), 0.03,
+                        (theme, rendered_icon.name(), rendered_text.name()))
+                    self.assertGreaterEqual(
+                        materials.contrast_ratio(rgb(rendered_icon), rgb(background)), 4.5)
+                    button.setEnabled(True)
+                    self.app.processEvents()
 
     def test_image_generation_fills_use_theme_aware_text_token(self):
         for theme in ('light', 'dark'):

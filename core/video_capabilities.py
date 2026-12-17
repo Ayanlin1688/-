@@ -6,7 +6,7 @@ import logging
 import re
 import unicodedata
 
-from .model_catalog import DOCS_VIDEO_FAMILY, family_for
+from .model_catalog import DOCS_GENERATIONS_FAMILY, DOCS_VIDEO_FAMILY, family_for
 from .model_parameters import BASE_RATIOS, H3_SIZES
 
 _LOG = logging.getLogger(__name__)
@@ -119,7 +119,7 @@ def apply_catalog_capabilities(model, record, result):
             if value is not None and key not in confirmed:
                 result[key] = value
     family = record.get('family') if isinstance(record, dict) else ''
-    if from_docs and (docs_driven(model) or family in ('happywan', DOCS_VIDEO_FAMILY)
+    if from_docs and (docs_driven(model) or family in ('happywan', DOCS_VIDEO_FAMILY, DOCS_GENERATIONS_FAMILY)
                       or _normalized_model_name(model).startswith('video-v2')):
         for key in _DOCS_FIELDS:
             if key not in confirmed:
@@ -187,8 +187,8 @@ def capabilities(model, catalog=None):
         durations, ratios = legacy['durations'], legacy['ratios']
         resolutions = legacy['resolutions'] or ('720p',)
         limits = (legacy['max_images'], 0, 0)
-    elif family in ('happywan', DOCS_VIDEO_FAMILY):
-        # docs 驱动的 JSON /v1/videos 家族：时长/比例/分辨率/素材上限全部来自
+    elif family in ('happywan', DOCS_VIDEO_FAMILY, DOCS_GENERATIONS_FAMILY):
+        # docs 驱动的 JSON 视频家族：时长/比例/分辨率/素材上限全部来自
         # docs 合并后的 record；缺失字段保持为空，由 replica 侧判「待确认」，
         # 不在这里猜默认值。
         durations = tuple(record.get('durations') or ())
@@ -227,7 +227,7 @@ def capabilities(model, catalog=None):
                   ratios=ratios, resolutions=resolutions, output_sizes=sizes,
                   max_images=limits[0], max_videos=limits[1], max_audios=limits[2],
                   supports_audio=audio, supports_seed=seed, source=source)
-    if family in ('video-v2', 'video-v3', 'happywan', DOCS_VIDEO_FAMILY):
+    if family in ('video-v2', 'video-v3', 'happywan', DOCS_VIDEO_FAMILY, DOCS_GENERATIONS_FAMILY):
         before = (result['ratios'], result['resolutions'])
         apply_catalog_capabilities(model, record, result)
         if (result['ratios'], result['resolutions']) != before:

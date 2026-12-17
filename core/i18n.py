@@ -164,13 +164,9 @@ def translate_text(text, _depth=0):
                 return translated
             rendered = _match_templates(text, _TEMPLATES_FORWARD, translate_values=_depth < 1)
             return text if rendered is None else rendered
-        source = REVERSE_EN.get(text)
-        if source is not None:
-            translated = EN.get(source)
-            if translated is not None:
-                return translated
-        rendered = _match_templates(text, _TEMPLATES_REVERSE)
-        return text if rendered is None else rendered
+        # 英文模式下无中文文本保持原样：反向模板只用于中文模式回译，
+        # 否则会把已经是英文的错误/状态文案反向翻回中文。
+        return text
     # 中文模式：英文界面文案回译中文；中文源文案保持原样。
     if _CJK.search(text):
         return text
@@ -179,6 +175,17 @@ def translate_text(text, _depth=0):
         return source
     rendered = _match_templates(text, _TEMPLATES_REVERSE)
     return text if rendered is None else rendered
+
+
+def is_known_message(text):
+    """Return True when ``text`` is a catalogued source or translated message."""
+    if not isinstance(text, str) or not text:
+        return False
+    if text in EN or text in REVERSE_EN:
+        return True
+    if _match_templates(text, _TEMPLATES_FORWARD, translate_values=False) is not None:
+        return True
+    return _match_templates(text, _TEMPLATES_REVERSE) is not None
 
 
 # ---------------------------------------------------------------------------

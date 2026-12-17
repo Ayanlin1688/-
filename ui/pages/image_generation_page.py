@@ -1156,8 +1156,19 @@ class ImageGenerationPage(QWidget):
         self._refresh_prompt_style(); self.count_spin.refresh_colors(); self._refresh_model_subcard_style(); self._update_prompt_state()
 
     def _refresh_submit_style(self):
-        colors = materials.palette()
         color = materials.ecommerce_color
+        disabled_bg_token = color('image_generation_submit_disabled')
+        # 禁用文字按禁用底色选对比更优的前景（深色白 / 浅色深墨），不再沿用
+        # text3（深色 4.33:1 不足 4.5）；文字与图标使用同一透明度（浅色 0.9 /
+        # 深色 0.786，与 qfluentwidgets 禁用态图标一致），两者最终合成色一致。
+        disabled_rgb = materials.preferred_text_color(disabled_bg_token)
+        parsed_disabled = materials._parse_css_color(disabled_rgb)
+        if parsed_disabled is not None:
+            disabled_text = 'rgba(%d,%d,%d,%s)' % (
+                parsed_disabled.red(), parsed_disabled.green(), parsed_disabled.blue(),
+                '0.9' if materials.is_light() else '0.786')
+        else:
+            disabled_text = disabled_rgb
         # An explicit shared rule also covers the button outside the CTA card.
         rule = ('QPushButton {background:%s; color:%s; border:0; border-radius:8px; '
                 'padding:0 12px;} QPushButton[hasIcon=true] {padding-left:36px;} '
@@ -1167,16 +1178,17 @@ class ImageGenerationPage(QWidget):
                     color('image_generation_submit'),
                     color('image_generation_on_color'),
                     color('image_generation_submit_hover'), color('image_generation_submit_pressed'),
-                    color('image_generation_submit_disabled'), colors['text3']))
+                    disabled_bg_token, disabled_text))
         # Fluent 的 QStyleSheetStyle 在主题切换时会重新 compose 按钮样式：直接
         # setStyleSheet 的规则会被后续 compose 覆盖（组合跑时 cta 变成
         # 'PushButton, ToolButton, ToggleButton, ...' 那串默认样式，与 submit 不再一致）。
         # setCustomStyleSheet 会把规则登记为 Fluent 的主题源，compose 时保留。
         from qfluentwidgets import setCustomStyleSheet
         enabled_tint = color('image_generation_on_color')
-        # qfluentwidgets 禁用态绘制图标时会再叠 0.3628 透明度，这里按禁用底色
-        # 选对比更优的前景（深色白 / 浅色深墨），补偿后仍与禁用文字同档可读。
-        disabled_tint = materials.preferred_text_color(color('image_generation_submit_disabled'))
+        # qfluentwidgets PrimaryPushButton 禁用态绘制图标时会再叠透明度
+        # （深色 0.786 / 浅色 0.9）；文字改为同 alpha 的 rgba，图标 tint 保持
+        # 不透明 preferred RGB，两者最终合成色与对比度一致（≥4.5）。
+        disabled_tint = disabled_rgb
         for button in (self.submit_button, self.cta_button):
             setCustomStyleSheet(button, rule, rule)
             # 图标与按钮自身 QSS 的文字色同源：该页用固定配色 token，不随全局

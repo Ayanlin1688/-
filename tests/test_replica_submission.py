@@ -459,6 +459,48 @@ class ReplicaSubmissionTests(unittest.TestCase):
         self.assertEqual(recovered.poll(project['id'])['status'], 'succeeded')
         self.assertEqual(sum(row[0] == 'POST' for row in _Handler.requests_seen), 1)
 
+    def test_duration_rule_probe_failure_blocks_submission_before_upload(self):
+        from tests.test_replica_capabilities import happywan_catalog
+        self.service.catalog = happywan_catalog()
+        project = self.project(model='happywan-s-720', ratio='9:16', resolution='720p', duration=5)
+        with mock.patch('core.replica_director.probe_duration', return_value=0.0):
+            with self.assertRaises(ReplicaError) as context:
+                self.service.submit(project['id'])
+        self.assertIn('无法读取参考视频时长，未能校验时长限制', str(context.exception))
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_duration_rule_reprobes_final_temporary_video_and_fails_closed(self):
+        from tests.test_replica_capabilities import happywan_catalog
+        self.service.catalog = happywan_catalog()
+        project = self.project(model='happywan-s-720', ratio='9:16', resolution='720p', duration=10)
+        with mock.patch('core.replica_director.probe_duration', return_value=10.0), \
+                mock.patch('core.replica_submission.probe_duration', side_effect=[10.0, 0.0]):
+            record = self.service.submit(project['id'])
+        self.assertEqual(record['status'], 'failed')
+        self.assertIn('无法读取参考视频时长，未能校验时长限制', record['error'])
+        self.assertEqual(_Uploader.seen, [])
+        self.assertEqual(_Handler.requests_seen, [])
+
+    def test_duration_probe_failure_error_is_localized_in_english_and_chinese(self):
+        from core.i18n import set_language
+        from tests.test_replica_capabilities import happywan_catalog
+        self.service.catalog = happywan_catalog()
+        project = self.project(model='happywan-s-720', ratio='9:16', resolution='720p', duration=5)
+        try:
+            set_language('en-US')
+            with mock.patch('core.replica_director.probe_duration', return_value=0.0):
+                with self.assertRaises(ReplicaError) as english:
+                    self.service.submit(project['id'])
+            self.assertIn('Unable to read the reference video duration', str(english.exception))
+            self.assertNotIn('无法读取', str(english.exception))
+        finally:
+            set_language('zh-CN')
+        with mock.patch('core.replica_director.probe_duration', return_value=0.0):
+            with self.assertRaises(ReplicaError) as chinese:
+                self.service.submit(project['id'])
+        self.assertIn('无法读取参考视频时长，未能校验时长限制', str(chinese.exception))
+
     def test_cancel_before_upload_is_retryable_and_never_posts(self):
         project = self.project()
         def cancel():

@@ -507,6 +507,29 @@ class HttpTests(unittest.TestCase):
             self.assertEqual(server.gets[-1], '/videos/' + task)
             client.close()
 
+    def test_kling_docs_models_use_video_generations_endpoint_without_v3_fields(self):
+        from tests.test_replica_capabilities import kling_docs_catalog
+        catalog = kling_docs_catalog()
+        with LocalServer() as server:
+            client = ApiClient(' ' + server.base + '/ ', ' secret-test ', log=lambda *args: None)
+            params = dict(duration=10, aspect_ratio='21:9', resolution='1080p')
+            task = client.create_task('kling4.5-1080', '@参考图1 商品', ['https://image'], params, catalog)
+            self.assertTrue(task.startswith('task-'))
+            endpoint, headers, body = server.calls[-1]
+            self.assertEqual(endpoint, '/video/generations')
+            self.assertEqual(headers['Authorization'], 'Bearer secret-test')
+            payload = json.loads(body)
+            self.assertEqual(payload['model'], 'kling4.5-1080')
+            self.assertEqual(payload['duration'], 10)
+            self.assertEqual(payload['ratio'], '21:9')
+            self.assertEqual(payload['resolution'], '1080p')
+            self.assertEqual(payload['images'], ['https://image'])
+            for field in ('bypass_face_check', 'generate_audio', 'seed'):
+                self.assertNotIn(field, payload)
+            self.assertEqual(client.query_task(task, 'kling4.5-1080', catalog)['progress'], 45)
+            self.assertEqual(server.gets[-1], '/video/generations/' + task)
+            client.close()
+
     def test_upload_order_download_skip_truncation_and_cancel(self):
         with LocalServer() as server, tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

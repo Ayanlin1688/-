@@ -30,7 +30,12 @@ class ReplicaErrorsTests(unittest.TestCase):
         self.assertEqual(message_for('SOME_UNKNOWN_CODE'), DEFAULT_MESSAGE)
 
     def test_all_seven_codes_present(self):
-        self.assertEqual(len(REPLICA_ERRORS), 7)
+        self.assertEqual(set(REPLICA_ERRORS), {
+            'SUBMISSION_UNKNOWN', 'REMOTE_UNKNOWN', 'RECEIPT_MISMATCH',
+            'REFERENCE_UNRESOLVED', 'REFERENCE_VISUAL_UNPROVEN',
+            'DELIVERY_VISUAL_UNPROVEN', 'AUDIO_MISSING',
+            'DURATION_UNREADABLE', 'DURATION_PROBE_MISSING',
+        })
 
     def test_normalize_plain_code_string(self):
         for code, msg in REPLICA_ERRORS.items():
@@ -49,6 +54,60 @@ class ReplicaErrorsTests(unittest.TestCase):
 
     def test_normalize_plain_string_without_any_code(self):
         self.assertEqual(normalize('network timeout, no code here'), (None, DEFAULT_MESSAGE))
+
+
+class ReplicaErrorsLocalizationTests(unittest.TestCase):
+    ENGLISH = {
+        'SUBMISSION_UNKNOWN':
+            'Submission is awaiting confirmation. Keep the project and check the task.',
+        'REMOTE_UNKNOWN':
+            'Task status is not confirmed yet. The task ID is preserved and will keep being checked.',
+        'RECEIPT_MISMATCH':
+            'The submission receipt does not match the remote record. Check it manually.',
+        'REFERENCE_UNRESOLVED':
+            'The reference media could not be resolved. Choose another file.',
+        'REFERENCE_VISUAL_UNPROVEN':
+            'The reference frames did not pass verification.',
+        'DELIVERY_VISUAL_UNPROVEN':
+            'The output frames did not pass verification. The segments are preserved.',
+        'AUDIO_MISSING':
+            'The output has no audio. The segments are preserved.',
+        'DURATION_UNREADABLE':
+            'Unable to read the reference video duration, so the duration limit could not be checked. '
+            'Choose another reference video and try again.',
+        'DURATION_PROBE_MISSING':
+            'Video duration detection is unavailable because ffmpeg/ffprobe is missing. '
+            'Install it and try again, or choose another reference video.',
+    }
+    DEFAULT_EN = 'Replica task failed. Try again later.'
+
+    def tearDown(self):
+        from core.i18n import set_language
+        set_language('zh-CN')
+
+    def test_every_error_code_is_translated_in_english(self):
+        import re
+        from core.i18n import set_language
+        set_language('en-US')
+        for code in REPLICA_ERRORS:
+            message = message_for(code)
+            self.assertEqual(message, self.ENGLISH[code], code)
+            self.assertIsNone(re.search(r'[\u4e00-\u9fff]', message), code)
+
+    def test_every_error_code_keeps_chinese_source_in_chinese_mode(self):
+        from core.i18n import set_language
+        set_language('zh-CN')
+        for code, source in REPLICA_ERRORS.items():
+            self.assertEqual(message_for(code), source, code)
+
+    def test_unknown_code_returns_localized_default(self):
+        import re
+        from core.i18n import set_language
+        set_language('en-US')
+        self.assertEqual(message_for('UNKNOWN'), self.DEFAULT_EN)
+        self.assertIsNone(re.search(r'[\u4e00-\u9fff]', message_for('UNKNOWN')))
+        set_language('zh-CN')
+        self.assertEqual(message_for('UNKNOWN'), DEFAULT_MESSAGE)
 
 
 if __name__ == '__main__':

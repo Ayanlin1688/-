@@ -5,14 +5,16 @@ models to that catalog or change existing video-creation request contracts.
 """
 
 import json
+import math
 from pathlib import Path
 import re
 import unicodedata
 from urllib.parse import urlsplit
 
+from .i18n import tr
 from .model_catalog import DOCS_VIDEO_FAMILY, family_for
 from .model_parameters import generation_fields
-from .replica_director import compile_prompt
+from .replica_director import compile_prompt, duration_failure_text
 from .replica_prompt import compose_prompt, validate_prompt
 from .video_capabilities import apply_catalog_capabilities, capabilities, output_size, validate_media_file
 
@@ -236,6 +238,20 @@ def capabilities_for(model, catalog=None):
                                               for resolution in result['resolutions'])
                                   for ratio in result['ratios']}
     result['max_product_images'] = min(MAX_PRODUCT_IMAGES, result['max_images'])
+    # 参考视频规则与素材合计上限（docs 合并后的 record / capabilities 字段）：
+    # 未知时保持 None / False，不阻塞提交。
+    rules = {}
+    for source in (record, detail):
+        for key in ('max_total_reference_seconds', 'reference_sum_billing',
+                    'max_total_media', 'reference_video_within_output'):
+            if source.get(key) is not None:
+                rules[key] = source[key]
+    result.update(
+        max_total_reference_seconds=rules.get('max_total_reference_seconds'),
+        reference_sum_billing=rules.get('reference_sum_billing') is True,
+        max_total_media=rules.get('max_total_media'),
+        reference_video_within_output=rules.get('reference_video_within_output') is True,
+    )
     return result
 
 
@@ -289,7 +305,68 @@ def _valid_urls(values, label, maximum):
     return urls
 
 
-def build_payload(model, prompt, image_urls, video_urls, params, catalog=None, audio_urls=None):
+def _check_media_total(model, caps, images, videos, audios):
+    limit = caps.get('max_total_media')
+    if type(limit) is not int or limit <= 0:
+        return
+    total = len(images) + len(videos) + len(audios)
+    if total > limit:
+        raise ValueError(tr('{model} 参考素材（图片+视频+音频）合计最多 {limit} 个，当前为 {total} 个').format(
+            model=model, limit=limit, total=total))
+
+
+def _positive_seconds(value):
+    if type(value) not in (int, float) or isinstance(value, bool):
+        return None
+    try:
+        if math.isfinite(value) and value > 0:
+            return float(value)
+    except (OverflowError, ValueError):
+        return None
+    return None
+
+
+def _duration_rules_active(caps):
+    total_limit = _positive_seconds(caps.get('max_total_reference_seconds'))
+    within_output = bool(caps.get('reference_video_within_output'))
+    return within_output or total_limit is not None, within_output, total_limit
+
+
+def _check_reference_video_durations(model, caps, output_duration, video_durations, video_count=1):
+    active, within_output, total_limit = _duration_rules_active(caps)
+    if not active:
+        return
+    # 声明了时长规则的模型必须拿到与参考视频条数一致、有限且大于 0 的时长，
+    # 否则无法完成校验：按 fail-closed 拒绝，而不是静默跳过。
+    if not isinstance(video_durations, (list, tuple)) or len(video_durations) != video_count:
+        raise ValueError(duration_failure_text())
+    values = []
+    for duration in video_durations:
+        if isinstance(duration, bool) or not isinstance(duration, (int, float)):
+            raise ValueError(duration_failure_text())
+        try:
+            value = float(duration)
+        except (OverflowError, ValueError):
+            raise ValueError(duration_failure_text())
+        if not math.isfinite(value) or value <= 0:
+            raise ValueError(duration_failure_text())
+        values.append(value)
+    if within_output and type(output_duration) is int and output_duration > 0:
+        for value in values:
+            if value > output_duration + 1e-6:
+                raise ValueError(tr(
+                    '{model} 每段参考视频时长不能超过本次输出时长（{duration} 秒），'
+                    '当前参考视频为 {seconds} 秒').format(
+                        model=model, duration=output_duration, seconds=f'{value:g}'))
+    if total_limit is not None:
+        total = sum(values)
+        if total > total_limit + 1e-6:
+            raise ValueError(tr('参考视频合计时长不能超过 {limit} 秒（当前 {total} 秒）').format(
+                limit=f'{total_limit:g}', total=f'{total:g}'))
+
+
+def build_payload(model, prompt, image_urls, video_urls, params, catalog=None, audio_urls=None,
+                  video_durations=None):
     """Validate the final prompt and return the endpoint plus HTTP JSON body."""
     caps = capabilities_for(model, catalog)
     if not caps['enabled']:
@@ -311,6 +388,8 @@ def build_payload(model, prompt, image_urls, video_urls, params, catalog=None, a
     values.update(videos=videos, audios=audios)
     values.setdefault('generate_audio', False)
     _validate_parameters(model, values, caps)
+    _check_media_total(model, caps, images, videos, audios)
+    _check_reference_video_durations(model, caps, values['duration'], video_durations, len(videos))
     if rule in ('happywan', 'docs-json') or caps['family'] in _DOCS_JSON_FAMILIES:
         # docs 驱动的 JSON /v1/videos 协议：ratio/resolution/duration +
         # videos/audios，不注入 v3 的 bypass_face_check，也不做
@@ -367,7 +446,7 @@ def product_images(project):
     return list(images)
 
 
-def validate_project(project, catalog=None, check_files=True):
+def validate_project(project, catalog=None, check_files=True, video_durations=None):
     """Validate local inputs before any upload or billable create request."""
     model = str(project.get('model') or '')
     caps = capabilities_for(model, catalog)
@@ -379,11 +458,25 @@ def validate_project(project, catalog=None, check_files=True):
     reference = project.get('reference_video_path')
     if not isinstance(reference, str) or not reference.strip():
         raise ValueError('请添加 1 个参考视频')
+    _check_media_total(model, caps, images, ['reference'], [])
+    duration_rules, _, _ = _duration_rules_active(caps)
+    if duration_rules and (video_durations is None
+                           or (isinstance(video_durations, (list, tuple)) and not video_durations)):
+        video_durations = None
+        if check_files:
+            from .replica_director import probe_duration
+            probed = probe_duration(reference)
+            if probed > 0:
+                video_durations = [probed]
+        if video_durations is None:
+            # 声明了时长规则却读不到时长：不得静默放行（fail-closed）。
+            raise ValueError(duration_failure_text())
     prompt = compile_prompt(project.get('prompt'), len(images), model)
     params = dict(duration=project.get('duration'), aspect_ratio=project.get('ratio'),
                   resolution=project.get('resolution'), generate_audio=False)
     build_payload(model, prompt, ['https://reference.invalid/image'] * len(images),
-                  ['https://reference.invalid/video'], params, catalog)
+                  ['https://reference.invalid/video'], params, catalog,
+                  video_durations=video_durations)
     if check_files:
         validate_media_file(reference, 'videos')
         from PyQt5.QtGui import QImageReader

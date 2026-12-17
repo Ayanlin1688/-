@@ -11,6 +11,9 @@ from urllib.parse import urlparse
 
 
 DOCS_VIDEO_FAMILY = 'openai-video-json'
+# 文档确认走统一视频接口 POST /v1/video/generations 的新视频模型家族
+# （如 kling4.5-*）：能力字段全部来自 docs，不预填任何猜测值。
+DOCS_GENERATIONS_FAMILY = 'docs-video-generations'
 
 _FIELDS = (
     'id', 'name', 'display_name', 'description', 'kind', 'family',
@@ -20,7 +23,12 @@ _FIELDS = (
 )
 _CAPABILITY_FIELDS = {'resolutions', 'ratios', 'durations', 'audio', 'seed',
                       'max_images', 'max_videos', 'max_audios'}
-_CACHE_FIELDS = set(_FIELDS) | {'capability_fields', 'video_reference', 'video_reference_status', 'prompt_limit', 'protocol'}
+_CACHE_FIELDS = set(_FIELDS) | {
+    'capability_fields', 'video_reference', 'video_reference_status', 'prompt_limit', 'protocol',
+    'docs_protocol',
+    'max_total_reference_seconds', 'reference_sum_billing', 'max_total_media',
+    'reference_video_within_output',
+}
 _VIDEO_ENDPOINTS = {'openai-video', 'video', 'videos', 'video-generation'}
 _IMAGE_ENDPOINTS = {'openai', 'openai-image', 'gemini', 'image', 'images'}
 _IMAGE_MODEL_RE = re.compile(
@@ -133,6 +141,9 @@ def family_for(model, catalog=None):
     if isinstance(record, dict) and record.get('protocol') == 'videos-json' \
             and record.get('kind') == 'video':
         return DOCS_VIDEO_FAMILY
+    if isinstance(record, dict) and record.get('protocol') == 'video-generations' \
+            and record.get('kind') == 'video':
+        return DOCS_GENERATIONS_FAMILY
     return _base_family(model)
 
 
@@ -213,10 +224,10 @@ def _defaults(family, model=''):
             resolutions = ('720p',)
         return dict(resolutions=resolutions, ratios=('16:9', '9:16', '1:1'), durations=durations,
                     audio=True, seed=True, max_images=30, max_videos=10, max_audios=10, protocol_known=True)
-    if family in ('happywan', DOCS_VIDEO_FAMILY):
-        # docs 确认的 POST /v1/videos JSON 协议家族（HappyWan 及以后新加入的
-        # 视频参考模型）；具体能力范围全部来自 docs 合并后的 record，这里
-        # 不预填任何猜测值，也不靠模型名前缀逐个加规则。
+    if family in ('happywan', DOCS_VIDEO_FAMILY, DOCS_GENERATIONS_FAMILY):
+        # docs 确认的 JSON 视频协议家族（HappyWan / POST /v1/videos 及
+        # POST /v1/video/generations 的新模型）；具体能力范围全部来自 docs
+        # 合并后的 record，这里不预填任何猜测值，也不靠模型名前缀逐个加规则。
         return dict(resolutions=(), ratios=(), durations=(), audio=False, seed=False,
                     max_images=0, max_videos=0, max_audios=0, protocol_known=True)
     if family == 'grok-imagine-1.5-video':
@@ -400,7 +411,7 @@ def _record_from_upstream(row):
 def options_for(model, catalog=None):
     record = _catalog_record(model, catalog)
     if record is not None:
-        family = str(record.get('family') or _base_family(model) or '')
+        family = str(family_for(model, catalog) or record.get('family') or _base_family(model) or '')
         defaults = _defaults(family, model)
         values = {}
         for key in ('ratios', 'resolutions', 'durations', 'audio', 'seed', 'max_images',
@@ -640,7 +651,7 @@ def _valid_record(record):
 
 
 __all__ = ['ModelCatalog', 'builtin_models', 'options_for', 'family_for', 'classify_model', 'image_protocol',
-           'normalize_model_id', 'DOCS_VIDEO_FAMILY']
+           'normalize_model_id', 'DOCS_VIDEO_FAMILY', 'DOCS_GENERATIONS_FAMILY']
 
 
 def is_wan3(model):

@@ -34,7 +34,7 @@ D:\fxaitool\conda\app\python.exe -X utf8 packaging\build_release.py --installer 
 
 ## 依赖锁定
 
-- 运行时依赖固定在仓库根 `requirements.txt`（PyQt5 / PyQt-Fluent-Widgets / PyQt-Frameless-Window / requests / cryptography，均锁精确版本）；CI 与发布构建统一从该文件安装。
+- 运行时依赖固定在仓库根 `requirements.txt`（PyQt5 / PyQt-Fluent-Widgets / PyQt-Frameless-Window / requests / cryptography / imageio-ffmpeg==0.6.0，均锁精确版本）；CI 与发布构建统一从该文件安装。
 - 升级任一依赖需配套全量回归；重点回归项：许可验签（cryptography）、界面猴补丁（PyQt-Fluent-Widgets）。
 
 ## macOS 预留

@@ -530,7 +530,8 @@ def surface_border(hover=0, elevated=False):
 #
 # 结构按 主题模式 × 控件种类 × 状态 组织，是这三类控件配色的唯一来源：
 # theme._theme_rules 不再内联任何 rgba/hex 字面量，全部经 control_skin_color()
-# 取值。数值与收拢前的散点字面量逐项等价（视觉零回归），因此这里没有直接
+# 取值。主按钮禁用档为提升可读性已做过对比度收紧（浅色 ink 0.06/0.65、
+# 深色 accent 0.18/white 0.52），与早期散点字面量不再逐项相同；这里没有直接
 # 复用 surface_fill()/surface_border()——那两档是「玻璃表面 / 发丝描边」的
 # 不透明材质，与控件的白色叠加层（深色 7%/11%、浅色纯白）不是同一档语义。
 #
@@ -545,8 +546,8 @@ CONTROL_SKIN = {
         'primary': {
             'border': ('accent', 0.65),
             'hover_border': ('accent', 0.95),
-            'disabled_fill': ('accent', 0.32),
-            'disabled_text': ('white', 0.8),
+            'disabled_fill': ('ink', 0.06),
+            'disabled_text': ('ink', 0.65),
             'disabled_border': ('accent', 0.32),
         },
         'push': {
@@ -579,7 +580,7 @@ CONTROL_SKIN = {
             'border': ('accent', 0.55),
             'hover_border': ('accent', 0.88),
             'disabled_fill': ('accent', 0.18),
-            'disabled_text': ('white', 0.42),
+            'disabled_text': ('white', 0.52),
             'disabled_border': ('white', 0.08),
         },
         'push': {
@@ -685,18 +686,49 @@ def _parse_css_color(value):
     return None
 
 
+def disabled_icon_tint(bg, text_token, icon_opacity):
+    """按图标库禁用态透明度预补偿图标 RGB，使其最终合成色等于禁用文字合成色。
+
+    ``bg`` 是禁用填充叠在底色上的合成色；``text_token`` 是带 alpha 的禁用
+    文字色；``icon_opacity`` 是 qfluentwidgets 实际绘制禁用图标时叠加的
+    透明度（浅色 0.9 / 深色 0.786）。返回不透明 hex：图标再叠 ``icon_opacity``
+    后与文字按自身 alpha 合成到同一底色上的结果一致。
+    """
+    base = QColor(bg) if not isinstance(bg, QColor) else QColor(bg)
+    if not base.isValid():
+        base = QColor('#FFFFFF')
+    text = text_token if isinstance(text_token, QColor) else _parse_css_color(text_token)
+    if text is None:
+        text = QColor('#FFFFFF')
+    opacity = float(icon_opacity) or 1.0
+    ratio = text.alphaF() / opacity
+    channels = []
+    for source, target in ((text.red(), base.red()), (text.green(), base.green()),
+                           (text.blue(), base.blue())):
+        channels.append(max(0, min(255, round(target + (source - target) * ratio))))
+    return '#%02X%02X%02X' % tuple(channels)
+
+
 def _disabled_primary_icon_color():
-    """PrimaryPushButton 禁用态的图标色。
+    """PrimaryPushButton 禁用态的图标色（已按图标透明度预补偿）。
 
     QSS 的 ``PrimaryPushButton:disabled`` 文字色来自 control_skin 的
-    ``disabled_text``（双主题均为白色系，仅透明度不同）；qfluentwidgets 在
-    禁用态绘制图标时本身已叠加 0.3628 透明度，所以这里给不透明的前景色
-    （取 token 的 RGB），让禁用图标与禁用文字同亮度、且不再沿用 on_accent
-    的深墨色。若未来主题把 disabled_text 改成非白色，这里也能跟随其 RGB。
+    ``disabled_text``（带 alpha）；qfluentwidgets PrimaryPushButton._drawIcon
+    在禁用态绘制图标时会按主题 setOpacity(0.786 深色 / 0.9 浅色)。若图标直接
+    取不透明文字 RGB，图标会明显重于文字，所以这里把禁用填充叠到 bg1 上作为
+    合成底，再按 ``disabled_icon_tint`` 预补偿，让图标与文字最终同档；
+    强调色覆盖时 disabled_fill 的 accent 通道变化也会自动重算。
     """
-    token = control_skin_color('primary', 'disabled_text', THEME)
-    parsed = _parse_css_color(token)
-    return parsed.name().upper() if parsed is not None else '#FFFFFF'
+    theme = THEME
+    base = QColor(theme['bg1'])
+    fill = _parse_css_color(control_skin_color('primary', 'disabled_fill', theme))
+    if fill is not None:
+        alpha = fill.alphaF()
+        base = QColor(round(fill.red() * alpha + base.red() * (1 - alpha)),
+                      round(fill.green() * alpha + base.green() * (1 - alpha)),
+                      round(fill.blue() * alpha + base.blue() * (1 - alpha)))
+    token = control_skin_color('primary', 'disabled_text', theme)
+    return disabled_icon_tint(base, token, 0.9 if is_light() else 0.786)
 
 
 class _PrimaryIconTintFilter(QObject):
@@ -775,7 +807,7 @@ def tint_primary_icons(root=None):
     FluentIconBase，不读取 QSS 的 ``color``，所以深色主题下文字已是深墨
     （on_accent）而图标仍是白色。这里把 Fluent 图标烘焙成 on_accent 的 QIcon，
     并在 ``_base_icon`` 保留原始枚举，切主题时据此重新着色；禁用态改用禁用
-    前景色（白色系），按钮启用态变化由过滤器自动重染。按钮可用
+    前景色（与禁用文字同源的 RGB），按钮启用态变化由过滤器自动重染。按钮可用
     ``_icon_tint_color`` / ``_icon_disabled_tint_color`` 指定与自身文字同源的
     前景色（如图片生成页的固定配色）。只改图标色，不动按钮 QSS / 文字 / 背景。
     """

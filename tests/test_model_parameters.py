@@ -103,6 +103,27 @@ class ModelContractTests(unittest.TestCase):
             duration=8, ratio='9:16', resolution='720p',
             videos=['https://example.com/v.mp4'], audios=['https://example.com/a.wav']))
 
+    def test_kling_docs_generation_fields_follow_unified_video_interface(self):
+        from core.model_parameters import generation_fields
+        from tests.test_replica_capabilities import kling_docs_catalog
+        catalog = kling_docs_catalog()
+        fields = generation_fields(
+            'kling4.5-480', params(duration=4, aspect_ratio='1:1', resolution='480p',
+                                   generate_audio=True, seed='9', bypass_face_check=True), 6, catalog)
+        self.assertEqual(fields, dict(duration=4, ratio='1:1', resolution='480p',
+                                      videos=[], audios=[]))
+        for forbidden in ('bypass_face_check', 'generate_audio', 'seed'):
+            self.assertNotIn(forbidden, fields)
+        with self.assertRaisesRegex(ValueError, '4–45 秒'):
+            generation_fields('kling4.5-480', params(duration=3, aspect_ratio='1:1',
+                                                     resolution='480p'), 1, catalog)
+        with self.assertRaisesRegex(ValueError, '分辨率'):
+            generation_fields('kling4.5-480', params(duration=4, aspect_ratio='1:1',
+                                                     resolution='1080p'), 1, catalog)
+        with self.assertRaisesRegex(ValueError, '最多支持 6 张参考图'):
+            generation_fields('kling4.5-480', params(duration=4, aspect_ratio='1:1',
+                                                     resolution='480p'), 7, catalog)
+
     def test_h3_reference_video_and_audio_require_an_image_before_http(self):
         with LocalServer() as server:
             client = ApiClient(server.base, 'test'); self.addCleanup(client.close)

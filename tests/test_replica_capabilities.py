@@ -1,10 +1,11 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 import tempfile
 import unittest
 
 from core.image_uploader import connection_probe_png
-from core.kkone_docs import merge_docs, parse_docs
+from core.kkone_docs import docs_key, merge_docs, parse_docs
 from core.model_catalog import _record_from_upstream
 from core.replica_capabilities import (
     build_payload, capabilities_for, replica_model_records, replica_models, validate_project,
@@ -21,17 +22,23 @@ def happywan_catalog():
         'happywan-s-480': (4, 45, 50, 10, 10, '480p', True),
         'happywan-s-720': (4, 45, 50, 10, 10, '720p', True),
         'happywan-s-1080': (4, 45, 50, 10, 10, '1080p', True),
-        'happywan-720（按条计费）': (4, 30, 10, 5, 5, '720p', True),
-        'happywan-1080（按条计费）': (4, 30, 10, 5, 5, '1080p', True),
+        'happywan-720（按条计费）': (2, 20, 50, 0, 0, '720p', False),
+        'happywan-1080（按条计费）': (4, 45, 45, 10, 10, '1080p', True),
         'muse（按秒计费）': (10, 40, 4, 0, 0, '720p', False),
         'vidu-720': (2, 16, 10, 0, 3, '720p', False),
+    }
+    rules = {
+        name: dict(sum_reference_durations=True,
+                   notes='上游按所有参考视频时长之和额外计费。每段参考视频时长不得超过本次输出时长。')
+        for name in specs if name.startswith('happywan-s-')
     }
     rows = [dict(model_name=name, supported_ratios=['16:9', '9:16', '1:1', '4:3', '3:4'],
                  supported_resolutions=[res],
                  duration=dict(min_seconds=low, max_seconds=high),
                  reference_limits=dict(images=dict(max=images), videos=dict(max=videos),
                                        audios=dict(max=audios)),
-                 modes=dict(video_reference=reference))
+                 modes=dict(video_reference=reference), notes='',
+                 **({'reference_video_rules': rules[name]} if name in rules else {}))
             for name, (low, high, images, videos, audios, res, reference) in specs.items()]
     models = {name: _record_from_upstream({'id': name}) for name in specs}
     return merge_docs(models, parse_docs(rows))
@@ -47,12 +54,17 @@ def docs_json_catalog():
         'muse（按秒计费）': (10, 40, 4, 0, 0, '720p', False),
         'vidu-720': (2, 16, 10, 0, 3, '720p', False),
     }
+    rules = {
+        'PixVerse-V7': dict(max_total_reference_seconds=30, sum_reference_durations=True,
+                            notes='参考视频合计最多 30 秒。'),
+    }
     rows = [dict(model_name=name, supported_ratios=['16:9', '9:16', '1:1', '4:3', '3:4'],
                  supported_resolutions=[res],
                  duration=dict(min_seconds=low, max_seconds=high),
                  reference_limits=dict(images=dict(max=images), videos=dict(max=videos),
                                        audios=dict(max=audios)),
-                 modes=dict(video_reference=reference), notes=notes)
+                 modes=dict(video_reference=reference), notes=notes,
+                 **({'reference_video_rules': rules[name]} if name in rules else {}))
             for name, (low, high, images, videos, audios, res, reference) in specs.items()]
     models = {name: _record_from_upstream({'id': name, 'supported_endpoint_types': ['openai-video']})
               for name in specs}
@@ -170,14 +182,19 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         snapshot = happywan_catalog()
         expected = {
             'happywan-s-480', 'happywan-s-720', 'happywan-s-1080',
-            'happywan-720（按条计费）', 'happywan-1080（按条计费）',
+            'happywan-1080（按条计费）',
         }
         self.assertEqual(set(replica_models(snapshot)), expected)
         self.assertEqual(set(replica_model_records(snapshot)), expected)
-        for name in ('muse（按秒计费）', 'vidu-720'):
+        for name in ('happywan-720（按条计费）', 'muse（按秒计费）', 'vidu-720'):
             with self.subTest(model=name):
                 self.assertNotIn(name, replica_models(snapshot))
-                self.assertFalse(capabilities_for(name, snapshot)['enabled'])
+                self.assertNotIn(name, replica_model_records(snapshot))
+                caps = capabilities_for(name, snapshot)
+                self.assertFalse(caps['enabled'])
+                self.assertFalse(caps['visible'])
+        clip_only = capabilities_for('happywan-720（按条计费）', snapshot)
+        self.assertEqual(clip_only['reason'], '该模型仅支持参考图，不能用于视频复刻')
         caps = capabilities_for('happywan-s-720', snapshot)
         self.assertTrue(caps['enabled'], caps['reason'])
         self.assertEqual(caps['family'], 'happywan')
@@ -190,9 +207,9 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         self.assertEqual(caps['max_product_images'], 6)
         clip = capabilities_for('happywan-1080（按条计费）', snapshot)
         self.assertTrue(clip['enabled'], clip['reason'])
-        self.assertEqual(clip['durations'], tuple(range(4, 31)))
+        self.assertEqual(clip['durations'], tuple(range(4, 46)))
         self.assertEqual(clip['resolutions'], ('1080p',))
-        self.assertEqual((clip['max_images'], clip['max_videos'], clip['max_audios']), (10, 5, 5))
+        self.assertEqual((clip['max_images'], clip['max_videos'], clip['max_audios']), (45, 10, 10))
 
     def test_happywan_payload_keeps_documented_fields_and_single_reference_video(self):
         snapshot = happywan_catalog()
@@ -201,7 +218,7 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         params = dict(duration=8, ratio='9:16', resolution='720p',
                       generate_audio=True, seed=42, bypass_face_check=True)
         endpoint, payload = build_payload('happywan-s-720', '复刻商品镜头', images, videos,
-                                          params, snapshot)
+                                          params, snapshot, video_durations=[8])
         self.assertEqual(endpoint, '/videos')
         self.assertEqual(payload, dict(
             model='happywan-s-720', prompt='复刻商品镜头', images=images, videos=videos,
@@ -212,11 +229,13 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
                 build_payload('happywan-s-720', '复刻商品镜头', images, videos,
-                              dict(params, **changes), snapshot)
+                              dict(params, **changes), snapshot, video_durations=[8])
         with self.assertRaisesRegex(ValueError, '1 个参考视频'):
-            build_payload('happywan-s-720', '复刻商品镜头', images, videos * 2, params, snapshot)
+            build_payload('happywan-s-720', '复刻商品镜头', images, videos * 2, params, snapshot,
+                          video_durations=[8, 8])
         with self.assertRaisesRegex(ValueError, '1 个参考视频'):
-            build_payload('happywan-s-720', '复刻商品镜头', images, [], params, snapshot)
+            build_payload('happywan-s-720', '复刻商品镜头', images, [], params, snapshot,
+                          video_durations=[8])
 
     def test_happywan_without_complete_capability_fields_stays_visible_pending(self):
         record = _record_from_upstream({'id': 'happywan-s-720',
@@ -266,7 +285,7 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         params = dict(duration=60, ratio='9:16', resolution='720p',
                       generate_audio=True, seed=42, bypass_face_check=True)
         endpoint, payload = build_payload('PixVerse-V7', '复刻商品镜头', images, videos,
-                                          params, snapshot)
+                                          params, snapshot, video_durations=[8])
         self.assertEqual(endpoint, '/videos')
         self.assertEqual(payload, dict(
             model='PixVerse-V7', prompt='复刻商品镜头', images=images, videos=videos,
@@ -277,7 +296,7 @@ class ReplicaCapabilitiesTests(unittest.TestCase):
         ):
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, message):
                 build_payload('PixVerse-V7', '复刻商品镜头', images, videos,
-                              dict(params, **changes), snapshot)
+                              dict(params, **changes), snapshot, video_durations=[8])
 
     def test_docs_json_model_with_incomplete_fields_stays_visible_pending(self):
         notes = ('通过 JSON 的 model、prompt、duration、ratio、resolution、images、videos、audios 提交。'
@@ -557,6 +576,497 @@ def test_special_aliases_enabled():
     """规范名（v3-special / muse-clip）直呼时也要命中能力表。"""
     assert capabilities_for('v3-special')['enabled'] is True
     assert capabilities_for('muse-clip')['enabled'] is True
+
+
+
+def kling_docs_rows():
+    return [
+        dict(model_name='kling4.5-480', model_type='video',
+             duration=dict(min_seconds=4, max_seconds=45),
+             reference_limits=dict(images=dict(min=0, max=6), videos=dict(min=0, max=0),
+                                   audios=dict(min=0, max=0)),
+             supported_ratios=['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+             supported_resolutions=['480p'],
+             modes=dict(text_to_video=True, image_reference=True, video_reference=False),
+             notes='固定 480p 输出，支持 4–45 秒整数时长，最多 6 张参考图片。不支持参考视频或参考音频。'),
+        dict(model_name='kling4.5-1080', model_type='video',
+             duration=dict(min_seconds=4, max_seconds=45),
+             reference_limits=dict(images=dict(min=0, max=6), videos=dict(min=0, max=0),
+                                   audios=dict(min=0, max=0)),
+             supported_ratios=['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'],
+             supported_resolutions=['1080p'],
+             modes=dict(text_to_video=True, image_reference=True, video_reference=False),
+             notes='固定 1080p 输出，支持 4–45 秒整数时长，最多 6 张参考图片。不支持参考视频或参考音频。'),
+    ]
+
+
+def kling_docs_catalog():
+    models = {row['model_name']: _record_from_upstream(
+        {'id': row['model_name'], 'supported_endpoint_types': ['openai-video']})
+        for row in kling_docs_rows()}
+    return merge_docs(models, parse_docs(kling_docs_rows()))
+
+
+class DocsDrivenVideoTests(unittest.TestCase):
+    def test_kling_docs_models_use_unified_video_generations_protocol(self):
+        from core.model_catalog import family_for, submission_block_reason
+        from core.model_parameters import generation_fields, model_options
+        from core.model_catalog import DOCS_GENERATIONS_FAMILY
+
+        snapshot = kling_docs_catalog()
+        for name, resolution in (('kling4.5-480', '480p'), ('kling4.5-1080', '1080p')):
+            with self.subTest(model=name):
+                record = snapshot[name]
+                self.assertEqual(record['protocol'], 'video-generations')
+                self.assertTrue(record['protocol_known'])
+                self.assertEqual(family_for(name, snapshot), DOCS_GENERATIONS_FAMILY)
+                self.assertEqual(submission_block_reason(name, snapshot), '')
+                options = model_options(name, snapshot)
+                self.assertTrue(options['protocol_known'])
+                self.assertEqual(options['durations'], tuple(range(4, 46)))
+                self.assertEqual(options['ratios'], ('16:9', '9:16', '1:1', '4:3', '3:4', '21:9'))
+                self.assertEqual(options['resolutions'], (resolution,))
+                self.assertEqual((options['max_images'], options['max_videos'], options['max_audios']), (6, 0, 0))
+                fields = generation_fields(
+                    name, dict(duration=10, aspect_ratio='21:9', resolution=resolution,
+                               generate_audio=True, seed=7, bypass_face_check=True), 2, snapshot)
+                self.assertEqual(fields, dict(duration=10, ratio='21:9', resolution=resolution,
+                                              videos=[], audios=[]))
+                for forbidden in ('bypass_face_check', 'generate_audio', 'seed'):
+                    self.assertNotIn(forbidden, fields)
+                replica = capabilities_for(name, snapshot)
+                self.assertFalse(replica['enabled'])
+                self.assertFalse(replica['visible'])
+                self.assertEqual(replica['reason'], '该模型仅支持参考图，不能用于视频复刻')
+                self.assertEqual(replica['family'], DOCS_GENERATIONS_FAMILY)
+                self.assertEqual(replica['endpoint'], '/video/generations')
+
+    def test_pixverse_protocol_falls_back_to_docs_html_section_when_notes_trimmed(self):
+        from core.model_catalog import family_for, submission_block_reason
+        from core.replica_capabilities import build_payload
+
+        notes = 'PixVerse V7 官方支持 480p、720p、1080p 和 2k。官方参考视频与音频时长规则已同步到 reference_video_rules。'
+        row = dict(model_name='PixVerse-V7', model_type='video',
+                   supported_ratios=['16:9', '9:16', '4:3', '3:4', '1:1', '21:9'],
+                   supported_resolutions=['720p'],
+                   duration=dict(min_seconds=3, max_seconds=60),
+                   reference_limits=dict(images=dict(max=30), videos=dict(max=5), audios=dict(max=5)),
+                   modes=dict(video_reference=True),
+                   reference_video_rules=dict(max_total_reference_seconds=30,
+                                              sum_reference_durations=True,
+                                              notes='每段参考视频和音频为 3–30 秒，参考视频合计最多 30 秒。'),
+                   notes=notes)
+        docs_html = ('<section id="pixverse-v7" class="section">'
+                     '<h2>PixVerse-V7 视频生成</h2>'
+                     '<p>创建任务 POST https://api.kkone.vip/v1/videos ，提交 application/json 。</p>'
+                     '<p>参考素材合计最多 40 个。</p></section>')
+        models = {'PixVerse-V7': _record_from_upstream(
+            {'id': 'PixVerse-V7', 'supported_endpoint_types': ['openai-video']})}
+        parsed = parse_docs([row], docs_html=docs_html)
+        merged = merge_docs(models, parsed)
+        record = merged['PixVerse-V7']
+        self.assertEqual(record['protocol'], 'videos-json')
+        self.assertTrue(record['protocol_known'])
+        self.assertEqual(family_for('PixVerse-V7', merged), 'openai-video-json')
+        self.assertEqual(submission_block_reason('PixVerse-V7', merged), '')
+        self.assertEqual(record['max_total_media'], 40)
+        self.assertEqual(record['max_total_reference_seconds'], 30)
+        self.assertTrue(record['reference_sum_billing'])
+        images = ['https://reference.invalid/product.png']
+        videos = ['https://reference.invalid/reference.mp4']
+        endpoint, payload = build_payload(
+            'PixVerse-V7', '复刻商品镜头', images, videos,
+            dict(duration=8, ratio='9:16', resolution='720p'), merged, video_durations=[8])
+        self.assertEqual(endpoint, '/videos')
+        self.assertEqual(payload['duration'], 8)
+        self.assertEqual(payload['ratio'], '9:16')
+        self.assertEqual(payload['resolution'], '720p')
+        self.assertNotIn('bypass_face_check', payload)
+        self.assertNotIn('generate_audio', payload)
+
+    def test_fetch_docs_live_uses_docs_html_sections_and_utf8(self):
+        from unittest.mock import patch
+        from core.kkone_docs import DOCS_HTML_URL, fetch_docs_live
+
+        class Response:
+            def __init__(self, payload=None, content=b'', encoding='iso-8859-1'):
+                self.payload = payload
+                self.content = content
+                self.encoding = encoding
+
+            @property
+            def text(self):
+                return self.content.decode(self.encoding or 'iso-8859-1')
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self.payload
+
+        row = dict(model_name='PixVerse-V7', model_type='video', notes='无端点说明')
+        html = ('<section id="pixverse-v7"><h2>PixVerse-V7</h2>'
+                '<p>创建任务 POST https://api.kkone.vip/v1/videos</p></section>')
+        page = Response(content=html.encode('utf-8'))
+        with patch('requests.get', side_effect=[Response(payload={'data': [row]}), page]) as get:
+            rows = fetch_docs_live()
+        self.assertEqual(DOCS_HTML_URL, 'https://docs.kkone.vip/docs.html')
+        self.assertEqual(get.call_args_list[1].args[0], 'https://docs.kkone.vip/docs.html')
+        self.assertEqual(page.encoding, 'utf-8')
+        self.assertEqual(rows[0].get('_docs_protocol'), 'videos-json')
+        self.assertNotIn('_docs_protocol', row)
+        parsed = parse_docs(rows)
+        self.assertEqual(parsed[docs_key('PixVerse-V7')]['protocol'], 'videos-json')
+
+        # 含中文模型名的 UTF-8 页面：显式 utf-8 解码后能匹配到章节。
+        chinese_row = dict(model_name='happywan-1080（按条计费）', model_type='video', notes='无端点说明')
+        chinese_html = ('<section id="happywan-request-videos"><p>happywan-1080（按条计费） '
+                        '创建任务 POST https://api.kkone.vip/v1/videos</p></section>')
+        chinese_page = Response(content=chinese_html.encode('utf-8'))
+        with patch('requests.get', side_effect=[Response(payload={'data': [chinese_row]}), chinese_page]):
+            rows = fetch_docs_live()
+        self.assertEqual(chinese_page.encoding, 'utf-8')
+        self.assertEqual(rows[0].get('_docs_protocol'), 'videos-json')
+
+    def test_fetch_docs_live_fails_instead_of_degrading_when_html_breaks(self):
+        from unittest.mock import Mock, patch
+        from core.kkone_docs import fetch_docs_live
+
+        row = dict(model_name='PixVerse-V7', model_type='video', notes='无端点说明')
+
+        def response(payload=None, text=''):
+            mock = Mock()
+            mock.raise_for_status.return_value = None
+            mock.json.return_value = payload
+            mock.text = text
+            return mock
+
+        with patch('requests.get', side_effect=[response({'data': [row]}), RuntimeError('html down')]):
+            with self.assertRaises(RuntimeError):
+                fetch_docs_live()
+        generic = ''.join(f'<section id="{name}"><p>通用说明</p></section>'
+                          for name in ('overview', 'common', 'models', 'media', 'responses', 'errors'))
+        with patch('requests.get', side_effect=[response({'data': [row]}), response(text=generic)]):
+            with self.assertRaisesRegex(ValueError, '模型章节'):
+                fetch_docs_live()
+
+    def test_load_docs_keeps_previous_cache_when_fetch_fails(self):
+        from core.kkone_docs import DOCS_CACHE_NAME, load_docs
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / DOCS_CACHE_NAME
+            original = json.dumps({'fetched_at': 1, 'models': {'pixverse-v7': {'protocol': 'videos-json'}}},
+                                  ensure_ascii=False)
+            path.write_text(original, encoding='utf-8')
+            messages = []
+
+            def failing():
+                raise RuntimeError('html down')
+
+            result = load_docs(directory, failing, lambda message, level='info': messages.append((message, level)))
+            self.assertEqual(result, {'pixverse-v7': {'protocol': 'videos-json'}})
+            self.assertEqual(path.read_text(encoding='utf-8'), original)
+            self.assertTrue(any(level == 'warning' for _, level in messages))
+
+    def test_model_type_fallback_only_for_unknown_family_new_models(self):
+        from core.model_catalog import DOCS_GENERATIONS_FAMILY, family_for
+        known = ('MiniMax-H3', 'video-v2', 'video-v2-fast', 'video-v3', 'video-v3-480p',
+                 'muse（按秒计费）', 'muse（按条计费）', 'vidu-720', 'wan-3-480', 'MAGI2-1080',
+                 'happywan-s-720', 'happywan-720（按条计费）')
+        new_models = ('kling4.5-480', 'kling4.5-1080')
+        rows = [dict(model_name=name, model_type='video',
+                     supported_ratios=['16:9', '9:16', '1:1'], supported_resolutions=['720p'],
+                     duration=dict(min_seconds=4, max_seconds=20),
+                     reference_limits=dict(images=dict(max=9), videos=dict(max=3), audios=dict(max=3)),
+                     modes=dict(video_reference=True), notes='')
+                for name in known + new_models]
+        models = {name: _record_from_upstream(
+            {'id': name, 'supported_endpoint_types': ['openai-video']}) for name in known + new_models}
+        families = {name: family_for(name, models) for name in known}
+        merged = merge_docs(models, parse_docs(rows))
+        for name in known:
+            with self.subTest(model=name):
+                record = merged[name]
+                self.assertNotIn('protocol', record)
+                self.assertNotIn('docs_protocol', record)
+                self.assertEqual(record['family'], families[name])
+        for name in new_models:
+            with self.subTest(model=name):
+                record = merged[name]
+                self.assertEqual(record['protocol'], 'video-generations')
+                self.assertEqual(record['family'], DOCS_GENERATIONS_FAMILY)
+                self.assertTrue(record['protocol_known'])
+        # 已有家族即使 docs 显式声明协议也只留信息，不覆盖 protocol/protocol_known。
+        notes = ('通过 JSON 的 model、prompt、duration、ratio、resolution、images、videos、audios 提交，'
+                 '创建使用 POST /v1/videos。')
+        explicit = [dict(model_name='happywan-s-720', model_type='video',
+                         supported_ratios=['16:9', '9:16', '1:1'], supported_resolutions=['720p'],
+                         duration=dict(min_seconds=4, max_seconds=20),
+                         reference_limits=dict(images=dict(max=9), videos=dict(max=3), audios=dict(max=3)),
+                         modes=dict(video_reference=True), notes=notes)]
+        record = merge_docs({'happywan-s-720': _record_from_upstream(
+            {'id': 'happywan-s-720', 'supported_endpoint_types': ['openai-video']})},
+            parse_docs(explicit))['happywan-s-720']
+        self.assertNotIn('protocol', record)
+        self.assertEqual(record['docs_protocol'], 'videos-json')
+        self.assertEqual(record['family'], 'happywan')
+        self.assertTrue(record['protocol_known'])
+        # 未知模型若没有完整 video 能力证据，不触发 model_type 兜底。
+        unknown_row = dict(model_name='Mystery-Video', model_type='video', notes='')
+        unknown = merge_docs({'Mystery-Video': _record_from_upstream(
+            {'id': 'Mystery-Video', 'supported_endpoint_types': ['openai-video']})},
+            parse_docs([unknown_row]))['Mystery-Video']
+        self.assertNotIn('protocol', unknown)
+        self.assertFalse(unknown['protocol_known'])
+
+    def test_reference_video_rules_and_total_media_limits(self):
+        from core.model_catalog import family_for, submission_block_reason
+        notes = ('图片、视频和音频参考素材合计最多 70 个。\n'
+                 '通过 JSON 的 model、prompt、duration、ratio、resolution、images、videos、audios 提交，'
+                 '创建使用 POST /v1/videos，查询使用 GET /v1/videos/{task_id}。')
+        rows = [
+            dict(model_name='happywan-s-720', model_type='video',
+                 supported_ratios=['16:9', '9:16', '1:1', '4:3', '3:4'],
+                 supported_resolutions=['720p'], duration=dict(min_seconds=4, max_seconds=45),
+                 reference_limits=dict(images=dict(max=50), videos=dict(max=10), audios=dict(max=10)),
+                 modes=dict(video_reference=True),
+                 reference_video_rules=dict(max_total_reference_seconds=None,
+                                            sum_reference_durations=True,
+                                            notes='上游按所有参考视频时长之和额外计费。每段参考视频时长不得超过本次输出时长。'),
+                 notes=notes),
+            dict(model_name='PixVerse-V7', model_type='video',
+                 supported_ratios=['16:9', '9:16', '4:3', '3:4', '1:1', '21:9'],
+                 supported_resolutions=['720p'], duration=dict(min_seconds=3, max_seconds=60),
+                 reference_limits=dict(images=dict(max=30), videos=dict(max=5), audios=dict(max=5)),
+                 modes=dict(video_reference=True),
+                 reference_video_rules=dict(max_total_reference_seconds=30,
+                                            sum_reference_durations=True,
+                                            notes='参考视频合计最多 30 秒。'),
+                 notes=('参考素材合计最多 40 个。通过 JSON 的 model、prompt、duration、ratio、'
+                        'resolution、images、videos、audios 提交，创建使用 POST /v1/videos。')),
+        ]
+        parsed = parse_docs(rows)
+        hw = parsed[docs_key('happywan-s-720')]
+        self.assertTrue(hw['reference_sum_billing'])
+        self.assertTrue(hw['reference_video_within_output'])
+        self.assertEqual(hw['max_total_media'], 70)
+        pix = parsed[docs_key('PixVerse-V7')]
+        self.assertEqual(pix['max_total_reference_seconds'], 30)
+        self.assertTrue(pix['reference_sum_billing'])
+        self.assertEqual(pix['max_total_media'], 40)
+        self.assertNotIn('reference_video_within_output', pix)
+        models = {row['model_name']: _record_from_upstream(
+            {'id': row['model_name'], 'supported_endpoint_types': ['openai-video']}) for row in rows}
+        merged = merge_docs(models, parsed)
+        caps = capabilities_for('happywan-s-720', merged)
+        self.assertTrue(caps['reference_sum_billing'])
+        self.assertTrue(caps['reference_video_within_output'])
+        self.assertEqual(caps['max_total_media'], 70)
+        self.assertIsNone(caps['max_total_reference_seconds'])
+        pix_caps = capabilities_for('PixVerse-V7', merged)
+        self.assertTrue(pix_caps['reference_sum_billing'])
+        self.assertEqual(pix_caps['max_total_reference_seconds'], 30)
+        self.assertEqual(pix_caps['max_total_media'], 40)
+        self.assertFalse(pix_caps['reference_video_within_output'])
+        images = ['https://reference.invalid/product.png']
+        videos = ['https://reference.invalid/reference.mp4']
+        # 每段参考视频不能超过输出时长：happywan-s-720 阻止，拿不到时长时跳过。
+        with self.assertRaisesRegex(ValueError, '每段参考视频时长不能超过本次输出时长'):
+            build_payload('happywan-s-720', '复刻商品镜头', images, videos,
+                          dict(duration=5, ratio='9:16', resolution='720p'), merged,
+                          video_durations=[8])
+        endpoint, payload = build_payload(
+            'happywan-s-720', '复刻商品镜头', images, videos,
+            dict(duration=8, ratio='9:16', resolution='720p'), merged, video_durations=[8])
+        self.assertEqual(endpoint, '/videos')
+        self.assertEqual(payload['duration'], 8)
+        # 规则未要求每段≤输出时长的模型不因参考视频较长而阻塞（合计 30 秒内）。
+        endpoint, _ = build_payload(
+            'PixVerse-V7', '复刻商品镜头', images, videos,
+            dict(duration=5, ratio='9:16', resolution='720p'), merged, video_durations=[30])
+        self.assertEqual(endpoint, '/videos')
+        # max_total_reference_seconds：合计超过 30 秒拒绝，30 秒通过，多段求和。
+        with self.assertRaisesRegex(ValueError, '参考视频合计时长不能超过 30 秒（当前 30.1 秒）'):
+            build_payload('PixVerse-V7', '复刻商品镜头', images, videos,
+                          dict(duration=8, ratio='9:16', resolution='720p'), merged,
+                          video_durations=[30.1])
+        # 条数与参考视频数量不一致按「无法读取时长」拒绝（fail-closed）。
+        with self.assertRaisesRegex(ValueError, '无法读取参考视频时长，未能校验时长限制'):
+            build_payload('PixVerse-V7', '复刻商品镜头', images, videos,
+                          dict(duration=8, ratio='9:16', resolution='720p'), merged,
+                          video_durations=[20, 15])
+        # 多段参考视频（video_count=2）按合计时长求和。
+        from core.replica_capabilities import _check_reference_video_durations
+        with self.assertRaisesRegex(ValueError, '参考视频合计时长不能超过 30 秒（当前 35 秒）'):
+            _check_reference_video_durations('PixVerse-V7', pix_caps, 8, [20, 15], video_count=2)
+        # max_total_reference_seconds 为 None 的模型不因合计时长拦阻（仍校验单段≤输出）。
+        endpoint, _ = build_payload(
+            'happywan-s-720', '复刻商品镜头', images, videos,
+            dict(duration=45, ratio='9:16', resolution='720p'), merged, video_durations=[20])
+        self.assertEqual(endpoint, '/videos')
+        pix_project = dict(model='PixVerse-V7', prompt='复刻商品镜头', duration=8, ratio='9:16',
+                           resolution='720p', reference_video_path='local-reference.mp4',
+                           product_images=['local-product.png'])
+        self.assertTrue(validate_project(pix_project, merged, check_files=False, video_durations=[30])['enabled'])
+        with self.assertRaisesRegex(ValueError, '参考视频合计时长不能超过 30 秒（当前 60 秒）'):
+            validate_project(pix_project, merged, check_files=False, video_durations=[60])
+        # 合计素材上限越界报中文错误。
+        tight = deepcopy(merged)
+        tight['happywan-s-720']['max_total_media'] = 2
+        with self.assertRaisesRegex(ValueError, '参考素材.*合计最多 2 个，当前为 3 个'):
+            build_payload('happywan-s-720', '复刻商品镜头', images, videos,
+                          dict(duration=5, ratio='9:16', resolution='720p'), tight,
+                          audio_urls=['https://reference.invalid/a.wav'], video_durations=[5])
+        # validate_project 同样校验时长与合计上限。
+        project = dict(model='happywan-s-720', prompt='复刻商品镜头', duration=5, ratio='9:16',
+                       resolution='720p', reference_video_path='local-reference.mp4',
+                       product_images=['local-product.png'])
+        with self.assertRaisesRegex(ValueError, '每段参考视频时长不能超过本次输出时长'):
+            validate_project(project, merged, check_files=False, video_durations=[8])
+        caps = validate_project(project, merged, check_files=False, video_durations=[5])
+        self.assertTrue(caps['enabled'])
+        tight_project = dict(project, product_images=['a.png', 'b.png'])
+        tight['happywan-s-720']['max_total_media'] = 2
+        with self.assertRaisesRegex(ValueError, '参考素材.*合计最多 2 个，当前为 3 个'):
+            validate_project(tight_project, tight, check_files=False)
+        # 声明了时长规则却读不到时长：不得静默放行（fail-closed）。
+        from unittest.mock import patch
+        with patch('core.replica_director.probe_duration', return_value=0.0):
+            with self.assertRaisesRegex(ValueError, '无法读取参考视频时长，未能校验时长限制'):
+                validate_project(project, merged, check_files=True)
+        with patch('core.replica_director.probe_duration', return_value=8.0):
+            with self.assertRaisesRegex(ValueError, '每段参考视频时长不能超过本次输出时长'):
+                validate_project(dict(project, duration=5), merged, check_files=True)
+        # 英文界面下错误文案走 tr 映射。
+        from core.i18n import set_language
+        try:
+            set_language('en-US')
+            with self.assertRaisesRegex(ValueError, 'Total reference video duration must not exceed 30s'):
+                build_payload('PixVerse-V7', '复刻商品镜头', images, videos,
+                              dict(duration=8, ratio='9:16', resolution='720p'), merged,
+                              video_durations=[60])
+            with self.assertRaisesRegex(ValueError, 'reference media .* limited to 2; currently 3'):
+                build_payload('happywan-s-720', '复刻商品镜头', images, videos,
+                              dict(duration=5, ratio='9:16', resolution='720p'), tight,
+                              audio_urls=['https://reference.invalid/a.wav'], video_durations=[5])
+        finally:
+            set_language('zh-CN')
+
+    def test_duration_parameter_boundaries_fail_closed_for_rule_models(self):
+        from core.i18n import set_language
+        from unittest.mock import patch
+        snapshot = happywan_catalog()
+        snapshot.update(docs_json_catalog())
+        images = ['https://reference.invalid/product.png']
+        videos = ['https://reference.invalid/reference.mp4']
+        params = dict(duration=8, ratio='9:16', resolution='720p')
+        invalid = (None, [], [0], ['bad'], [float('nan')], [-5], [float('inf')],
+                   [8, 8], [True])
+        for model in ('happywan-s-720', 'PixVerse-V7'):
+            for value in invalid:
+                with self.subTest(model=model, value=value):
+                    with self.assertRaisesRegex(ValueError, '无法读取参考视频时长，未能校验时长限制'):
+                        build_payload(model, '复刻商品镜头', images, videos, params, snapshot,
+                                      video_durations=value)
+        # 合法正数通过。
+        for model in ('happywan-s-720', 'PixVerse-V7'):
+            endpoint, _ = build_payload(model, '复刻商品镜头', images, videos, params, snapshot,
+                                        video_durations=[8])
+            self.assertEqual(endpoint, '/videos')
+        # 未声明规则的模型保持原行为：不传时长也能生成请求体。
+        endpoint, _ = build_payload('video-v3', '复刻商品镜头', images, videos,
+                                    dict(duration=5, ratio='16:9', resolution='720p'),
+                                    directory('video-v3'))
+        self.assertEqual(endpoint, '/video/generations')
+        # validate_project：[] 视为未提供，check_files=True 重新探测；check_files=False 拒绝。
+        from PyQt5.QtGui import QImage
+        import imageio_ffmpeg
+        with tempfile.TemporaryDirectory() as directory_path:
+            video_path = Path(directory_path) / 'reference.mp4'
+            writer = imageio_ffmpeg.write_frames(
+                str(video_path), (64, 64), fps=5, codec='libx264',
+                pix_fmt_in='rgb24', pix_fmt_out='yuv420p', macro_block_size=1)
+            writer.send(None)
+            frame = bytes([0, 0, 0]) * (64 * 64)
+            for _ in range(10):
+                writer.send(frame)
+            writer.close()
+            image_path = Path(directory_path) / 'product.png'
+            image = QImage(32, 32, QImage.Format_RGB32)
+            image.fill(0xFFFFFFFF)
+            self.assertTrue(image.save(str(image_path)))
+            project = dict(model='happywan-s-720', prompt='复刻商品镜头', duration=8, ratio='9:16',
+                           resolution='720p', reference_video_path=str(video_path),
+                           product_images=[str(image_path)])
+            with patch('core.replica_director.probe_duration', return_value=8.0) as probe:
+                caps = validate_project(project, snapshot, check_files=True, video_durations=[])
+            self.assertTrue(caps['enabled'])
+            self.assertEqual(probe.call_count, 1)
+            with self.assertRaisesRegex(ValueError, '无法读取参考视频时长，未能校验时长限制'):
+                validate_project(project, snapshot, check_files=False, video_durations=[])
+            with self.assertRaisesRegex(ValueError, '无法读取参考视频时长，未能校验时长限制'):
+                validate_project(project, snapshot, check_files=False, video_durations=None)
+        # 英文界面下探测失败文案同步翻译。
+        try:
+            set_language('en-US')
+            with self.assertRaisesRegex(ValueError, 'Unable to read the reference video duration'):
+                build_payload('happywan-s-720', '复刻商品镜头', images, videos, params, snapshot,
+                              video_durations=[0])
+        finally:
+            set_language('zh-CN')
+
+    def test_duration_probe_works_without_system_ffprobe_or_ffmpeg(self):
+        from unittest.mock import patch
+        import imageio_ffmpeg
+        from core.replica_director import probe_duration
+        with tempfile.TemporaryDirectory() as directory_path:
+            path = Path(directory_path) / 'reference.mp4'
+            writer = imageio_ffmpeg.write_frames(
+                str(path), (64, 64), fps=5, codec='libx264',
+                pix_fmt_in='rgb24', pix_fmt_out='yuv420p', macro_block_size=1)
+            writer.send(None)
+            frame = bytes([0, 0, 0]) * (64 * 64)
+            for _ in range(10):
+                writer.send(frame)
+            writer.close()
+            # 屏蔽 PATH 中的 ffprobe/ffmpeg：仍应通过 imageio_ffmpeg 自带 ffmpeg 读出时长。
+            with patch('core.replica_director.shutil.which', return_value=None):
+                self.assertGreater(probe_duration(str(path)), 0.0)
+                for model, resolution in (('happywan-s-720', '720p'), ('PixVerse-V7', '720p')):
+                    snapshot = happywan_catalog()
+                    snapshot.update(docs_json_catalog())
+                    image_path = Path(directory_path) / 'product.png'
+                    from PyQt5.QtGui import QImage
+                    image = QImage(32, 32, QImage.Format_RGB32)
+                    image.fill(0xFFFFFFFF)
+                    self.assertTrue(image.save(str(image_path)))
+                    project = dict(model=model, prompt='复刻商品镜头', duration=8, ratio='9:16',
+                                   resolution=resolution, reference_video_path=str(path),
+                                   product_images=[str(image_path)])
+                    caps = validate_project(project, snapshot, check_files=True)
+                    self.assertTrue(caps['enabled'], caps['reason'])
+
+    def test_imageio_ffmpeg_is_pinned_and_collected_by_packaging(self):
+        root = Path(__file__).resolve().parent.parent
+        requirements = (root / 'requirements.txt').read_text(encoding='utf-8')
+        self.assertRegex(requirements, r'(?m)^imageio-ffmpeg==\d+\.\d+\.\d+$')
+        for name in ('packaging/build_release.py', 'packaging/build_macos.py'):
+            text = (root / name).read_text(encoding='utf-8')
+            self.assertIn("'--collect-all', 'imageio_ffmpeg'", text, name)
+
+    def test_duration_failure_message_distinguishes_missing_probe_component(self):
+        from unittest.mock import patch
+        from core.replica_director import duration_failure_message
+        snapshot = happywan_catalog()
+        project = dict(model='happywan-s-720', prompt='复刻商品镜头', duration=8, ratio='9:16',
+                       resolution='720p', reference_video_path='local-reference.mp4',
+                       product_images=['local-product.png'])
+        with patch('core.replica_director._ffprobe_binary', return_value=None), \
+                patch('core.replica_director._ffmpeg_binary', return_value=None), \
+                patch('core.replica_director.probe_duration', return_value=0.0):
+            self.assertIn('缺少视频时长检测组件', duration_failure_message())
+            self.assertIn('ffmpeg/ffprobe', duration_failure_message())
+            with self.assertRaisesRegex(ValueError, '本机缺少视频时长检测组件'):
+                validate_project(project, snapshot, check_files=True)
 
 
 if __name__ == '__main__':

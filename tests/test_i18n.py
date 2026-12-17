@@ -266,6 +266,25 @@ class LanguageBusTests(unittest.TestCase):
         # 未收录的文本原样返回，不得损坏用户数据。
         self.assertEqual(i18n.translate_text('C:\\Users\\demo\\a.mp4'), 'C:\\Users\\demo\\a.mp4')
 
+    def test_translate_text_keeps_english_templates_idempotent_in_english_mode(self):
+        i18n.set_language('English')
+        for english in (
+            'Total reference video duration must not exceed 30s (currently 60s).',
+            'happywan-s-720: each reference video must not exceed the output duration (5s); '
+            'current reference is 10s.',
+            'Operation failed. Check the references and connection, then try again.',
+        ):
+            self.assertEqual(i18n.translate_text(english), english)
+        # 中文模板在英文模式下正向翻成英文，而不是原样保留。
+        self.assertEqual(
+            i18n.translate_text('参考视频合计时长不能超过 30 秒（当前 45 秒）'),
+            'Total reference video duration must not exceed 30s (currently 45s).')
+        # 中文模式下英文模板仍回译中文。
+        i18n.set_language('简体中文')
+        self.assertEqual(
+            i18n.translate_text('Total reference video duration must not exceed 30s (currently 45s).'),
+            '参考视频合计时长不能超过 30 秒（当前 45 秒）')
+
 
 class StartupLanguageTests(unittest.TestCase):
     """启动时语言必须先于界面构建生效：否则英文模式重启后部分界面仍显示中文。"""

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import re
 import shutil
@@ -17,7 +18,8 @@ from .line_routing import resolve_line
 from .media_transcode import (MAX_REFERENCE_BYTES, TranscodeCancelled, cleanup_transcoded_video,
                                compress_reference_video, ffmpeg_binary)
 from .replica_capabilities import build_payload, capabilities_for, validate_project
-from .replica_director import compile_prompt, plan_shots, probe_duration, submission_fingerprint
+from .replica_director import (compile_prompt, duration_failure_text, plan_shots, probe_duration,
+                               submission_fingerprint)
 from .replica_prompt import compose_prompt
 from .replica_shot_flags import infer_shot_flags
 from .replica_strategy import decide_shot_strategy
@@ -30,6 +32,27 @@ class ReplicaError(RuntimeError):
     def __init__(self, message):
         super().__init__(message)
         self.message = message
+
+
+def _duration_rules(caps):
+    limit = caps.get('max_total_reference_seconds')
+    total_limit = False
+    if type(limit) in (int, float) and not isinstance(limit, bool):
+        try:
+            total_limit = math.isfinite(limit) and limit > 0
+        except (OverflowError, ValueError):
+            total_limit = False
+    return bool(caps.get('reference_video_within_output') or total_limit)
+
+
+def _reference_durations(path, required):
+    """Probe the final temporary reference video; fail closed when required."""
+    value = probe_duration(path)
+    if value and value > 0:
+        return [value]
+    if required:
+        raise ReplicaError(duration_failure_text())
+    return None
 
 
 def _final_video_has_audio(path):
@@ -236,6 +259,7 @@ class ReplicaService:
             except ValueError as error:
                 raise ReplicaError(str(error)) from None
             self._check(check_cancel)
+            caps = capabilities_for(project['model'], self.catalog)
             video = self.repository.copy_media(project_id, project['reference_video_path'], 'video')
             images = [self.repository.copy_media(project_id, path, 'image') for path in project['product_images']]
             self._update(project_id, on_progress, _claim_token=token, reference_video_path=video, product_images=images)
@@ -253,6 +277,9 @@ class ReplicaService:
                 except (ValueError, RuntimeError) as error:
                     raise ReplicaError(str(error)) from None
                 upload_video = compressed
+            # 最终临时文件（含压缩产物）再次探测：声明了时长规则的模型读不到时长时
+            # 与预检同策略拒绝，不静默放行。
+            video_durations = _reference_durations(upload_video, True) if _duration_rules(caps) else None
             video_url = uploader.upload_file(upload_video, kind='videos')
             self._update(project_id, on_progress, _claim_token=token, last_progress=5, error='正在上传商品图')
             image_urls = []
@@ -268,7 +295,8 @@ class ReplicaService:
                                     skill_text=skill_text)
             params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
                           resolution=project['resolution'], generate_audio=False)
-            endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
+            endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog,
+                                              video_durations=video_durations)
             client = self._client()
             self._check(check_cancel)
             if not self.repository.begin_creation(project_id, token):
@@ -328,6 +356,7 @@ class ReplicaService:
         uploader, client, compressed = None, None, None
         try:
             self._check(check_cancel)
+            caps = capabilities_for(project['model'], self.catalog)
             video = self.repository.copy_media(project_id, project['reference_video_path'], 'video')
             images = [self.repository.copy_media(project_id, path, 'image') for path in project['product_images']]
             project = self._update(project_id, on_progress, reference_video_path=video, product_images=images)
@@ -358,6 +387,7 @@ class ReplicaService:
                     raise ReplicaError(str(error)) from None
                 upload_video = compressed
             self._check(check_cancel)
+            video_durations = _reference_durations(upload_video, True) if _duration_rules(caps) else None
             video_url = uploader.upload_file(upload_video, kind='videos')
             image_urls = []
             for path in images:
@@ -367,7 +397,6 @@ class ReplicaService:
                     raise ReplicaError('商品图上传失败，请重新选择素材后重试')
                 image_urls.append(url)
             client = self._client()
-            caps = capabilities_for(project['model'], self.catalog)
             supports_video_ref = caps.get('max_videos', 0) > 0
             shot_rows = self.repository.list_shots(project_id)
             for idx, shot in enumerate(shot_rows):
@@ -401,7 +430,8 @@ class ReplicaService:
                                                 shot_count=len(shot_rows), skill_text=skill_text)
                         params = dict(duration=project['duration'], aspect_ratio=project['ratio'],
                                       resolution=project['resolution'], generate_audio=False)
-                        endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params, self.catalog)
+                        endpoint, payload = build_payload(project['model'], prompt, image_urls, [video_url], params,
+                                                          self.catalog, video_durations=video_durations)
                         receipt = submission_fingerprint(project_id, project['model'], prompt, image_urls, video_url,
                                                          shot_index=shot['shot_index'])
                         task_id = client.create_replica(endpoint, payload, idempotency_key=receipt)

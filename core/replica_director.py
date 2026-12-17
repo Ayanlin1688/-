@@ -15,6 +15,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .i18n import tr
 from .replica_prompt import validate_prompt
 from .video_prompt_limits import prompt_limit_for
 
@@ -58,6 +59,33 @@ def _ffmpeg_binary():
     except (ImportError, OSError, RuntimeError):
         pass
     return shutil.which('ffmpeg')
+
+
+DURATION_UNREADABLE_CODE = 'DURATION_UNREADABLE'
+DURATION_PROBE_MISSING_CODE = 'DURATION_PROBE_MISSING'
+DURATION_UNREADABLE = '无法读取参考视频时长，未能校验时长限制，请更换参考视频后重试'
+DURATION_PROBE_MISSING = '本机缺少视频时长检测组件（ffmpeg/ffprobe），请安装后重试或更换参考视频'
+
+
+def duration_probe_available():
+    """True when ffprobe or ffmpeg (bundled imageio-ffmpeg or PATH) is usable."""
+    return bool(_ffprobe_binary() or _ffmpeg_binary())
+
+
+def duration_failure():
+    """Return ``(code, localized_message)`` for an unreadable reference duration."""
+    if not duration_probe_available():
+        return DURATION_PROBE_MISSING_CODE, tr(DURATION_PROBE_MISSING)
+    return DURATION_UNREADABLE_CODE, tr(DURATION_UNREADABLE)
+
+
+def duration_failure_message():
+    return duration_failure()[1]
+
+
+def duration_failure_text():
+    code, message = duration_failure()
+    return f'{code}: {message}'
 
 
 def probe_duration(path):

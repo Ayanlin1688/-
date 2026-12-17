@@ -504,8 +504,9 @@ def _lighten(hex_color, amount):
 def _clamp_lift(accent, accent2, lift, foreground, target=4.5):
     """把渐变明度位移夹到 foreground 对两端底色都 ≥target 的范围（朝 0 收缩）。"""
     fg = materials._parse_accent(foreground)
-    step = 1 if lift > 0 else -1
-    current = lift
+    # 归一成整数，避免非整数 lift（如 2.5）让 current -= step 永远到不了 0。
+    current = int(round(lift))
+    step = 1 if current > 0 else -1
     while current != 0:
         start, end = _lighten(accent, current), _lighten(accent2, current)
         contrast = min(materials.contrast_ratio(fg, materials._parse_accent(start)),

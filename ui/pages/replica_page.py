@@ -21,8 +21,9 @@ from PyQt5.QtWidgets import (
 from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, LineEdit, PrimaryPushButton, PushButton, ToolButton
 
 from core.http_client import Cancelled
-from core.i18n import register_retranslate, tr
+from core.i18n import is_known_message, register_retranslate, translate_text, tr
 from core.replica_capabilities import capabilities_for, replica_model_records, replica_models, validate_project
+from core.replica_director import duration_failure_message, probe_duration
 from core.replica_errors import message_for, normalize
 from core.replica_repository import ReplicaRepository
 from core.replica_submission import ReplicaService
@@ -78,7 +79,9 @@ def _safe_error(error):
     if re.search(r'https?://|sk-[A-Za-z0-9]|Bearer\s', message, re.I):
         return tr('操作失败，请检查素材与连接后重试')
     if re.search(r'[\u4e00-\u9fff]', message):
-        return message[:240]
+        return translate_text(message[:240])
+    if is_known_message(message):
+        return translate_text(message)[:240]
     return tr('操作失败，请检查素材与连接后重试')
 
 
@@ -730,7 +733,7 @@ class ReplicaPage(QWidget):
                       self.editor_banner_title, self.editor_banner_subtitle,
                       self.replica_goal_hint, self.video_hint, self.material_footer_hint,
                       self.prompt_count_label, self.prompt_limit_hint, self.model_hint,
-                      self.generate_hint, self.status_label, self.error_label,
+                      self.reference_billing_hint, self.generate_hint, self.status_label, self.error_label,
                       self.task_id_label, self.result_hint):
             limit_body_text(label)
 
@@ -1189,6 +1192,7 @@ class ReplicaPage(QWidget):
         self.ratio_combo = self._parameter_combo('画幅', parameters)
         self.duration_combo = self._parameter_combo('时长', parameters)
         self.resolution_combo = self._parameter_combo('分辨率', parameters)
+        self.duration_combo.currentIndexChanged.connect(self._duration_changed)
         self.generation_action = GlassActionBar(self.parameters_card)
         self.generation_action.setMinimumWidth(0)
         self.generation_action.setFixedHeight(self._parameter_host_height())
@@ -1204,6 +1208,11 @@ class ReplicaPage(QWidget):
         self.model_hint = QLabel(self.prompt_card)
         self.model_hint.setWordWrap(True)
         prompt.addWidget(self.model_hint)
+        self.reference_billing_hint = QLabel(tr('参考视频时长按秒额外计费'), self.prompt_card)
+        self.reference_billing_hint.setObjectName('replicaReferenceBillingHint')
+        self.reference_billing_hint.setWordWrap(True)
+        self.reference_billing_hint.hide()
+        prompt.addWidget(self.reference_billing_hint)
         self.generate_hint = QLabel(self.prompt_card)
         self.generate_hint.setObjectName('replicaGenerateHint')
         self.generate_hint.setWordWrap(True)
@@ -1436,6 +1445,8 @@ class ReplicaPage(QWidget):
             self.model_hint.setText(tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
         else:
             self.model_hint.setText(tr('请先选择复刻模型'))
+        self.reference_billing_hint.setText(tr('参考视频时长按秒额外计费'))
+        self.reference_billing_hint.setVisible(bool(model and caps.get('reference_sum_billing')))
         self._prompt_changed()
         self._update_editable()
         self._update_workflow_model_badge()
@@ -1895,6 +1906,31 @@ class ReplicaPage(QWidget):
         project = self.repository.get(self.current_project_id) or {}
         return not project.get('task_id') and project.get('status', 'draft') in {'draft', 'failed'} and self.current_project_id not in self._workers
 
+    def _duration_changed(self, *_):
+        self._update_editable()
+
+    def _reference_video_duration(self, path):
+        """缓存参考视频时长探测结果；返回 0 表示无法读取（调用方按规则阻断）。"""
+        if not path:
+            return 0.0
+        try:
+            stat = os.stat(path)
+            key = (str(path), stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            return 0.0
+        cache = getattr(self, '_reference_duration_cache', None)
+        if cache is None:
+            cache = self._reference_duration_cache = {}
+        if key in cache:
+            return cache[key]
+        try:
+            value = float(probe_duration(path) or 0)
+        except Exception:
+            value = 0.0
+        if value > 0:
+            cache[key] = value
+        return value
+
     def _update_editable(self):
         if not hasattr(self, 'generate_button'):
             return
@@ -1926,6 +1962,33 @@ class ReplicaPage(QWidget):
                 reason = tr('请填写复刻要求')
             elif limit and count > limit:
                 reason = tr('复刻要求超过 {limit} 字上限，请缩短').format(limit=limit)
+            if not reason:
+                total_limit = caps.get('max_total_media')
+                total_media = len(self.product_images) + (1 if has_video else 0)
+                if type(total_limit) is int and total_limit > 0 and total_media > total_limit:
+                    reason = tr('参考素材（图片+视频+音频）合计最多 {limit} 个，当前为 {total} 个').format(
+                        limit=total_limit, total=total_media)
+                elif has_video and (caps.get('reference_video_within_output')
+                                    or caps.get('max_total_reference_seconds')):
+                    seconds = self._reference_video_duration(self.reference_video_path)
+                    if seconds <= 0:
+                        # 声明了时长规则却读不到时长：不静默放行，并区分
+                        # 「本机缺少探测组件」与「视频本身读不出」。
+                        reason = duration_failure_message()
+                    else:
+                        project = self.repository.get(self.current_project_id) or {}
+                        output = self.duration_combo.currentData()
+                        if type(output) is not int:
+                            output = project.get('duration')
+                        limit = caps.get('max_total_reference_seconds')
+                        if type(limit) in (int, float) and not isinstance(limit, bool) \
+                                and limit > 0 and seconds > limit + 1e-6:
+                            reason = tr('参考视频合计时长不能超过 {limit} 秒（当前 {total} 秒）').format(
+                                limit=f'{limit:g}', total=f'{seconds:g}')
+                        elif caps.get('reference_video_within_output') and type(output) is int \
+                                and output > 0 and seconds > output + 1e-6:
+                            reason = tr('每段参考视频时长不能超过本次输出时长（{duration} 秒），当前参考视频为 {seconds:g} 秒').format(
+                                duration=output, seconds=seconds)
         self.generate_button.setEnabled(editable and not reason)
         self.generate_button.setToolTip(reason)
         self.generate_hint.setText(reason)

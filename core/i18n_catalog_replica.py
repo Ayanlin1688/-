@@ -45,6 +45,34 @@ ZH_EN = {
         'Results are saved automatically in the project folder. Open the file or copy its link.',
     '模型与参数': 'Model and parameters',
     '仅显示支持视频参考的可用模型。': 'Available models with video reference support are shown.',
+    '参考视频时长按秒额外计费':
+        'Additional charges apply per second based on total reference video duration.',
+    '提交结果待确认，请保留项目并核对任务':
+        'Submission is awaiting confirmation. Keep the project and check the task.',
+    '任务状态暂未确认，已保留任务编号，将继续查询':
+        'Task status is not confirmed yet. The task ID is preserved and will keep being checked.',
+    '提交回执与远端不一致，请人工核对':
+        'The submission receipt does not match the remote record. Check it manually.',
+    '参考素材无法解析，请更换文件': 'The reference media could not be resolved. Choose another file.',
+    '参考画面未通过核对': 'The reference frames did not pass verification.',
+    '成片画面未通过核对，已保留分段':
+        'The output frames did not pass verification. The segments are preserved.',
+    '成片缺少音频，已保留分段': 'The output has no audio. The segments are preserved.',
+    '复刻任务失败，请稍后重试': 'Replica task failed. Try again later.',
+    '参考素材（图片+视频+音频）合计最多 {limit} 个，当前为 {total} 个':
+        'Reference media (images + videos + audios) is limited to {limit}; currently {total}.',
+    '每段参考视频时长不能超过本次输出时长（{duration} 秒），当前参考视频为 {seconds:g} 秒':
+        'Each reference video must not exceed the output duration ({duration}s); current reference is {seconds:g}s.',
+    '{model} 参考素材（图片+视频+音频）合计最多 {limit} 个，当前为 {total} 个':
+        '{model}: reference media (images + videos + audios) is limited to {limit}; currently {total}.',
+    '{model} 每段参考视频时长不能超过本次输出时长（{duration} 秒），当前参考视频为 {seconds} 秒':
+        '{model}: each reference video must not exceed the output duration ({duration}s); current reference is {seconds}s.',
+    '参考视频合计时长不能超过 {limit} 秒（当前 {total} 秒）':
+        'Total reference video duration must not exceed {limit}s (currently {total}s).',
+    '无法读取参考视频时长，未能校验时长限制，请更换参考视频后重试':
+        'Unable to read the reference video duration, so the duration limit could not be checked. Choose another reference video and try again.',
+    '本机缺少视频时长检测组件（ffmpeg/ffprobe），请安装后重试或更换参考视频':
+        'Video duration detection is unavailable because ffmpeg/ffprobe is missing. Install it and try again, or choose another reference video.',
     '暂无支持视频参考的可用模型，请先到设置同步模型目录。':
         'No video reference models are available. Sync the model catalog in Settings.',
     '该模型暂不可提交，请同步模型目录。': 'This model cannot be submitted. Sync the model catalog.',

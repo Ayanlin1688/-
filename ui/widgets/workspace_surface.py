@@ -20,6 +20,8 @@ GREEN = '#22c55e'
 RED = '#ef4444'
 YELLOW = '#f59e0b'
 MUTED = '#9ca3af'
+# 工作台按钮禁用态填充 token（浅色 ink 4% / 深色 white 3%），实现与测试共用。
+DISABLED_BG = {'light': 'rgba(15,26,52,0.04)', 'dark': 'rgba(255,255,255,0.03)'}
 
 
 def label(text='', size=12, color=MUTED, bold=False, mono=False):
@@ -57,9 +59,27 @@ def _apply_button_style(button, primary=False):
     # C2c：主按钮是 accent 填充（#2563EB），正文必须反白；沿用 ink #16233B 只有
     # 3.04，两个「开始生成 / 选择目录」实例都是这么被压暗的。
     text_color = th.get('on_accent', '#FFFFFF') if primary else ('#16233B' if light else '#f5f5f5')
-    disabled_color = 'rgba(15,26,52,0.35)' if light else 'rgba(255,255,255,0.42)'
-    disabled_bg = 'rgba(15,26,52,0.04)' if light else 'rgba(255,255,255,0.03)'
+    # 主按钮禁用态文字对齐全局 primary 禁用档（浅色 ink 0.65 / 深色 white 0.52），
+    # 非主按钮保持原样。
+    disabled_color = (materials.control_skin_color('primary', 'disabled_text', th)
+                      if primary else ('rgba(15,26,52,0.35)' if light else 'rgba(255,255,255,0.42)'))
+    disabled_bg = DISABLED_BG['light' if light else 'dark']
     disabled_border = 'rgba(15,26,52,0.08)' if light else 'rgba(255,255,255,0.06)'
+    # PrimaryPushButton 的禁用态图标不读 QSS color：qfluentwidgets 禁用态绘制图标时
+    # 会强制 setOpacity(0.9 浅 / 0.786 深)，与禁用文字 alpha 不一致。调用共用
+    # materials.disabled_icon_tint() 按图标透明度对图标 RGB 做预补偿，使图标最终
+    # 合成色与禁用文字一致。合成底以 bg1 近似（bg2 与 bg1 亮度接近，偏差 ≤4/255）。
+    if primary:
+        base = QColor(th['bg1'])
+        fill_color = materials._parse_css_color(disabled_bg)
+        if fill_color is not None:
+            alpha = fill_color.alphaF()
+            base = QColor(
+                round(fill_color.red() * alpha + base.red() * (1 - alpha)),
+                round(fill_color.green() * alpha + base.green() * (1 - alpha)),
+                round(fill_color.blue() * alpha + base.blue() * (1 - alpha)))
+        button._icon_disabled_tint_color = materials.disabled_icon_tint(
+            base, disabled_color, 0.9 if light else 0.786)
     button.setStyleSheet(f'''
         QPushButton, QToolButton {{background:{fill}; color:{text_color}; border:1px solid {border};
             border-radius:8px; padding:{padding}; font-size:13px;}}

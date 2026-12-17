@@ -1,5 +1,6 @@
 """Offline UI coverage for native replica project operations."""
 import os
+import re
 import tempfile
 import threading
 import time
@@ -847,6 +848,142 @@ class ReplicaPageTests(unittest.TestCase):
         self.page.save_project()
         self.assertEqual(self.repository.get(wan['id'])['model'], 'wan-3.0')
         self.assertEqual(self.page.model_hint.text(), '该模型已不再支持，请重新选择模型')
+
+    def test_reference_billing_hint_follows_documented_model_rule(self):
+        from tests.test_replica_capabilities import docs_json_catalog, happywan_catalog
+        snapshot = {}
+        snapshot.update(docs_json_catalog())
+        snapshot.update(happywan_catalog())
+        self.config.model_catalog_controller.snapshot_for.return_value = snapshot
+        self.page.refresh_catalog()
+        self.page.new_project()
+        self.page.model_combo.setCurrentText('PixVerse-V7')
+        flush_layout(self.app, self.page)
+        self.assertTrue(self.page.reference_billing_hint.isVisible())
+        self.assertIn('参考视频时长按秒额外计费', self.page.reference_billing_hint.text())
+        self.page.model_combo.setCurrentText('happywan-1080（按条计费）')
+        flush_layout(self.app, self.page)
+        self.assertFalse(self.page.reference_billing_hint.isVisible())
+        self.page.model_combo.setCurrentText('happywan-s-720')
+        flush_layout(self.app, self.page)
+        self.assertTrue(self.page.reference_billing_hint.isVisible())
+
+    def test_reference_video_longer_than_output_blocks_submit_with_hint(self):
+        from tests.test_replica_capabilities import happywan_catalog
+        snapshot = happywan_catalog()
+        self.config.model_catalog_controller.snapshot_for.return_value = snapshot
+        self.page.refresh_catalog()
+        self.page.new_project()
+        self.page.model_combo.setCurrentText('happywan-s-720')
+        flush_layout(self.app, self.page)
+        with patch('ui.pages.replica_page.probe_duration', return_value=10.0):
+            self._materials()
+            self.page.prompt_edit.setPlainText('复刻商品镜头')
+            self.page.duration_combo.setCurrentIndex(self.page.duration_combo.findData(5))
+            self.page._update_editable()
+            self.assertFalse(self.page.generate_button.isEnabled())
+            self.assertIn('每段参考视频时长不能超过本次输出时长', self.page.generate_hint.text())
+            self.page.duration_combo.setCurrentIndex(self.page.duration_combo.findData(10))
+            flush_layout(self.app, self.page)
+            self.assertTrue(self.page.generate_button.isEnabled(), self.page.generate_hint.text())
+            self.assertNotIn('每段参考视频时长', self.page.generate_hint.text())
+
+    def test_reference_video_probe_failure_blocks_submit_with_hint(self):
+        from tests.test_replica_capabilities import happywan_catalog
+        snapshot = happywan_catalog()
+        self.config.model_catalog_controller.snapshot_for.return_value = snapshot
+        self.page.refresh_catalog()
+        self.page.new_project()
+        self.page.model_combo.setCurrentText('happywan-s-720')
+        flush_layout(self.app, self.page)
+        with patch('ui.pages.replica_page.probe_duration', return_value=0.0):
+            self._materials()
+            self.page.prompt_edit.setPlainText('复刻商品镜头')
+            self.page.duration_combo.setCurrentIndex(self.page.duration_combo.findData(5))
+            self.page._update_editable()
+            self.assertFalse(self.page.generate_button.isEnabled())
+            self.assertIn('无法读取参考视频时长，未能校验时长限制', self.page.generate_hint.text())
+
+    def test_reference_video_probe_component_missing_blocks_with_install_guidance(self):
+        from tests.test_replica_capabilities import happywan_catalog
+        snapshot = happywan_catalog()
+        self.config.model_catalog_controller.snapshot_for.return_value = snapshot
+        self.page.refresh_catalog()
+        self.page.new_project()
+        self.page.model_combo.setCurrentText('happywan-s-720')
+        flush_layout(self.app, self.page)
+        with patch('ui.pages.replica_page.probe_duration', return_value=0.0), \
+                patch('core.replica_director._ffprobe_binary', return_value=None), \
+                patch('core.replica_director._ffmpeg_binary', return_value=None):
+            self._materials()
+            self.page.prompt_edit.setPlainText('复刻商品镜头')
+            self.page.duration_combo.setCurrentIndex(self.page.duration_combo.findData(5))
+            self.page._update_editable()
+            self.assertFalse(self.page.generate_button.isEnabled())
+            hint = self.page.generate_hint.text()
+            self.assertIn('缺少视频时长检测组件', hint)
+            self.assertIn('ffmpeg/ffprobe', hint)
+            self.assertIn('安装', hint)
+            self.assertEqual(self.page.generate_button.toolTip(), hint)
+
+    def test_duration_error_display_translates_in_english_and_chinese(self):
+        from core.i18n import set_language
+        from ui.pages.replica_page import _safe_error
+        source = ('DURATION_UNREADABLE: 无法读取参考视频时长，未能校验时长限制，'
+                  '请更换参考视频后重试')
+        try:
+            set_language('en-US')
+            english = _safe_error(source)
+            self.assertIn('Unable to read the reference video duration', english)
+            self.assertNotIn('无法读取', english)
+        finally:
+            set_language('zh-CN')
+        self.assertIn('无法读取参考视频时长，未能校验时长限制', _safe_error(source))
+
+    def test_duration_template_errors_stay_english_and_chinese_templates_translate(self):
+        from core.i18n import set_language
+        from ui.pages.replica_page import _safe_error
+        english_errors = (
+            'Total reference video duration must not exceed 30s (currently 60s).',
+            'happywan-s-720: each reference video must not exceed the output duration (5s); '
+            'current reference is 10s.',
+        )
+        try:
+            set_language('en-US')
+            for english in english_errors:
+                displayed = _safe_error(english)
+                self.assertEqual(displayed, english)
+                self.assertIsNone(re.search(r'[\u4e00-\u9fff]', displayed))
+            self.assertEqual(
+                _safe_error('参考视频合计时长不能超过 30 秒（当前 45 秒）'),
+                'Total reference video duration must not exceed 30s (currently 45s).')
+            self.assertEqual(
+                _safe_error('happywan-s-720 每段参考视频时长不能超过本次输出时长（5 秒），'
+                            '当前参考视频为 10 秒'),
+                'happywan-s-720: each reference video must not exceed the output duration (5s); '
+                'current reference is 10s.')
+            set_language('zh-CN')
+            self.assertEqual(
+                _safe_error('Total reference video duration must not exceed 30s (currently 45s).'),
+                '参考视频合计时长不能超过 30 秒（当前 45 秒）')
+        finally:
+            set_language('zh-CN')
+
+    def test_reference_total_duration_limit_blocks_submit_with_hint(self):
+        from tests.test_replica_capabilities import docs_json_catalog
+        snapshot = docs_json_catalog()
+        self.config.model_catalog_controller.snapshot_for.return_value = snapshot
+        self.page.refresh_catalog()
+        self.page.new_project()
+        self.page.model_combo.setCurrentText('PixVerse-V7')
+        flush_layout(self.app, self.page)
+        with patch('ui.pages.replica_page.probe_duration', return_value=45.0):
+            self._materials()
+            self.page.prompt_edit.setPlainText('复刻商品镜头')
+            self.page.duration_combo.setCurrentIndex(self.page.duration_combo.findData(60))
+            self.page._update_editable()
+            self.assertFalse(self.page.generate_button.isEnabled())
+            self.assertIn('参考视频合计时长不能超过 30 秒（当前 45 秒）', self.page.generate_hint.text())
 
 
 class ReplicaNativeMediaTests(unittest.TestCase):
