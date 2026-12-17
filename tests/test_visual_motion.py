@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PyQt5.QtCore import QEvent, Qt, QPoint
+from PyQt5.QtCore import QAbstractAnimation, QEvent, Qt, QPoint
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QWidget
 from qfluentwidgets import TransparentToolButton
@@ -132,13 +132,25 @@ class VisualMotionTests(unittest.TestCase):
         settings.scroll.ensureWidgetVisible(switch); QTest.qWait(230)
         before = switch.isChecked()
         changes = []; switch.checkedChanged.connect(changes.append)
-        old_x = switch.indicator.sliderX
-        QTest.mouseClick(switch.indicator, Qt.LeftButton); QTest.qWait(65)
-        middle_x = switch.indicator.sliderX
-        self.assertGreater(middle_x, 5)
-        self.assertLess(middle_x, 25)
-        self.assertNotEqual(middle_x, old_x)
-        QTest.qWait(200)
+        indicator = switch.indicator
+        old_x = indicator.sliderX
+        final_x = 25.0 if not before else 5.0
+        samples = []
+        indicator.slideAni.valueChanged.connect(samples.append)
+        QTest.mouseClick(indicator, Qt.LeftButton)
+        # 不靠固定 65ms 猜中段：动画启动后立即定位到 40% 时间点取确定中间帧，
+        # 再等 slideAni 真正 Stopped 后断言终态与配置持久化。
+        if indicator.slideAni.state() == QAbstractAnimation.Running:
+            indicator.slideAni.setCurrentTime(max(1, int(indicator.slideAni.duration() * 0.4)))
+        deadline = time.monotonic() + 3
+        while indicator.slideAni.state() != QAbstractAnimation.Stopped and time.monotonic() < deadline:
+            QTest.qWait(5)
+        self.assertEqual(indicator.slideAni.state(), QAbstractAnimation.Stopped)
+        numeric = [float(value) for value in samples if isinstance(value, (int, float))]
+        self.assertTrue(any(min(old_x, final_x) < value < max(old_x, final_x)
+                            for value in numeric), (samples, numeric))
+        self.assertTrue(any(value > 5 and value != old_x for value in numeric), (samples, numeric))
+        self.assertAlmostEqual(indicator.sliderX, final_x, places=3)
         self.assertEqual(changes, [not before])
         self.assertEqual(self.config.config['model_pool']['auto_failover'], not before)
 

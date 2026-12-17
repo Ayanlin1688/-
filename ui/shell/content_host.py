@@ -14,6 +14,7 @@ from PyQt5.QtCore import (
     Qt, QRect, QRectF, QPoint, QSize, QEvent, QTimer, QPropertyAnimation,
     QEasingCurve, pyqtProperty, pyqtSignal,
 )
+from PyQt5 import sip
 from PyQt5.QtGui import QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QSizePolicy, QAbstractButton,
@@ -31,17 +32,37 @@ from .tokens import (
 )
 
 
+def _alive(widget):
+    """QObject 包装器是否仍指向存活的 C++ 对象（延迟回调里防 RuntimeError）。"""
+    if widget is None:
+        return False
+    try:
+        return not sip.isdeleted(widget)
+    except (RuntimeError, ReferenceError, TypeError):
+        return False
+
+
+def _queue_call(owner, callback):
+    """0ms 延迟调用，触发前确认 owner 未被销毁（窗口关闭时的排队回调）。"""
+    QTimer.singleShot(0, lambda: callback() if _alive(owner) else None)
+
+
 def _resolve_index(value, items):
     """把 index / key / widget 统一解析为 ``items`` 中的下标。"""
     if isinstance(value, int) and not isinstance(value, bool):
         return value if 0 <= value < len(items) else -1
     for index, item in enumerate(items):
+        if not _alive(item):
+            continue
         if value is item:
             return index
-        candidates = (
-            getattr(item, '_key', None), item.objectName(), item.text(),
-            item.accessibleName(), item.toolTip(),
-        )
+        try:
+            candidates = (
+                getattr(item, '_key', None), item.objectName(), item.text(),
+                item.accessibleName(), item.toolTip(),
+            )
+        except RuntimeError:
+            continue
         if value in candidates:
             return index
     return -1
@@ -112,14 +133,20 @@ class ShellSegmentedControl(QFrame):
         return self._current
 
     def _sync_indicator(self, animate=True):
+        if not _alive(self) or not _alive(self._indicator):
+            return
         if self._current < 0 or self._current >= len(self._buttons):
             self._indicator.hide()
             return
-        self._indicator.move_to(QRect(self._buttons[self._current].geometry()), animate=animate)
+        button = self._buttons[self._current]
+        if not _alive(button):
+            self._indicator.hide()
+            return
+        self._indicator.move_to(QRect(button.geometry()), animate=animate)
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        QTimer.singleShot(0, lambda: self._sync_indicator(animate=False))
+        _queue_call(self, lambda: self._sync_indicator(animate=False))
 
 
 class ShellFloatingQuickMenu(QFrame):
@@ -204,7 +231,7 @@ class ShellFloatingQuickMenu(QFrame):
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
-        QTimer.singleShot(0, self._animate_open)
+        _queue_call(self, self._animate_open)
 
     def _animate_open(self):
         if not self.isVisible():
@@ -510,7 +537,7 @@ class ShellContentHost(QWidget):
             self.barHeight = 0
             self._action_indicator.hide()
             self.action_bar.hide()
-        QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
+        _queue_call(self, lambda: self._sync_action_indicator(animate=False))
         self._update_fusion_buttons()
         self.updateGeometry()
 
@@ -526,7 +553,7 @@ class ShellContentHost(QWidget):
         if self._action_layout.count() > 0:
             self._apply_bar_height(animate=False)
             self.action_bar.show()
-        QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
+        _queue_call(self, lambda: self._sync_action_indicator(animate=False))
         self._update_fusion_buttons()
 
     def refresh_theme(self):
@@ -564,6 +591,8 @@ class ShellContentHost(QWidget):
         return self._fusion_mask.fusionAmount
 
     def _update_fusion_buttons(self):
+        if not _alive(self) or not _alive(self.action_bar):
+            return
         buttons = []
         if self.quick_main is not None and self.quick_main.isVisible():
             buttons.append(self.quick_main)
@@ -592,7 +621,7 @@ class ShellContentHost(QWidget):
             lambda index: (on_select(index) if callable(on_select) else None,
                            self.set_current_action(index))
         )
-        QTimer.singleShot(0, lambda: control._sync_indicator(animate=False))
+        _queue_call(control, lambda: control._sync_indicator(animate=False))
         self.updateGeometry()
         return control
 
@@ -618,8 +647,10 @@ class ShellContentHost(QWidget):
             pass
 
     def _sync_action_indicator(self, animate=True):
+        if not _alive(self) or not _alive(self._action_indicator):
+            return
         index = _resolve_index(self._current_action, self._actions)
-        if index < 0 or not self._actions:
+        if index < 0 or not self._actions or not _alive(self._actions[index]):
             self._action_indicator.hide()
             return
         self._action_indicator.move_to(QRect(self._actions[index].geometry()), animate=animate)
@@ -671,8 +702,8 @@ class ShellContentHost(QWidget):
         # 热区 40→32，始终 ≥ HIT_MIN；岛底边锚点不变。
         self.quick_main.setFixedSize(px(32 if self._compact else 40),
                                      px(32 if self._compact else 40))
-        QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
-        QTimer.singleShot(0, self._update_fusion_buttons)
+        _queue_call(self, lambda: self._sync_action_indicator(animate=False))
+        _queue_call(self, self._update_fusion_buttons)
 
     def bind_scroll_sources(self):
         """（重）绑定页面内 QScrollArea 的纵向滚动条。"""
@@ -741,8 +772,8 @@ class ShellContentHost(QWidget):
                 self._close_quick_actions(immediate=True)
                 return True
         if obj is self.action_bar and event.type() in (QEvent.LayoutRequest, QEvent.Resize):
-            QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
-            QTimer.singleShot(0, self._update_fusion_buttons)
+            _queue_call(self, lambda: self._sync_action_indicator(animate=False))
+            _queue_call(self, self._update_fusion_buttons)
         if obj in self._fusion_mask._buttons:
             if event.type() == QEvent.Enter:
                 self._fusion_hover.add(obj)
@@ -760,4 +791,4 @@ class ShellContentHost(QWidget):
 
     def resizeEvent(self, event):
         super().resizeEvent(event)
-        QTimer.singleShot(0, lambda: self._sync_action_indicator(animate=False))
+        _queue_call(self, lambda: self._sync_action_indicator(animate=False))

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import os
+import time
 import unittest
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtCore import Qt, QRect, QEvent, QEventLoop, QTimer, QPointF
+from PyQt5.QtCore import Qt, QRect, QEvent, QEventLoop, QTimer, QPointF, QAbstractAnimation
 from PyQt5.QtGui import QMouseEvent, QPainter, QPixmap
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import (
@@ -55,6 +56,14 @@ def _wait(ms):
     loop.exec_()
 
 
+def _wait_animation(animation, timeout_ms=4000):
+    """等 QAbstractAnimation 真正进入 Stopped（负载下固定 sleep 会提前断言）。"""
+    deadline = time.monotonic() + timeout_ms / 1000
+    while animation.state() != QAbstractAnimation.Stopped and time.monotonic() < deadline:
+        QTest.qWait(5)
+    return animation.state() == QAbstractAnimation.Stopped
+
+
 class Ep12Tests(unittest.TestCase):
     def _host(self, actions=None, stack=None):
         host = ShellContentHost(stack)
@@ -85,7 +94,8 @@ class Ep12Tests(unittest.TestCase):
         _wait(30)
 
         host.set_current_action('act1', animate=True)
-        _wait(SHELL_MOTION['indicator'] + 60)
+        self.assertTrue(_wait_animation(indicator._anim))
+        APP.processEvents()
         self.assertEqual(indicator.geometry(), QRect(actions[1].geometry()))
         self.assertEqual(host.current_action(), 'act1')
         self.assertEqual(host.current_action_index(), 1)
@@ -95,7 +105,8 @@ class Ep12Tests(unittest.TestCase):
             host.set_current_action(key, animate=True)
             APP.processEvents()
             self.assertFalse(indicator.isHidden())
-        _wait(SHELL_MOTION['indicator'] + 80)
+        self.assertTrue(_wait_animation(indicator._anim))
+        APP.processEvents()
         self.assertEqual(indicator.geometry(), QRect(actions[0].geometry()))
 
         # 页面分段控件复用同一 SlidingIndicator 实现，而非第二套动画。
@@ -122,7 +133,8 @@ class Ep12Tests(unittest.TestCase):
         collapsed = item._collapsed_width
 
         item.enterEvent(QEvent(QEvent.Enter))
-        _wait(SHELL_MOTION['hover'] + 60)
+        self.assertTrue(_wait_animation(item._anim))
+        APP.processEvents()
         self.assertGreater(item.flyoutReveal, 0.95)
         self.assertGreater(item.width(), collapsed)
         self.assertEqual(flyout.width(), width_before)
@@ -236,7 +248,8 @@ class Ep12Tests(unittest.TestCase):
         self.assertEqual(host.action_bar.height(), px(SHELL_HEIGHT['floating_expanded']))
         bar.setValue(30)
         APP.processEvents()
-        _wait(SHELL_MOTION['collapse'] + 60)
+        self.assertTrue(_wait_animation(host._height_anim))
+        APP.processEvents()
         self.assertTrue(host.compact)
         self.assertEqual(host.action_bar.height(), px(SHELL_HEIGHT['floating_compact']))
         self.assertEqual(host.current_action_index(), 0)
@@ -244,7 +257,8 @@ class Ep12Tests(unittest.TestCase):
 
         bar.setValue(20)
         APP.processEvents()
-        _wait(SHELL_MOTION['collapse'] + 60)
+        self.assertTrue(_wait_animation(host._height_anim))
+        APP.processEvents()
         self.assertFalse(host.compact)
         self.assertEqual(host.action_bar.height(), px(SHELL_HEIGHT['floating_expanded']))
 

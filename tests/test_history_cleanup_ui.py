@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtCore import QEvent, QRect, Qt, QTimer
+from PyQt5.QtCore import QAbstractAnimation, QEvent, QRect, Qt, QTimer
 from PyQt5.QtGui import QColor, QImage, QPainter
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QDialog, QStyle, QStyleOptionButton, QStyleOptionViewItem
@@ -146,6 +146,14 @@ class HistoryCleanupUiTests(unittest.TestCase):
         QTest.qWait(60)
         self.wait_idle()
 
+    def _stop_animations(self):
+        """销毁窗口前停掉所有仍在运行的动画，避免延迟 tick 访问已删除控件。"""
+        if self.window is None:
+            return
+        for animation in self.window.findChildren(QAbstractAnimation):
+            if animation.state() != QAbstractAnimation.Stopped:
+                animation.stop()
+
     def tearDown(self):
         try:
             for release in self.releases:
@@ -155,7 +163,10 @@ class HistoryCleanupUiTests(unittest.TestCase):
                     widget.reject()
             self.page.shutdown()
             self.wait_idle()
+            self._stop_animations()
+            QTest.qWait(10)
             self.window.close()
+            self._stop_animations()
             self.window.deleteLater()
             QTest.qWait(40)
             self.app.sendPostedEvents(None, QEvent.DeferredDelete)

@@ -12,7 +12,7 @@ R10（DESIGN_EXTRACT.md）：
 """
 from __future__ import annotations
 
-from PyQt5.QtCore import Qt, QEasingCurve, QPropertyAnimation, pyqtProperty, QPointF, QRectF
+from PyQt5.QtCore import Qt, QAbstractAnimation, QEasingCurve, QPropertyAnimation, pyqtProperty, QPointF, QRectF
 from PyQt5.QtGui import QColor, QLinearGradient, QRadialGradient, QPainter, QPainterPath, QPen
 from PyQt5.QtWidgets import QFrame, QGraphicsDropShadowEffect, QPushButton, QWidget
 
@@ -446,6 +446,27 @@ class SlidingIndicator(QFrame):
         self._anim.start()
         self.show()
         self.raise_()
+
+    def stop(self):
+        """停止位移动画并落到终点：隐藏/关闭/销毁前调用，避免悬停在半途。"""
+        try:
+            if self._anim.state() != QAbstractAnimation.Stopped:
+                end = self._anim.endValue()
+                self._anim.stop()
+                if end is not None:
+                    self.setGeometry(end)
+            else:
+                self._anim.stop()
+        except RuntimeError:
+            pass
+
+    def hideEvent(self, event):
+        self.stop()
+        super().hideEvent(event)
+
+    def closeEvent(self, event):
+        self.stop()
+        super().closeEvent(event)
 
     def paintEvent(self, event):
         if self.width() <= 0 or self.height() <= 0:
