@@ -61,5 +61,39 @@ class SplitResultTests(unittest.TestCase):
         self.assertTrue(prompt.startswith("生成提示词"))
 
 
+class AutoSkillTests(unittest.TestCase):
+    """反推页不再展示技能下拉：内置 visual-analysis 始终自动调用。"""
+
+    @staticmethod
+    def _stub(with_skill=True):
+        import tempfile
+        from pathlib import Path
+        from core.skill_registry import Skill, SkillRegistry
+
+        class Stub:
+            pass
+
+        stub = Stub()
+        stub.skill_registry = SkillRegistry(Path(tempfile.mkdtemp()) / 'skills.json')
+        if with_skill:
+            stub.skill_registry.add(Skill(
+                id='visual-analysis', name='visual-analysis',
+                instructions='视觉拆解自动指令', enabled=True))
+        return stub
+
+    def test_visual_analysis_is_auto_applied_without_selector(self):
+        stub = self._stub()
+        self.assertFalse(hasattr(stub, 'skill_combo'))
+        self.assertEqual(
+            MediaReversePage._skill_instructions_for_worker(stub), '视觉拆解自动指令')
+
+    def test_disabled_or_missing_skill_injects_nothing(self):
+        stub = self._stub()
+        stub.skill_registry.set_enabled('visual-analysis', False)
+        self.assertEqual(MediaReversePage._skill_instructions_for_worker(stub), '')
+        self.assertEqual(
+            MediaReversePage._skill_instructions_for_worker(self._stub(with_skill=False)), '')
+
+
 if __name__ == "__main__":
     unittest.main()

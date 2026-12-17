@@ -684,8 +684,6 @@ class ReplicaPage(QWidget):
         self._initial_poll = QTimer(self)
         self._initial_poll.setSingleShot(True)
         self._initial_poll.timeout.connect(self._poll_projects)
-        # 三态：None=默认自动应用 replica-hypit、''=明确不使用、id=明确选择某技能。
-        self.selected_skill_id = None
         self.skill_registry = SkillRegistry(Path(config_manager.path).with_name('skills.json'))
         self._ensure_default_replica_skill()
         self._build_ui()
@@ -1163,10 +1161,6 @@ class ReplicaPage(QWidget):
         self.language_combo.addItem('English', userData='en-US')
         self.language_combo.currentIndexChanged.connect(self._schedule_save)
         prompt.addWidget(self.language_combo)
-        self.skill_combo = ComboBox(self.prompt_card)
-        self.skill_combo.currentIndexChanged.connect(self._skill_combo_changed)
-        prompt.addWidget(self.skill_combo)
-        self._refresh_skill_combo()
         # 参数行（模型/版本/画幅/时长/分辨率/开始生成）改为显示在指令卡内，紧跟语言选择之后；
         # 独立的 parameters_card 仍会创建并保留其控件，仅隐藏不再单独展示，避免破坏既有测试依赖。
         self.parameters_card, parameters, self.parameters_title = self._card('模型与参数')
@@ -1469,53 +1463,6 @@ class ReplicaPage(QWidget):
                 self.skill_registry.import_skill_md_file(source, skill_id='replica-hypit')
         except (OSError, SkillRegistryError, ValueError):
             pass
-
-    def _refresh_skill_combo(self):
-        if not hasattr(self, 'skill_combo'):
-            return
-        blocker = QSignalBlocker(self.skill_combo)
-        self.skill_combo.clear()
-        enabled_skills = [skill for skill in self.skill_registry.list_skills() if skill.enabled]
-        if not enabled_skills:
-            self.skill_combo.addItem(tr('暂无技能'), userData='')
-            self.skill_combo.setEnabled(False)
-            self.skill_combo.setCurrentIndex(0)
-            self.selected_skill_id = ''
-            del blocker
-            return
-        default_skill = next((skill for skill in enabled_skills if skill.id == 'replica-hypit'), None)
-        default_index = -1
-        if default_skill is not None:
-            default_index = self.skill_combo.count()
-            self.skill_combo.addItem(tr('默认 replica-hypit'), userData=None)
-        none_index = self.skill_combo.count()
-        self.skill_combo.addItem(tr('不使用技能'), userData='')
-        for skill in enabled_skills:
-            # 默认项已代表 replica-hypit，不再重复列出同 id 技能，避免两个等价选项。
-            if skill.id == 'replica-hypit':
-                continue
-            self.skill_combo.addItem(skill.name or skill.id, userData=skill.id)
-        self.skill_combo.setEnabled(True)
-        selected = self.selected_skill_id
-        if selected is None or selected == 'replica-hypit':
-            index = default_index if default_index >= 0 else none_index
-        elif selected == '':
-            index = none_index
-        else:
-            index = self.skill_combo.findData(selected)
-            if index < 0:
-                # 显式选择的技能失效（被删除/停用）时不回退到默认技能：
-                # 归一化到「不使用技能」，避免界面与字段不一致或偷偷注入默认技能。
-                index = none_index
-        self.skill_combo.setCurrentIndex(index)
-        self.selected_skill_id = self.skill_combo.itemData(index)
-        del blocker
-
-    def _skill_combo_changed(self, *_):
-        if not hasattr(self, 'skill_combo'):
-            return
-        # 保留 None（默认自动）与 ''（明确不使用）的语义差异。
-        self.selected_skill_id = self.skill_combo.currentData()
 
     def _update_workflow_highlight(self):
         steps = getattr(self, 'workflow_steps', None)
@@ -2018,14 +1965,8 @@ class ReplicaPage(QWidget):
         action = 'submit_shots' if isinstance(self.service, ReplicaService) else 'submit'
         worker_kwargs = {}
         if action == 'submit_shots':
-            selected = getattr(self, 'selected_skill_id', None)
-            if selected is None:
-                skill = self.skill_registry.get('replica-hypit')
-            elif selected:
-                skill = self.skill_registry.get(selected)
-            else:
-                skill = None
-            # 显式选择但技能不存在/已停用时不得回退到默认技能。
+            # 复刻页不展示技能选择：始终自动调用内置 replica-hypit 技能（停用时不用技能）。
+            skill = self.skill_registry.get('replica-hypit')
             if skill is not None and skill.enabled:
                 worker_kwargs['skill_text'] = skill.instructions
         self._start_worker(project['id'], action, **worker_kwargs)
@@ -2391,7 +2332,6 @@ class ReplicaPage(QWidget):
         self.open_file_button.setText(tr('打开文件'))
         self.copy_link_button.setText(tr('复制链接'))
         self.language_combo.setItemText(0, tr('中文（简体）'))
-        self._refresh_skill_combo()
         self.status_filter.setItemText(0, tr('全部状态'))
         for index in range(1, self.status_filter.count()):
             self.status_filter.setItemText(index, _status_text(self.status_filter.itemData(index)))

@@ -576,10 +576,9 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertFalse(replica_page._ORPHAN_WORKERS)
 
 
-    def test_default_skill_auto_applies_replica_hypit_instructions(self):
-        self.assertIsNone(self.page.selected_skill_id)
-        self.assertIsNone(self.page.skill_combo.currentData())
-        self.assertEqual(self.page.skill_combo.currentText(), '默认 replica-hypit')
+    def test_default_skill_is_auto_applied_without_manual_selector(self):
+        self.assertFalse(hasattr(self.page, 'skill_combo'))
+        self.assertFalse(hasattr(self.page, 'selected_skill_id'))
         self._new()
         self._materials()
         self.page.prompt_edit.setPlainText('复刻镜头节奏')
@@ -593,84 +592,34 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertTrue(skill.enabled)
         self.assertEqual(start.call_args.kwargs.get('skill_text'), skill.instructions)
 
-    def test_explicit_no_skill_does_not_inject_instructions(self):
+    def test_disabled_default_skill_is_not_injected_and_reenable_restores(self):
+        self.page.skill_registry.set_enabled('replica-hypit', False)
         self._new()
         self._materials()
         self.page.prompt_edit.setPlainText('复刻镜头节奏')
-        index = self.page.skill_combo.findData('')
-        self.assertGreaterEqual(index, 0)
-        self.page.skill_combo.setCurrentIndex(index)
-        self.assertEqual(self.page.selected_skill_id, '')
         self.page.service = Mock(spec=ReplicaService)
         with patch.object(self.page, '_start_worker') as start:
             self.page.submit_generation()
         self.assertEqual(start.call_count, 1)
-        self.assertEqual(start.call_args.args[1], 'submit_shots')
         self.assertNotIn('skill_text', start.call_args.kwargs)
+        self.page.skill_registry.set_enabled('replica-hypit', True)
+        with patch.object(self.page, '_start_worker') as start:
+            self.page.submit_generation()
+        self.assertEqual(start.call_args.kwargs.get('skill_text'),
+                         self.page.skill_registry.get('replica-hypit').instructions)
 
-    def test_explicit_skill_only_injects_that_skill_and_stale_selection_normalizes(self):
+    def test_custom_skills_are_not_applied_by_the_replica_page(self):
         self.page.skill_registry.add(Skill(
             id='custom-skill', name='自定义技能', instructions='只使用自定义技能指令', enabled=True))
-        self.page._refresh_skill_combo()
-        index = self.page.skill_combo.findData('custom-skill')
-        self.assertGreaterEqual(index, 0)
-        self.page.skill_combo.setCurrentIndex(index)
-        self.assertEqual(self.page.selected_skill_id, 'custom-skill')
         self._new()
         self._materials()
         self.page.prompt_edit.setPlainText('复刻镜头节奏')
         self.page.service = Mock(spec=ReplicaService)
         with patch.object(self.page, '_start_worker') as start:
             self.page.submit_generation()
-        self.assertEqual(start.call_args.kwargs.get('skill_text'), '只使用自定义技能指令')
-
-        # 显式选中的技能被停用后不得回退到默认技能。
-        self.page.skill_registry.set_enabled('custom-skill', False)
-        with patch.object(self.page, '_start_worker') as start:
-            self.page.submit_generation()
-        self.assertNotIn('skill_text', start.call_args.kwargs)
-
-        # QA 复现路径：停用后切换语言并 retranslate_ui → 归一为「不使用技能」，
-        # 不回退默认技能，提交仍不注入 skill_text。
-        set_language('en-US')
-        self.page.retranslate_ui()
-        self.assertEqual(self.page.selected_skill_id, '')
-        self.assertEqual(self.page.skill_combo.currentData(), '')
-        self.assertEqual(self.page.skill_combo.currentText(), 'No skill')
-        with patch.object(self.page, '_start_worker') as start:
-            self.page.submit_generation()
-        self.assertNotIn('skill_text', start.call_args.kwargs)
-
-    def test_missing_default_skill_omits_default_choice_and_normalizes_selection(self):
-        self.page.skill_registry.set_enabled('replica-hypit', False)
-        self.page._refresh_skill_combo()
-        self.assertEqual(self.page.selected_skill_id, '')
-        self.assertEqual(self.page.skill_combo.currentData(), '')
-        self.assertEqual(self.page.skill_combo.currentText(), '暂无技能')
-        self.assertFalse(self.page.skill_combo.isEnabled())
-        data = [self.page.skill_combo.itemData(i) for i in range(self.page.skill_combo.count())]
-        self.assertEqual(data, [''])
-        self.assertEqual(self.page.skill_combo.count(), 1)
-
-        set_language('en-US')
-        try:
-            self.page.retranslate_ui()
-            self.assertEqual(self.page.skill_combo.currentText(), 'No skills available')
-            self.assertFalse(self.page.skill_combo.isEnabled())
-            self.assertEqual(self.page.skill_combo.currentData(), '')
-            self.assertEqual(self.page.selected_skill_id, '')
-        finally:
-            set_language('zh-CN')
-        self.page.retranslate_ui()
-        self.assertEqual(self.page.skill_combo.currentText(), '暂无技能')
-
-        # 恢复启用后下拉重新可用；此前已归一为 ''（不使用技能），保持该状态。
-        self.page.skill_registry.set_enabled('replica-hypit', True)
-        self.page._refresh_skill_combo()
-        self.assertTrue(self.page.skill_combo.isEnabled())
-        self.assertEqual(self.page.skill_combo.currentData(), '')
-        self.assertEqual(self.page.skill_combo.currentText(), '不使用技能')
-        self.assertEqual(self.page.skill_combo.findData(None), 0)
+        self.assertEqual(start.call_args.kwargs.get('skill_text'),
+                         self.page.skill_registry.get('replica-hypit').instructions)
+        self.assertNotEqual(start.call_args.kwargs.get('skill_text'), '只使用自定义技能指令')
 
     def test_new_project_requires_explicit_model_selection(self):
         # 初始页面与新建项目都停在占位项，不替用户默认挑第一个模型。
@@ -783,38 +732,6 @@ class ReplicaPageTests(unittest.TestCase):
             self.assertEqual(placeholder(combo), '')
             self.assertIsNotNone(combo.currentData())
             self.assertEqual(combo.text(), combo.itemText(combo.currentIndex()))
-
-    def test_skill_combo_lists_replica_hypit_once_as_default(self):
-        self.page.skill_registry.add(Skill(
-            id='custom-skill', name='自定义技能', instructions='只使用自定义技能指令', enabled=True))
-        self.page._refresh_skill_combo()
-        data = [self.page.skill_combo.itemData(i) for i in range(self.page.skill_combo.count())]
-        texts = [self.page.skill_combo.itemText(i) for i in range(self.page.skill_combo.count())]
-        self.assertEqual(data.count('replica-hypit'), 0)
-        self.assertEqual(texts.count('默认 replica-hypit'), 1)
-        self.assertEqual(data, [None, '', 'custom-skill'])
-        # 旧值 'replica-hypit' 映射到默认项，维持三态（None=默认）。
-        self.page.selected_skill_id = 'replica-hypit'
-        self.page._refresh_skill_combo()
-        self.assertIsNone(self.page.selected_skill_id)
-        self.assertIsNone(self.page.skill_combo.currentData())
-
-        self._new()
-        self._materials()
-        self.page.prompt_edit.setPlainText('复刻镜头节奏')
-        self.page.service = Mock(spec=ReplicaService)
-        with patch.object(self.page, '_start_worker') as start:
-            self.page.submit_generation()
-        self.assertEqual(start.call_args.kwargs.get('skill_text'),
-                         self.page.skill_registry.get('replica-hypit').instructions)
-        self.page.skill_combo.setCurrentIndex(self.page.skill_combo.findData(''))
-        with patch.object(self.page, '_start_worker') as start:
-            self.page.submit_generation()
-        self.assertNotIn('skill_text', start.call_args.kwargs)
-        self.page.skill_combo.setCurrentIndex(self.page.skill_combo.findData('custom-skill'))
-        with patch.object(self.page, '_start_worker') as start:
-            self.page.submit_generation()
-        self.assertEqual(start.call_args.kwargs.get('skill_text'), '只使用自定义技能指令')
 
     def test_placeholder_selection_clears_persisted_model_and_removed_model_keeps_snapshot(self):
         self.page.new_project()
