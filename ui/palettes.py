@@ -57,7 +57,9 @@ THEMES: dict[str, dict] = {
         'border_elev': (120, 147, 196, 110),
         'ink': (255, 255, 255), 'highlight': 16,
         'text1': '#EEF1F8', 'text2': '#B8C0D4', 'text3': '#8C95AE',
-        'accent': '#7893C4', 'accent2': '#5C77AA',
+        'accent': '#7893C4', 'accent2': '#6A85B7',
+        # 主按钮/胶囊等强调色填充上的文字色：深色主题强调色偏亮，用深墨色才过 4.5。
+        'on_accent': '#0F172A',
         'acrylic': '090D1ACC', 'nav': 'rgba(17,26,49,0.72)',
         'frame': (37, 48, 82, 180),
         # v3.8.11：选中 / 焦点 / overlay / 徽章（spec-v3811-visual §2.2）
@@ -86,6 +88,7 @@ THEMES: dict[str, dict] = {
         'ink': (15, 23, 42), 'highlight': 220,
         'text1': '#0F172A', 'text2': '#475569', 'text3': '#526075',
         'accent': '#2563EB', 'accent2': '#4F46E5',
+        'on_accent': '#FFFFFF',
         'acrylic': 'F5F7FAD8', 'nav': 'rgba(255,255,255,0.92)',
         'frame': (226, 232, 240, 235),
         # v3.8.11：选中 / 焦点 / overlay / 徽章（spec-v3811-visual §2.2）

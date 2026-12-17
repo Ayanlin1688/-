@@ -280,12 +280,12 @@ def apply_palette(app, light=None):
         colors = ((QPalette.Window, th['bg1']), (QPalette.Base, "#FFFFFF"),
                   (QPalette.AlternateBase, "#EEF1F8"), (QPalette.Text, th['text1']),
                   (QPalette.WindowText, th['text1']), (QPalette.ButtonText, th['text1']),
-                  (QPalette.Highlight, th['accent']), (QPalette.HighlightedText, "#ffffff"))
+                  (QPalette.Highlight, th['accent']), (QPalette.HighlightedText, th.get('on_accent', "#ffffff")))
     else:
         colors = ((QPalette.Window, th['bg1']), (QPalette.Base, "#141418"),
                   (QPalette.AlternateBase, "#19191e"), (QPalette.Text, th['text1']),
                   (QPalette.WindowText, th['text1']), (QPalette.ButtonText, th['text1']),
-                  (QPalette.Highlight, th['accent']), (QPalette.HighlightedText, "#ffffff"))
+                  (QPalette.Highlight, th['accent']), (QPalette.HighlightedText, th.get('on_accent', "#ffffff")))
     for role, color in colors:
         palette.setColor(role, QColor(color))
     app.setPalette(palette)
@@ -314,12 +314,13 @@ def _theme_rules(kind, th=None):
     from .components.control_skin import metric
 
     if kind == 'primary':
+        on_accent = th.get('on_accent', '#FFFFFF')
         return ('PrimaryPushButton {background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);'
-                ' color:white; border:1px solid %s; border-radius:%dpx; font-weight:600;}'
+                ' color:%s; border:1px solid %s; border-radius:%dpx; font-weight:600;}'
                 ' PrimaryPushButton:hover {border-color:%s; background:qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 %s,stop:1 %s);}'
                 ' PrimaryPushButton:disabled {background:%s; color:%s; border-color:%s;}'
                 ' PrimaryPushButton:focus {border:1px solid %s;}') % (
-            accent, accent_end, skin('border'), metric('button_radius'),
+            accent, accent_end, on_accent, skin('border'), metric('button_radius'),
             skin('hover_border'), accent_end, accent,
             skin('disabled_fill'), skin('disabled_text'), skin('disabled_border'), accent)
     if kind == 'push':

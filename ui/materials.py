@@ -40,7 +40,8 @@ _UI_FONT_APP_FAMILY = None
 _ACCENT_OVERRIDE = None  # None = 主题默认；否则为 (r, g, b)
 _BASE_ACCENT = {
     theme_id: (th['accent'], th['accent2'],
-               tuple(th['accent_rgb']), tuple(th['accent2_rgb']))
+               tuple(th['accent_rgb']), tuple(th['accent2_rgb']),
+               th.get('on_accent', '#FFFFFF'))
     for theme_id, th in THEMES.items()
 }
 
@@ -74,7 +75,7 @@ def _apply_accent_override():
     for theme_id, th in THEMES.items():
         base = _BASE_ACCENT[theme_id]
         if _ACCENT_OVERRIDE is None:
-            accent, accent2, accent_rgb, accent2_rgb = base
+            accent, accent2, accent_rgb, accent2_rgb, on_accent = base
         else:
             r, g, b = _ACCENT_OVERRIDE
             accent = '#%02X%02X%02X' % (r, g, b)
@@ -82,10 +83,31 @@ def _apply_accent_override():
             # 覆盖色下单色渐变：accent2 由主色直接派生，避免任意用户色产生
             # 与主题基调矛盾的二次配色；无覆盖时仍用各主题原生 accent2。
             accent2, accent2_rgb = accent, accent_rgb
+            # 强调色上的文字色必须跟着覆盖色重算：深色主题原本固定深墨字，
+            # 用户把 accent 覆盖成深蓝（#2563EB）后深墨字只有 3.45:1。
+            on_accent = preferred_text_color(accent, accent2)
         th['accent'] = accent
         th['accent2'] = accent2
         th['accent_rgb'] = accent_rgb
         th['accent2_rgb'] = accent2_rgb
+        th['on_accent'] = on_accent
+
+
+def preferred_text_color(*backgrounds):
+    """在 #FFFFFF 与 #0F172A 之间选对全部给定底色最差对比度更高的前景。"""
+    rgb = []
+    for value in backgrounds:
+        parsed = _parse_accent(value)
+        if parsed is not None:
+            rgb.append(parsed)
+    if not rgb:
+        return '#FFFFFF'
+
+    def worst(fg):
+        return min(contrast_ratio(fg, bg) for bg in rgb)
+
+    best = max(((255, 255, 255), (15, 23, 42)), key=worst)
+    return '#%02X%02X%02X' % best
 
 
 def set_accent_override(rgb):
@@ -890,6 +912,9 @@ ECOMMERCE = {
     'upload_tint': (0, 122, 255, 10),   # hover 背景 #007aff0a
     'upload_border_hover': (0, 122, 255, 255),
     'brand_blue': '#007AFF',            # 参考软件的强调蓝（平台预览/灯箱 tab）
+    # 白字蓝底填充专用：深色卡上 #007AFF 作前景仅 4.30:1，所以填充与前景分两个
+    # token——填充用更深的 #0066CC（白字 5.57:1），描边/文字/链接仍用 brand_blue。
+    'brand_blue_fill': '#0066CC',
     'brand_blue_soft': (0, 122, 255, 26),
     'chip_bg': (255, 255, 255, 20),
     'success': '#22C55E',
@@ -999,12 +1024,14 @@ ECOMMERCE_UI = {
     'image_generation_border': ('#E2E8F0', '#253052'),
     'image_generation_primary': ('#2563EB', '#7893C4'),
     'image_generation_primary_soft': ('#EFF6FF', '#1B2440'),
-    'image_generation_submit': ('#2563EB', '#5C77AA'),
-    'image_generation_submit_hover': ('#3B82F6', '#7893C4'),
-    'image_generation_submit_pressed': ('#1D4ED8', '#4A6391'),
+    'image_generation_submit': ('#2563EB', '#7893C4'),
+    'image_generation_submit_hover': ('#1D4ED8', '#8EA5CE'),
+    'image_generation_submit_pressed': ('#1D4ED8', '#6A85B7'),
     'image_generation_submit_disabled': ('#E2E8F0', '#253052'),
-    'image_generation_cta_start': ('#2563EB', '#5C77AA'),
-    'image_generation_cta_end': ('#4F46E5', '#5C77AA'),
+    'image_generation_cta_start': ('#2563EB', '#7893C4'),
+    'image_generation_cta_end': ('#4F46E5', '#6A85B7'),
+    # 强调色填充上的文字：浅色白字 / 深色深墨字（深色 #7893C4 上白字不达标）。
+    'image_generation_on_color': ('#FFFFFF', '#0F172A'),
     'image_generation_hint': ('#64748B', '#8E94AE'),
     'image_generation_error': ('#DC2626', '#FF9EA6'),
     # 独立视频制作页

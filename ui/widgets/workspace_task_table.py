@@ -275,7 +275,7 @@ class ExpandedTaskRow(QWidget):
         elif 'v2' in model.lower() or 'seedance' in model.lower():
             color = '#7C3AED'
         else:
-            color = '#059669'
+            color = '#047857'
         return (f'color:#FFFFFF;background:{color};'
                 'border-radius:6px;padding:2px 7px;')
 

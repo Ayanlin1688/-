@@ -120,7 +120,7 @@ class U9SkinTests(unittest.TestCase):
                 rules = _theme_rules(kind, th)
                 self.assertTrue(rules, (kind, mode))
                 allowed = {th['accent'], th.get('accent2', th['accent']), th['text1'],
-                           th['text2'], 'white'}
+                           th['text2'], th.get('on_accent', 'white'), 'white'}
                 for key in materials.CONTROL_SKIN[mode][kind]:
                     allowed.add(materials.control_skin_color(kind, key, th))
                 for value in color_re.findall(rules):

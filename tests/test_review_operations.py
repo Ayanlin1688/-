@@ -223,13 +223,23 @@ class OperationsReviewTests(unittest.TestCase):
 
 
 class SyncProbeGateReviewTests(unittest.TestCase):
-    def test_probe_verdict_requires_all_eight_pages_and_passes_pages_all(self):
+    @staticmethod
+    def _output(light='4 档 × 3 视口 × 8 页（共 96 组）：几何 0、对比度 0  PASS',
+                dark='4 档 × 3 视口 × 8 页（共 96 组）：几何 0、对比度 0  PASS'):
+        lines = []
+        if light is not None:
+            lines.append('主题 light: ' + light)
+        if dark is not None:
+            lines.append('主题 dark: ' + dark)
+        lines.append('总判定: PASS')
+        return '\n'.join(lines) + '\n'
+
+    def test_probe_verdict_requires_both_themes_all_eight_pages(self):
         from scripts import sync_github
-        completed = Mock(returncode=0, stdout=(
-            '1) 几何/截断/对比度/DPI 矩阵: 4 档 × 3 视口 × 8 页（共 96 组）：几何 0、对比度 0  PASS\n'
-            '总判定: PASS\n'), stderr='')
+        completed = Mock(returncode=0, stdout=self._output(), stderr='')
         with patch.object(sync_github, 'PROBE_SCALES', '1,1.25,1.5,1.75'), \
                 patch.object(sync_github, 'PROBE_PAGES', 'all'), \
+                patch.object(sync_github, 'PROBE_THEMES', 'light,dark'), \
                 patch.object(sync_github.subprocess, 'run', return_value=completed) as run:
             ok, detail = sync_github.probe_verdict()
         self.assertTrue(ok, detail)
@@ -238,31 +248,64 @@ class SyncProbeGateReviewTests(unittest.TestCase):
         self.assertIn('--pages', cmd)
         self.assertEqual(cmd[cmd.index('--pages') + 1], 'all')
         self.assertEqual(cmd[cmd.index('--scales') + 1], '1,1.25,1.5,1.75')
+        self.assertIn('--themes', cmd)
+        self.assertEqual(cmd[cmd.index('--themes') + 1], 'light,dark')
 
     def test_probe_verdict_rejects_workspace_only_output_when_all_requested(self):
         from scripts import sync_github
-        completed = Mock(returncode=0, stdout=(
-            '1) 几何/截断/对比度/DPI 矩阵: 4 档 × 3 视口 × 1 页（共 12 组）：几何 0、对比度 0  PASS\n'
-            '总判定: PASS\n'), stderr='')
+        completed = Mock(returncode=0, stdout=self._output(
+            light='4 档 × 3 视口 × 1 页（共 12 组）：几何 0、对比度 0  PASS'), stderr='')
         with patch.object(sync_github, 'PROBE_PAGES', 'all'), \
+                patch.object(sync_github, 'PROBE_THEMES', 'light,dark'), \
                 patch.object(sync_github.subprocess, 'run', return_value=completed):
             ok, detail = sync_github.probe_verdict()
         self.assertFalse(ok)
         self.assertIn('未跑满 8 页', detail)
 
-    def test_probe_pages_defaults_to_all_and_honors_environment(self):
+    def test_probe_verdict_rejects_missing_or_failed_theme(self):
         from scripts import sync_github
-        saved = os.environ.pop('YANLIN_PROBE_PAGES', None)
+        missing = Mock(returncode=0, stdout=self._output(dark=None), stderr='')
+        with patch.object(sync_github, 'PROBE_THEMES', 'light,dark'), \
+                patch.object(sync_github.subprocess, 'run', return_value=missing):
+            ok, detail = sync_github.probe_verdict()
+        self.assertFalse(ok)
+        self.assertIn('缺少主题 dark', detail)
+
+        failed = Mock(returncode=0, stdout=self._output(
+            dark='4 档 × 3 视口 × 8 页（共 96 组）：几何 0、对比度 1  FAIL'), stderr='')
+        with patch.object(sync_github, 'PROBE_THEMES', 'light,dark'), \
+                patch.object(sync_github.subprocess, 'run', return_value=failed):
+            ok, detail = sync_github.probe_verdict()
+        self.assertFalse(ok)
+        self.assertIn('主题 dark 未通过', detail)
+
+        # --themes light 兼容：只要求请求的主题。
+        with patch.object(sync_github, 'PROBE_THEMES', 'light'), \
+                patch.object(sync_github.subprocess, 'run', return_value=missing):
+            ok, detail = sync_github.probe_verdict()
+        self.assertTrue(ok, detail)
+
+    def test_probe_pages_and_themes_defaults_honor_environment(self):
+        from scripts import sync_github
+        saved_pages = os.environ.pop('YANLIN_PROBE_PAGES', None)
+        saved_themes = os.environ.pop('YANLIN_PROBE_THEMES', None)
         try:
             importlib.reload(sync_github)
             self.assertEqual(sync_github.PROBE_PAGES, 'all')
+            self.assertEqual(sync_github.PROBE_THEMES, 'light,dark')
             with patch.dict(os.environ, {'YANLIN_PROBE_PAGES': 'workspace'}):
                 importlib.reload(sync_github)
                 self.assertEqual(sync_github.PROBE_PAGES, 'workspace')
+            with patch.dict(os.environ, {'YANLIN_PROBE_THEMES': 'light'}):
+                importlib.reload(sync_github)
+                self.assertEqual(sync_github.PROBE_THEMES, 'light')
         finally:
             os.environ.pop('YANLIN_PROBE_PAGES', None)
-            if saved is not None:
-                os.environ['YANLIN_PROBE_PAGES'] = saved
+            os.environ.pop('YANLIN_PROBE_THEMES', None)
+            if saved_pages is not None:
+                os.environ['YANLIN_PROBE_PAGES'] = saved_pages
+            if saved_themes is not None:
+                os.environ['YANLIN_PROBE_THEMES'] = saved_themes
             importlib.reload(sync_github)
 
 

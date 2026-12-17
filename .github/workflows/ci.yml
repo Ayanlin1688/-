@@ -58,7 +58,7 @@ jobs:
           # 期望值在 PROBE.sha256 与本文件各存一份，形成双向自证：
           # 只改探针+清单会被这里拦住；连本文件一起改则会出现在 code review 里。
           # 更新探针时两处必须同步改，否则本步骤会失败（这是刻意的）。
-          EXPECT_QT_RUNTIME: '4e8437b2f8db2540a16ac2c10d0f2c6e6fcc0a68b82cecf8081f196a3eb0248f'
+          EXPECT_QT_RUNTIME: '3a277f8802610d0e53ae0f54849cf10027c88e14b01d2e6f8600a7bb2ea791bb'
           EXPECT_QT_STATE: '59a291fc47a85573913f6697560fb611fba17d05afc777efa1c097cdb13e686d'
         shell: pwsh
         run: |

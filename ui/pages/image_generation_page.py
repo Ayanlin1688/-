@@ -95,11 +95,12 @@ class _QuickPromptCard(QFrame):
             'QFrame#quickPromptItem {background:%s; border:2px solid %s; border-radius:%dpx;}'
             'QFrame#quickPromptItem:hover, QFrame#quickPromptItem[selectedPrompt="true"] '
             '{background:%s; border:2px solid %s;}'
-            'QLabel#quickPromptIndex {background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %s,stop:1 %s); color:white; border-radius:%dpx; font-weight:600;}'
+            # 徽标用纯色底：渐变底色 + 深墨字的像素采样在无字体环境会把渐变色阶
+            # 当成墨水误报低对比（探针曾报 1.07:1），文字色仍随主题走 on_color。
+            'QLabel#quickPromptIndex {background:%s; color:%s; border-radius:%dpx; font-weight:600;}'
             'QLabel#quickPromptText {background:transparent; border:0;}'
             % (surface, border, px(12), selected, primary,
-               materials.ecommerce_color('image_generation_cta_start'),
-               materials.ecommerce_color('image_generation_cta_end'), px(8)))
+               primary, materials.ecommerce_color('image_generation_on_color'), px(8)))
 
     def click(self):
         self.clicked.emit()
@@ -1148,9 +1149,9 @@ class ImageGenerationPage(QWidget):
         # text2 维护，页面级固定色会覆盖它（深色下不可见），故不在此重刷。
         for label in (self.quick_caption, self.reference_note):
             label.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('image_generation_hint'))
-        # CTA 卡片是蓝紫渐变底，提示文案必须用彩色底上的白色文字；
+        # CTA 卡片是蓝紫渐变底，提示文案用随主题变的前景色（浅色白字 / 深色深墨字）；
         # 浅色主题原先取 navigation_selected_text(#2563EB) 与渐变同色，实测 1.08:1。
-        self.cta_hint.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('step_text_on_color'))
+        self.cta_hint.setStyleSheet('color:%s; background:transparent;' % materials.ecommerce_color('image_generation_on_color'))
         self._refresh_submit_style()
         self._refresh_prompt_style(); self.count_spin.refresh_colors(); self._refresh_model_subcard_style(); self._update_prompt_state()
 
@@ -1158,12 +1159,13 @@ class ImageGenerationPage(QWidget):
         colors = materials.palette()
         color = materials.ecommerce_color
         # An explicit shared rule also covers the button outside the CTA card.
-        rule = ('QPushButton {background:%s; color:white; border:0; border-radius:8px; '
+        rule = ('QPushButton {background:%s; color:%s; border:0; border-radius:8px; '
                 'padding:0 12px;} QPushButton[hasIcon=true] {padding-left:36px;} '
                 'QPushButton:hover {background:%s;} '
                 'QPushButton:pressed {background:%s;} '
                 'QPushButton:disabled {background:%s; color:%s;}' % (
                     color('image_generation_submit'),
+                    color('image_generation_on_color'),
                     color('image_generation_submit_hover'), color('image_generation_submit_pressed'),
                     color('image_generation_submit_disabled'), colors['text3']))
         # Fluent 的 QStyleSheetStyle 在主题切换时会重新 compose 按钮样式：直接

@@ -285,6 +285,7 @@ class RatioChipGroup(QWidget):
     def refresh_colors(self):
         colors = materials.palette()
         accent = materials.ECOMMERCE['brand_blue']
+        fill = materials.ECOMMERCE['brand_blue_fill']
         white = materials.ECOMMERCE['white']
         border = materials.rgba(colors['border'])
         text = colors['text2']
@@ -294,7 +295,7 @@ class RatioChipGroup(QWidget):
                     'QPushButton#batchRatioChip {background: %s; color: %s;'
                     ' border: 1px solid %s; border-radius: %dpx;'
                     ' font-size: %dpx; font-weight: 600; padding: 0 %dpx;}'
-                    % (accent, white, accent, px(6), px(11), px(4)))
+                    % (fill, white, accent, px(6), px(11), px(4)))
             else:
                 button.setStyleSheet(
                     'QPushButton#batchRatioChip {background: transparent;'
@@ -1404,7 +1405,7 @@ class EcommerceBatchPage(QWidget):
             button.setStyleSheet(
                 'QPushButton {background: %s; color: %s; border: 0;'
                 ' border-radius: %dpx; padding: 1px %dpx; font-size: %dpx;}'
-                % (materials.ECOMMERCE['brand_blue'],
+                % (materials.ECOMMERCE['brand_blue_fill'],
                    materials.ECOMMERCE['white'], px(6), px(8), px(12)))
         self.style_used_button.clicked.connect(self.pick_style_used)
         self.style_gallery_button.clicked.connect(self.pick_style_gallery)
@@ -2384,7 +2385,7 @@ class EcommerceBatchPage(QWidget):
             button.setStyleSheet(
                 'QPushButton {background: %s; color: %s; border: 0;'
                 ' border-radius: %dpx; padding: 1px %dpx; font-size: %dpx;}'
-                % (materials.ECOMMERCE['brand_blue'],
+                % (materials.ECOMMERCE['brand_blue_fill'],
                    materials.ECOMMERCE['white'], px(6), px(8), px(12)))
         self.carousel_ratios.apply_scale()
         self.detail_ratios.apply_scale()

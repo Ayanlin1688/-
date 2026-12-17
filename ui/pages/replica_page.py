@@ -2222,7 +2222,7 @@ class ReplicaPage(QWidget):
             'QLabel#replicaMessage {color:%s; padding:%dpx;}'
             'QPlainTextEdit {background:%s; color:%s; border:1px solid %s; border-radius:%dpx; padding:%dpx;}'
             'QPlainTextEdit:focus {border:1.5px solid %s;}'
-            'QPushButton#replicaGenerateBtn {background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %s, stop:1 %s); color:white; border:none; border-radius:%dpx; padding:%dpx %dpx; font-weight:600;}'
+            'QPushButton#replicaGenerateBtn {background:qlineargradient(x1:0,y1:0,x2:1,y2:0, stop:0 %s, stop:1 %s); color:%s; border:none; border-radius:%dpx; padding:%dpx %dpx; font-weight:600;}'
             'QPushButton#replicaGenerateBtn:disabled {background:%s; color:%s;}'
             % (banner_bg, border, px(16),
                px(20), text1,
@@ -2260,7 +2260,7 @@ class ReplicaPage(QWidget):
                colors.get('warning', accent), px(8),
                surface, text1, border, px(10), px(10),
                accent,
-               accent, accent2, px(10), px(8), px(18),
+               accent, accent2, colors.get('on_accent', '#FFFFFF'), px(10), px(8), px(18),
                surface_alt, text3))
         # A5: 字号不同（subtitle 15 / caption 12）时，把说明行盒钉到标题行盒高，
         # 保证 AlignBaseline 下两文字底边差 ≤BASELINE_TOL，而不是靠目测。

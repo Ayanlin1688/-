@@ -921,7 +921,7 @@ class SettingsPage(QWidget):
         self.accent_orbs = {}
         for key, hex_color, label in (
                 ('blue', '#2563EB', tr('经典蓝')),
-                ('indigo', '#6366F1', tr('靛蓝')),
+                ('indigo', '#4F46E5', tr('靛蓝')),
                 ('purple', '#A855F7', tr('紫色强调')),
                 ('teal', '#0D9488', tr('青绿'))):
             orb = AccentOrb(key, hex_color, label, accent_card)

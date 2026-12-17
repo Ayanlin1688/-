@@ -705,6 +705,29 @@ def _switch_page(window, name):
     _settle_after_switch(window, app)
 
 
+def _detect_theme():
+    """Return the actual UI theme of the running window ("light"/"dark").
+
+    Read from the application material state (ui.materials) first, then fall
+    back to the QApplication palette, so the report never merely echoes a
+    requested theme when the window really rendered in the other one.
+    """
+    try:
+        materials = importlib.import_module("ui.materials")
+        is_light = getattr(materials, "is_light", None)
+        if callable(is_light):
+            return "light" if is_light() else "dark"
+    except Exception:
+        pass
+    try:
+        app = qt_widgets().QApplication.instance()
+        if app is not None:
+            return "light" if app.palette().window().color().lightness() >= 128 else "dark"
+    except Exception:
+        pass
+    return ""
+
+
 def _run_single_scale(module, class_name, out_dir, scale, viewports, pages=None):
     """Inspect one scale in this process. QT_SCALE_FACTOR must precede QApplication."""
     pages = list(pages or ["workspace"])
@@ -713,6 +736,7 @@ def _run_single_scale(module, class_name, out_dir, scale, viewports, pages=None)
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     mod = importlib.import_module(module)
     win = getattr(mod, class_name)()
+    theme = _detect_theme()
     # Default single-page mode keeps the original startup-page path untouched
     # (no switchTo, same screenshot names, same timing).
     multi = pages != ["workspace"]
@@ -735,7 +759,7 @@ def _run_single_scale(module, class_name, out_dir, scale, viewports, pages=None)
             if multi:
                 entry["page"] = page_name
             results.append(entry)
-    return results
+    return theme, results
 
 
 def _run_scale_matrix(proj, module, class_name, out_dir, scales, viewports, viewports_spec,
@@ -767,15 +791,19 @@ def _run_scale_matrix(proj, module, class_name, out_dir, scales, viewports, view
         child = json.loads(report_file.read_text(encoding="utf-8"))
         entries.append({
             "scale": scale,
+            "theme": child.get("theme"),
             "ok": bool(child.get("ok", True)),
             "issues_total": sum(v.get("issues_count", 0) for v in child.get("viewports_tested", [])),
             "contrast_issues_total": sum(v.get("contrast_issues_count", 0) for v in child.get("viewports_tested", [])),
             "viewports": child.get("viewports_tested", []),
         })
     base = entries[0]["viewports"] if entries else []
+    child_themes = {str(entry.get("theme") or "") for entry in entries}
+    theme = next(iter(child_themes)) if len(child_themes) == 1 else ",".join(sorted(child_themes))
     return {
         "project_root": str(proj),
         "target": f"{module}:{class_name}",
+        "theme": theme,
         # 兼容旧读法：viewports_tested 恒为第一档（默认 100%）的明细。
         "viewports_tested": base,
         "pages": _parse_pages(pages_spec),
@@ -813,11 +841,12 @@ def main():
                                    scales, viewports, args.viewports, args.pages)
     else:
         sys.path.insert(0, str(proj))
-        results = _run_single_scale(args.module, args.class_name, out_dir, scales[0], viewports,
-                                    pages)
+        theme, results = _run_single_scale(args.module, args.class_name, out_dir, scales[0],
+                                           viewports, pages)
         report = {
             "project_root": str(proj),
             "target": f"{args.module}:{args.class_name}",
+            "theme": theme,
             "scale": scales[0],
             "pages": pages,
             "viewports_tested": results,

@@ -340,11 +340,14 @@ class GlassPrimaryButton(QPushButton):
         accent, accent2 = th['accent'], th['accent2']
         lift = round(14 * self._hover) - round(10 * self._press_strength())
         radius = px(10)
+        # hover 提亮 / press 压暗都会移动渐变底色：文字跟着底色取更优对比，
+        # 若仍不足 4.5:1 就把位移向 0 收缩（保留方向，不牺牲可读性）。
+        start, end, text_color = _safe_state_colors(accent, accent2, lift)
         self.setStyleSheet(
             "QPushButton{border:none;border-radius:%dpx;padding:0 %dpx;"
-            "color:#FFFFFF;font-weight:600;"
+            "color:%s;font-weight:600;"
             "background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 %s,stop:1 %s);}"
-            % (radius, px(18), _lighten(accent, lift), _lighten(accent2, lift))
+            % (radius, px(18), text_color, start, end)
         )
 
     def enterEvent(self, event):
@@ -490,3 +493,22 @@ def _lighten(hex_color, amount):
     l = max(0, min(255, l + amount * 4))
     color.setHsl(h, s, l, a)
     return color.name()
+
+
+def _safe_state_colors(accent, accent2, lift, target=4.5):
+    """主按钮 hover/press 状态的实际底色与文字色；对比不足时把 lift 向 0 收缩。"""
+    def colours(value):
+        start, end = _lighten(accent, value), _lighten(accent2, value)
+        text_color = materials.preferred_text_color(start, end)
+        fg = materials._parse_accent(text_color)
+        contrast = min(materials.contrast_ratio(fg, materials._parse_accent(start)),
+                       materials.contrast_ratio(fg, materials._parse_accent(end)))
+        return start, end, text_color, contrast
+
+    step = 1 if lift > 0 else -1
+    current = lift
+    while True:
+        start, end, text_color, contrast = colours(current)
+        if contrast >= target or current == 0:
+            return start, end, text_color
+        current -= step

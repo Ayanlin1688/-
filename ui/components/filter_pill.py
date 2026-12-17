@@ -25,6 +25,7 @@ def colors() -> dict:
         'text2': theme['text2'],
         'text3': theme['text3'],
         'accent': theme['accent'],
+        'on_accent': theme.get('on_accent', materials.ECOMMERCE['white']),
         'accent2': theme['accent2'],
         'accent_rgba': materials.rgba(theme['accent_rgb'], 0.16),
         'light': bool(theme['light']),
@@ -52,7 +53,7 @@ def _pill_qss(active: bool) -> str:
     if active:
         return ('#hiPill {background:%s; color:%s; border:1px solid %s; '
                 'border-radius:%dpx; padding:0 %dpx; font-size:%dpx; font-weight:600;}'
-                % (c['accent'], materials.ECOMMERCE['white'], c['accent'],
+                % (c['accent'], c['on_accent'], c['accent'],
                    px(15), px(12), px(13)))
     return ('#hiPill {background:transparent; color:%s; border:1px solid %s; '
             'border-radius:%dpx; padding:0 %dpx; font-size:%dpx;}'

@@ -35,6 +35,8 @@ MODULE = 'ui.main_window'
 CLASS_NAME = 'MainWindow'
 DEFAULT_SCALES = '1,1.25,1.5,1.75'
 DEFAULT_PAGES = 'workspace'
+DEFAULT_THEMES = 'light,dark'
+KNOWN_THEMES = ('light', 'dark')
 KNOWN_PAGES = ('workspace', 'image_generation', 'video_creation', 'replica',
                'media_reverse', 'ecommerce', 'history', 'settings')
 
@@ -231,6 +233,21 @@ def _requested_pages(spec: str):
     return names
 
 
+def _requested_themes(spec: str):
+    """解析 ``--themes``：仅接受 light / dark，未知或空串返回 None（判 FAIL）。"""
+    tokens = [token.strip().lower() for token in str(spec or '').split(',')]
+    tokens = [token for token in tokens if token]
+    if not tokens:
+        return None
+    themes = []
+    for token in tokens:
+        if token not in KNOWN_THEMES:
+            return None
+        if token not in themes:
+            themes.append(token)
+    return themes
+
+
 def _short_widget(label: str) -> str:
     match = re.search(r"name='([^']+)'", label or '')
     if match:
@@ -238,17 +255,35 @@ def _short_widget(label: str) -> str:
     return (label or '?')[:40]
 
 
-def _isolate_config_dir(path: Path) -> Path:
+def _isolate_config_dir(path: Path, theme: str | None = None) -> Path:
     """准备空配置目录并占位，阻止 ConfigManager(migrate=True) 把仓库根目录遗留的
     config.json / history.sqlite3 复制进来——否则全页扫描会读到真实任务历史，
-    结果随本机数据漂移（本机历史行会多出几何与对比度问题），也偏离 CI 基线。"""
+    结果随本机数据漂移（本机历史行会多出几何与对比度问题），也偏离 CI 基线。
+
+    指定 ``theme`` 时写入固定主题（light/dark，不写 auto），让探针进程从出生
+    就按该主题渲染；运行中切主题会拿到旧底色导致误报，因此每套主题独立进程。"""
     import sqlite3
 
     path.mkdir(parents=True, exist_ok=True)
-    for name in ('config.json', 'models_cache.json'):
-        target = path / name
-        if not target.exists():
-            target.write_text('{}', encoding='utf-8')
+    config_target = path / 'config.json'
+    if theme:
+        # 预置一次性迁移标志：否则 ConfigManager.load_config 的 r10_theme_auto
+        # 会把显式 dark 当成旧版默认值改回 auto（并写盘），暗色根本进不去。
+        config_target.write_text(json.dumps({
+            'appearance': {'theme': theme},
+            'migrations': {
+                'r10_theme_auto': True,
+                'r6_unattended_defaults': True,
+                'r12_model_id_cleanup': True,
+                'r13_theme_pair': True,
+                'history_to_sqlite': True,
+            },
+        }), encoding='utf-8')
+    elif not config_target.exists():
+        config_target.write_text('{}', encoding='utf-8')
+    cache_target = path / 'models_cache.json'
+    if not cache_target.exists():
+        cache_target.write_text('{}', encoding='utf-8')
     for name in ('history.sqlite3', 'submissions.sqlite3'):
         target = path / name
         if not target.exists():
@@ -261,7 +296,8 @@ def _isolate_config_dir(path: Path) -> Path:
 
 
 def run_probe(probe: Path, out_dir: Path, scales: str,
-              pages: str = DEFAULT_PAGES) -> tuple[bool, str, dict]:
+              pages: str = DEFAULT_PAGES, theme: str = 'light') -> tuple[bool, str, dict]:
+    out_dir.mkdir(parents=True, exist_ok=True)
     stale = out_dir / 'qt-geometry-report.json'
     # 与状态侧对齐：先删旧报告。探针若在写文件之前崩掉，旧实现会读到上一次的
     # 结果并据此判 PASS（只有状态侧做过这层清理）。
@@ -273,7 +309,7 @@ def run_probe(probe: Path, out_dir: Path, scales: str,
         return False, '无法清理旧几何报告：%s' % exc, {}
     # 隔离本机真实配置 / 历史库：全页扫描会进入带任务历史列表的页面，读真实
     # 配置会让结果随用户数据漂移，也与 CI（无配置 → 默认值）的基线不一致。
-    isolated_config = _isolate_config_dir(out_dir / 'isolated-config')
+    isolated_config = _isolate_config_dir(out_dir / 'isolated-config', theme)
     cmd = [sys.executable, '-X', 'utf8', str(probe),
            '--project-root', str(ROOT), '--module', MODULE, '--class-name', CLASS_NAME,
            '--output-dir', str(out_dir), '--scales', scales, '--pages', pages]
@@ -336,6 +372,8 @@ def run_probe(probe: Path, out_dir: Path, scales: str,
                         _short_widget(str(item.get('widget') or '')), item.get('ratio', '?')))
     reported = [group.get('scale') for group in groups]
     view_count = sum(len(group.get('viewports') or []) for group in groups)
+    reported_theme = str(data.get('theme') or '').strip().lower()
+    theme_ok = reported_theme == theme
     expected_pages = _requested_pages(pages)
     bad_pages_request = expected_pages is None
     if not seen_pages and not bad_pages_request and expected_pages == ['workspace']:
@@ -357,10 +395,11 @@ def run_probe(probe: Path, out_dir: Path, scales: str,
                'missing_pages': missing_pages, 'bad_pages_arg': bad_pages_request,
                'contrast_samples': contrast_samples[:20],
                'missing_scales': missing, 'empty_groups': empty_groups,
-               'bad_scales_arg': bad_request}
+               'bad_scales_arg': bad_request,
+               'theme': theme, 'theme_reported': reported_theme, 'theme_ok': theme_ok}
     ok = (geom == 0 and contrast == 0 and not bad_request
           and not missing and not empty_groups
-          and not bad_pages_request and not missing_pages)
+          and not bad_pages_request and not missing_pages and theme_ok)
     per_scale = (view_count // len(groups)) if groups else 0
     show_pages = expected_pages != ['workspace'] or len(pages_covered) > 1
     if show_pages and pages_covered:
@@ -385,10 +424,12 @@ def run_probe(probe: Path, out_dir: Path, scales: str,
     if contrast_samples:
         extra = '' if len(contrast_samples) <= 6 else ' …共 %d 条' % len(contrast_samples)
         detail += '  低对比: ' + '; '.join(contrast_samples[:6]) + extra
+    if not theme_ok:
+        detail += '  主题回显不符: 期望 %s，报告 %r' % (theme, reported_theme or '(缺失)')
     return ok, detail, summary
 
 
-def run_state_probe(probe: Path, out_dir: Path) -> tuple[str, str]:
+def run_state_probe(probe: Path, out_dir: Path, theme: str = 'light') -> tuple[str, str]:
     state_probe = probe.parent / 'qt_state_probe.py'
     if not state_probe.is_file():
         # 早先这里返回 SKIP 再被合成 PASS：删掉这个脚本就等于关掉折叠态检查。
@@ -405,7 +446,8 @@ def run_state_probe(probe: Path, out_dir: Path) -> tuple[str, str]:
         except OSError as exc:
             return 'FAIL', '无法清理旧状态报告 %s：%s' % (stale.name, exc)
     started = time.time()
-    state_config = _isolate_config_dir(out_dir / 'isolated-config-state')
+    out_dir.mkdir(parents=True, exist_ok=True)
+    state_config = _isolate_config_dir(out_dir / 'isolated-config-state', theme)
     cmd = [sys.executable, '-X', 'utf8', str(state_probe),
            '--project-root', str(ROOT), '--module', MODULE, '--class-name', CLASS_NAME,
            '--states', 'collapsed,expanded', '--output-dir', str(out_dir / 'states')]
@@ -461,6 +503,8 @@ def main() -> int:
     parser.add_argument('--scales', default=DEFAULT_SCALES, help='逗号分隔的缩放档，默认 1,1.25,1.5,1.75')
     parser.add_argument('--pages', default=DEFAULT_PAGES,
                         help="逗号分隔的页面名，或 all（全部 8 页）；默认 workspace（仅启动页，快检）")
+    parser.add_argument('--themes', default=DEFAULT_THEMES,
+                        help='逗号分隔的主题，支持 light、dark；默认 light,dark（两套主题各起独立进程）')
     parser.add_argument('--out', default=str(OUT), help='输出目录')
     parser.add_argument('--audit-skips', action='store_true',
                         help='只打印 SKIP 留痕汇总，不跑探针')
@@ -489,7 +533,8 @@ def main() -> int:
     if probe is None:
         entry = record_skip('probe-not-found',
                             {'candidates': probe_candidates(args.probe),
-                             'scales': args.scales, 'pages': args.pages})
+                             'scales': args.scales, 'pages': args.pages,
+                             'themes': args.themes})
         emit('探针: 未找到 → SKIP（不计入判定；已留痕 %s）' % SKIP_LOG.name)
         emit('留痕时间: %s' % entry['at'])
         emit('提示: 设 YANLIN_UI_PROBE 指向 qt_runtime_probe.py，或让 DSH_HOME/skills 下存在 software-dev-guide-agent')
@@ -531,17 +576,31 @@ def main() -> int:
         (OUT_ACTUAL / 'probe_report.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
         return 4
     emit('探针自检: PASS  （与 scripts/probe/PROBE.sha256 一致）')
-    geom_ok, geom_detail, _summary = run_probe(probe, OUT_ACTUAL, args.scales, args.pages)
-    emit('1) 几何/截断/对比度/DPI 矩阵（期望全 0）: %s  %s'
-         % (geom_detail, 'PASS' if geom_ok else 'FAIL'))
 
-    state_verdict, state_detail = run_state_probe(probe, OUT_ACTUAL)
-    emit('2) 折叠态宽度与几何（期望 collapsed=64）: %s  %s' % (state_detail, state_verdict))
+    themes = _requested_themes(args.themes)
+    if themes is None:
+        emit('主题参数非法或为空（%r）：仅支持 light,dark' % (args.themes,))
+        emit('=' * 72)
+        emit('总判定: FAIL')
+        emit('证据目录: %s' % OUT_ACTUAL)
+        (OUT_ACTUAL / 'probe_report.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        return 1
+
+    theme_verdicts = []
+    for theme in themes:
+        # 每套主题独立目录与独立配置：报告互不覆盖，且探针进程从出生就处于该主题。
+        theme_out = OUT_ACTUAL / theme
+        geom_ok, geom_detail, _summary = run_probe(probe, theme_out, args.scales, args.pages,
+                                                   theme=theme)
+        emit('主题 %s: %s  %s' % (theme, geom_detail, 'PASS' if geom_ok else 'FAIL'))
+        state_verdict, state_detail = run_state_probe(probe, theme_out, theme=theme)
+        emit('主题 %s 折叠态: %s  %s' % (theme, state_detail, state_verdict))
+        theme_verdicts.append(geom_ok and state_verdict == 'PASS')
 
     emit('=' * 72)
     # 折叠态只有 PASS / FAIL 两种结论：缺探针、超时、陈旧报告一律 FAIL，
-    # 不再有"SKIP 合成 PASS"这条隐式豁免。
-    total = 'PASS' if (geom_ok and state_verdict == 'PASS') else 'FAIL'
+    # 不再有"SKIP 合成 PASS"这条隐式豁免；总判定要求所有请求主题全部通过。
+    total = 'PASS' if theme_verdicts and all(theme_verdicts) else 'FAIL'
     emit('总判定: %s' % total)
     emit('证据目录: %s' % OUT_ACTUAL)
     (OUT_ACTUAL / 'probe_report.txt').write_text('\n'.join(lines) + '\n', encoding='utf-8')

@@ -92,8 +92,9 @@ class FilterTabs(QWidget):
             if name == self._current:
                 chip.setStyleSheet(
                     ('QPushButton {background:%s;'
-                     ' color:#FFFFFF; border:0; border-radius:%dpx; padding:0 10px; font-size:12px; font-weight:500;}'
-                     ' QPushButton:hover {padding:0 10px;}') % (th['accent'], r_ctrl))
+                     ' color:%s; border:0; border-radius:%dpx; padding:0 10px; font-size:12px; font-weight:500;}'
+                     ' QPushButton:hover {padding:0 10px;}')
+                    % (th['accent'], th.get('on_accent', '#FFFFFF'), r_ctrl))
             elif light:
                 chip.setStyleSheet(
                     f'QPushButton {{background:rgba(15,26,52,0.05); color:{th["text2"]}; border:1px solid {rgba(th["border"])};'
