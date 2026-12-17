@@ -696,6 +696,127 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertEqual(self.page.model_combo.currentData(), 'video-v3')
         self.assertEqual(self.page._editor_values()['model'], 'video-v3')
 
+    def test_model_required_hint_is_not_duplicated_in_generate_hint(self):
+        self.page.new_project()
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page.model_hint.text(), '请先选择复刻模型')
+        self.assertEqual(self.page.generate_hint.text(), '请先选择复刻模型')
+        self.assertFalse(self.page.generate_hint.isVisible())
+        self.assertEqual(self.page.generate_button.toolTip(), '请先选择复刻模型')
+        self.assertFalse(self.page.generate_button.isEnabled())
+
+        # 选模型后，缺素材/缺提示词的 generate_hint 照常显示。
+        self.page.model_combo.setCurrentText('video-v3')
+        flush_layout(self.app, self.page)
+        self.assertTrue(self.page.generate_hint.isVisible())
+        self.assertIn('商品图', self.page.generate_hint.text())
+        self.assertNotEqual(self.page.generate_hint.text(), self.page.model_hint.text())
+
+        # 切英文后未选模型同样不重复显示。
+        self.page.model_combo.setCurrentIndex(self.page.model_combo.findData(''))
+        set_language('en-US')
+        self.page.retranslate_ui()
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page.model_hint.text(), 'Select a replica model first')
+        self.assertFalse(self.page.generate_hint.isVisible())
+        self.assertEqual(self.page.generate_button.toolTip(), 'Select a replica model first')
+        self.page.model_combo.setCurrentText('video-v3')
+        flush_layout(self.app, self.page)
+        self.assertTrue(self.page.generate_hint.isVisible())
+
+    def test_parameter_combos_show_placeholder_until_model_selected(self):
+        def placeholder(combo):
+            getter = getattr(combo, 'placeholderText', None)
+            if callable(getter):
+                return getter()
+            return getattr(combo, '_placeholderText', '')
+
+        self.page.new_project()
+        flush_layout(self.app, self.page)
+        combos = (self.page.ratio_combo, self.page.duration_combo, self.page.resolution_combo)
+        for combo in combos:
+            self.assertEqual(combo.count(), 0)
+            self.assertIsNone(combo.currentData())
+            self.assertEqual(placeholder(combo), '选择模型后可选')
+            self.assertEqual(combo.text(), '选择模型后可选')
+        set_language('en-US')
+        self.page.retranslate_ui()
+        for combo in combos:
+            self.assertEqual(combo.count(), 0)
+            self.assertEqual(placeholder(combo), 'Select a model first')
+        self.page.model_combo.setCurrentText('video-v3')
+        flush_layout(self.app, self.page)
+        for combo in combos:
+            self.assertGreater(combo.count(), 0)
+            self.assertEqual(placeholder(combo), '')
+            self.assertIsNotNone(combo.currentData())
+            self.assertEqual(combo.text(), combo.itemText(combo.currentIndex()))
+
+    def test_skill_combo_lists_replica_hypit_once_as_default(self):
+        self.page.skill_registry.add(Skill(
+            id='custom-skill', name='自定义技能', instructions='只使用自定义技能指令', enabled=True))
+        self.page._refresh_skill_combo()
+        data = [self.page.skill_combo.itemData(i) for i in range(self.page.skill_combo.count())]
+        texts = [self.page.skill_combo.itemText(i) for i in range(self.page.skill_combo.count())]
+        self.assertEqual(data.count('replica-hypit'), 0)
+        self.assertEqual(texts.count('默认 replica-hypit'), 1)
+        self.assertEqual(data, [None, '', 'custom-skill'])
+        # 旧值 'replica-hypit' 映射到默认项，维持三态（None=默认）。
+        self.page.selected_skill_id = 'replica-hypit'
+        self.page._refresh_skill_combo()
+        self.assertIsNone(self.page.selected_skill_id)
+        self.assertIsNone(self.page.skill_combo.currentData())
+
+        self._new()
+        self._materials()
+        self.page.prompt_edit.setPlainText('复刻镜头节奏')
+        self.page.service = Mock(spec=ReplicaService)
+        with patch.object(self.page, '_start_worker') as start:
+            self.page.submit_generation()
+        self.assertEqual(start.call_args.kwargs.get('skill_text'),
+                         self.page.skill_registry.get('replica-hypit').instructions)
+        self.page.skill_combo.setCurrentIndex(self.page.skill_combo.findData(''))
+        with patch.object(self.page, '_start_worker') as start:
+            self.page.submit_generation()
+        self.assertNotIn('skill_text', start.call_args.kwargs)
+        self.page.skill_combo.setCurrentIndex(self.page.skill_combo.findData('custom-skill'))
+        with patch.object(self.page, '_start_worker') as start:
+            self.page.submit_generation()
+        self.assertEqual(start.call_args.kwargs.get('skill_text'), '只使用自定义技能指令')
+
+    def test_placeholder_selection_clears_persisted_model_and_removed_model_keeps_snapshot(self):
+        self.page.new_project()
+        self.page.save_project()
+        identity = self.page.current_project_id
+        self.assertEqual(self.repository.get(identity)['model'], '')
+
+        self.page.model_combo.setCurrentText('video-v3')
+        self.page.save_project()
+        self.assertEqual(self.repository.get(identity)['model'], 'video-v3')
+        placeholder_index = self.page.model_combo.findData('')
+        self.assertEqual(placeholder_index, 0)
+        self.page.model_combo.setCurrentIndex(placeholder_index)
+        self.page.save_project()
+        self.assertEqual(self.repository.get(identity)['model'], '')
+        self.assertEqual(self.page._editor_values()['model'], '')
+
+        self.page.show_projects()
+        self.page.open_project(identity)
+        flush_layout(self.app, self.page)
+        self.assertEqual(self.page.model_combo.currentIndex(), 0)
+        self.assertEqual(self.page.model_combo.currentData(), '')
+        self.assertEqual(self.page._editor_values()['model'], '')
+        self.assertFalse(self.page.generate_button.isEnabled())
+        self.assertEqual(self.page.model_hint.text(), '请先选择复刻模型')
+        self.assertFalse(self.page.generate_hint.isVisible())
+
+        wan = self.repository.create(title='旧版项目', model='wan-3.0', ratio='1:1',
+                                     duration=20, resolution='720p')
+        self.page.open_project(wan['id'])
+        self.page.save_project()
+        self.assertEqual(self.repository.get(wan['id'])['model'], 'wan-3.0')
+        self.assertEqual(self.page.model_hint.text(), '该模型已不再支持，请重新选择模型')
+
 
 class ReplicaNativeMediaTests(unittest.TestCase):
     @classmethod

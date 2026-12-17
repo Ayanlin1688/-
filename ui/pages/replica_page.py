@@ -1176,6 +1176,8 @@ class ReplicaPage(QWidget):
         # Ignored + 显式 minimumWidth：WrapLayout 取 minimumSize 换行，不压缩也不被长文本撑宽。
         self.model_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         self.model_combo.currentIndexChanged.connect(self._model_changed)
+        # 模型选择变化也触发自动保存（占位=清空模型需要持久化）。
+        self.model_combo.currentIndexChanged.connect(self._schedule_save)
         self.model_field.layout().addWidget(self.model_combo)
         self.version_field = self._parameter_host('版本')
         self.version_value = QLabel(f'v{APP_VERSION}', self.version_field)
@@ -1473,10 +1475,13 @@ class ReplicaPage(QWidget):
         none_index = self.skill_combo.count()
         self.skill_combo.addItem(tr('不使用技能'), userData='')
         for skill in enabled_skills:
+            # 默认项已代表 replica-hypit，不再重复列出同 id 技能，避免两个等价选项。
+            if skill.id == 'replica-hypit':
+                continue
             self.skill_combo.addItem(skill.name or skill.id, userData=skill.id)
         self.skill_combo.setEnabled(bool(enabled_skills))
         selected = self.selected_skill_id
-        if selected is None:
+        if selected is None or selected == 'replica-hypit':
             index = default_index if default_index >= 0 else none_index
         elif selected == '':
             index = none_index
@@ -1530,6 +1535,17 @@ class ReplicaPage(QWidget):
         if index < 0:
             index = combo.findData(preferred)
         combo.setCurrentIndex(max(0, index) if combo.count() else -1)
+        # 无选项（未选模型）时显示占位提示，避免三个下拉成为空白控件；
+        # 有可选项时清空占位。语言切换会经 _model_changed 重建并同步翻译。
+        if combo.count():
+            # qfluentwidgets 的 setPlaceholderText 在 currentIndex()==0 时会把显示文本
+            # 一并清空，这里只清内部占位字段，不动当前选中项文本。
+            if hasattr(combo, '_placeholderText'):
+                combo._placeholderText = ''
+            else:
+                combo.setPlaceholderText('')
+        else:
+            combo.setPlaceholderText(tr('选择模型后可选'))
         del blocker
 
     def new_project(self):
@@ -1602,9 +1618,12 @@ class ReplicaPage(QWidget):
             return
         values = self._editor_values()
         if not values.get('model') and project.get('model'):
-            # 未选模型（占位/已下架旧模型）时保存不清空项目里保留的模型快照，
-            # 避免打开旧项目仅保存就丢失原始模型记录。
-            values.pop('model', None)
+            # 区分两种“空”：用户显式选中占位项（index 0、data ''）= 清空模型并写库；
+            # 无可选项（旧已下架 wan-3.0 的 index -1，或模型目录为空）保留旧模型快照。
+            placeholder_selected = (self.model_combo.currentIndex() == 0
+                                    and self.model_combo.currentData() == '')
+            if not placeholder_selected:
+                values.pop('model', None)
         if project.get('task_id') or project.get('status') not in {'draft', 'failed'}:
             return
         try:
@@ -1905,7 +1924,9 @@ class ReplicaPage(QWidget):
         self.generate_button.setEnabled(editable and not reason)
         self.generate_button.setToolTip(reason)
         self.generate_hint.setText(reason)
-        self.generate_hint.setVisible(bool(reason))
+        # 禁用原因与 model_hint 文案相同时只显示一次（model_hint 已展示），
+        # 避免「请先选择复刻模型」等提示在相邻两行重复出现。
+        self.generate_hint.setVisible(bool(reason) and reason != self.model_hint.text().strip())
         self._update_workflow_highlight()
 
     def submit_generation(self):
