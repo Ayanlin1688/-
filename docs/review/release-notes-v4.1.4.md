@@ -15,10 +15,10 @@
 
 | 文件 | 字节数 | SHA256 |
 |---|---:|---|
-| `YanlinMatrix-Setup-4.1.4.exe` | TBD | TBD |
-| `YanlinMatrix-v4.1.4-win64-portable.zip` | TBD | TBD |
-| `YanlinMatrix-Setup-4.1.4-iexpress.exe` | TBD | TBD |
-| `update-manifest.json` | TBD | TBD |
+| `YanlinMatrix-Setup-4.1.4.exe` | 75,113,940 | `fcd6300d847e2426d23cf538335274f0615d484ddd597939dbfb91274edd3304` |
+| `YanlinMatrix-v4.1.4-win64-portable.zip` | 104,094,015 | `d0ebf18c2fb768d6cd5929d9c805c112de03042341e03a328ce7d25c234239e6` |
+| `YanlinMatrix-Setup-4.1.4-iexpress.exe` | 103,687,168 | `bd7b53180d073c8afd4780536d3b99cc4fbe6231be8c81f1247a47a35abb255f` |
+| `update-manifest.json` | 461 | `7c246442bfaedd7d8a5e083cc585a2fd92fba243fad73e1a4af1949269162d2b` |
 
 ## 三、系统要求与已知限制
 
