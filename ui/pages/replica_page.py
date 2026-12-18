@@ -8,6 +8,7 @@ import tempfile
 import threading
 import urllib.parse
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PyQt5.QtCore import (
@@ -15,7 +16,7 @@ from PyQt5.QtCore import (
 )
 from PyQt5.QtGui import QColor, QDesktopServices, QFontMetrics, QImageReader, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
-    QApplication, QBoxLayout, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
+    QApplication, QBoxLayout, QFrame, QGraphicsDropShadowEffect,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QWIDGETSIZE_MAX,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
     QTabBar,
@@ -40,7 +41,7 @@ from ..responsive import (
     CoalescedCall, ContentHeight, WrapLayout, apply_content_grid,
     fit_combo_width, limit_body_text, scrollable_body,
 )
-from ..shell.tokens import CONTENT_MAX, GUTTER
+from ..shell.tokens import GUTTER
 from .. import tokens
 from ..tokens import logical_width, px
 from .video_creation_page import QMediaContent, QMediaPlayer, _VideoPreviewWidget
@@ -71,6 +72,32 @@ _STATUS_TEXT = {
 
 def _status_text(status):
     return tr(_STATUS_TEXT.get(status, '等待确认'))
+
+
+def _timestamp(value):
+    try:
+        stamp = datetime.fromisoformat(str(value or '').replace('Z', '+00:00'))
+        if stamp.tzinfo is None:
+            stamp = stamp.replace(tzinfo=timezone.utc)
+        return stamp.astimezone()
+    except (TypeError, ValueError):
+        return None
+
+
+def _display_timestamp(value):
+    stamp = _timestamp(value)
+    if stamp is not None:
+        return stamp.strftime('%Y/%m/%d %H:%M:%S')
+    text = str(value or '').strip().replace('T', ' ')
+    return text.replace('-', '/')[:19]
+
+
+def _display_clock(value):
+    stamp = _timestamp(value)
+    if stamp is not None:
+        return stamp.strftime('%H:%M:%S')
+    text = str(value or '').replace('T', ' ')
+    return text[11:19] if len(text) >= 19 else '—'
 
 
 def _safe_error(error):
@@ -182,6 +209,9 @@ class _DropZone(QFrame):
 class _PageStack(QStackedWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
+        # QStackedWidget 被加入 layout 后会被 Qt 重挂到 body_content；保存页面引用，
+        # 供历史页按可视高度自适应（不能用 self.parent()，那是内部容器 QWidget）。
+        self._owner = parent
         self._height_call = CoalescedCall(self, self._fit_height, 80)
         self.currentChanged.connect(self._height_call.schedule)
 
@@ -205,6 +235,18 @@ class _PageStack(QStackedWidget):
 
     def _fit_height(self):
         height = max(0, self.heightForWidth(self.width()))
+        # 复刻任务历史页是整页滚动列表：让视图占满可视高度，列表内部自行滚动；
+        # 其它页面（项目列表/编辑器）仍按内容高度自适应。
+        page = self._owner
+        history_page = getattr(page, 'history_page', None)
+        if history_page is not None and self.currentWidget() is history_page:
+            try:
+                viewport = page.body_scroll.viewport().height()
+                margins = page.body_content.layout().contentsMargins()
+                available = viewport - margins.top() - margins.bottom()
+                height = max(height, available)
+            except Exception:
+                pass
         if self.minimumHeight() != height or self.maximumHeight() != height:
             self.setFixedHeight(height)
 
@@ -454,15 +496,8 @@ class _ProjectCard(QFrame):
         self.setMinimumWidth(0)
         self.setCursor(Qt.PointingHandCursor)
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(px(18), px(18), px(18), px(16))
-        layout.setSpacing(px(8))
-        header_row = QHBoxLayout()
-        header_row.setSpacing(px(10))
-        try:
-            shot_count = len(page.repository.list_shots(project['id']) or [])
-        except Exception:
-            shot_count = 0
-        shots_text = tr('{count} 镜').format(count=shot_count if shot_count else 1)
+        layout.setContentsMargins(px(14), px(14), px(14), px(12))
+        layout.setSpacing(px(6))
         self.card_icon_frame = QFrame(self)
         self.card_icon_frame.setObjectName('replicaCardIconFrame')
         self.card_icon_frame.setFixedSize(px(40), px(40))
@@ -470,44 +505,34 @@ class _ProjectCard(QFrame):
         icon_layout = QVBoxLayout(self.card_icon_frame)
         icon_layout.setContentsMargins(0, 0, 0, 0)
         self.card_icon = IconWidget(FIF.MOVIE, self.card_icon_frame)
+        self.card_icon.setObjectName('replicaCardMovieIcon')
+        self.card_icon.setIcon(FIF.MOVIE.icon(color=QColor(materials.palette()['accent'])))
         self.card_icon.setFixedSize(px(20), px(20))
         self.card_icon.setAttribute(Qt.WA_TransparentForMouseEvents)
         icon_layout.addWidget(self.card_icon, 0, Qt.AlignCenter)
-        header_row.addWidget(self.card_icon_frame, 0, Qt.AlignTop)
-
-        title_col = QVBoxLayout()
-        title_col.setContentsMargins(0, 0, 0, 0)
-        title_col.setSpacing(px(3))
+        layout.addWidget(self.card_icon_frame, 0, Qt.AlignLeft)
         title = QLabel(project.get('title') or tr('未命名复刻项目'), self)
         title.setObjectName('replicaProjectTitle')
         title.setWordWrap(True)
         title.setMinimumWidth(0)
         title.setAttribute(Qt.WA_TransparentForMouseEvents)
-        title_col.addWidget(title)
+        layout.addWidget(title)
         ratio_language = f"{project.get('ratio') or '9:16'} · {project.get('language') or 'zh-CN'}"
         ratio_label = QLabel(ratio_language, self)
         ratio_label.setObjectName('replicaProjectRatioLanguage')
         ratio_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        title_col.addWidget(ratio_label)
-        header_row.addLayout(title_col, 1)
-
-        meta_col = QVBoxLayout()
-        meta_col.setContentsMargins(0, 0, 0, 0)
-        meta_col.setSpacing(px(4))
-        self.shots_label = QLabel(shots_text, self)
+        self.shots_label = QLabel('', self)
         self.shots_label.setObjectName('replicaProjectShots')
         self.shots_label.setAlignment(Qt.AlignCenter)
         self.shots_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        meta_col.addWidget(self.shots_label, 0, Qt.AlignRight)
+        self.shots_label.hide()
         status_key = str(project.get('status') or 'draft')
         self.status_label = QLabel(_status_text(status_key), self)
         self.status_label.setObjectName('replicaProjectStatus')
         self.status_label.setProperty('statusTone', status_key)
         self.status_label.setAlignment(Qt.AlignCenter)
         self.status_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        meta_col.addWidget(self.status_label, 0, Qt.AlignRight)
-        header_row.addLayout(meta_col, 0)
-        layout.addLayout(header_row)
+        self.status_label.hide()
 
         summary = ' '.join(str(project.get('prompt') or '').split())
         if len(summary) > 64:
@@ -519,6 +544,7 @@ class _ProjectCard(QFrame):
         self.prompt_summary.setMaximumHeight(px(42))
         self.prompt_summary.setAttribute(Qt.WA_TransparentForMouseEvents)
         layout.addWidget(self.prompt_summary)
+        layout.addWidget(ratio_label)
 
         self.model_label = QLabel(project.get('model') or tr('尚未选择模型'), self)
         self.model_label.setObjectName('replicaProjectModel')
@@ -526,18 +552,13 @@ class _ProjectCard(QFrame):
         self.model_label.hide()
         layout.addWidget(self.model_label)
 
-        layout.addStretch(1)
-
-        footer_row = QHBoxLayout()
-        footer_row.setContentsMargins(0, px(4), 0, 0)
-        footer_row.setSpacing(px(8))
-        timestamp = str(project.get('updated_at') or project.get('created_at') or '')[:16]
+        timestamp = _display_timestamp(project.get('updated_at') or project.get('created_at') or '')
         time_label = QLabel(timestamp, self)
         time_label.setObjectName('replicaProjectTime')
         time_label.setMinimumWidth(0)
-        time_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        time_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         time_label.setAttribute(Qt.WA_TransparentForMouseEvents)
-        footer_row.addWidget(time_label, 1, Qt.AlignVCenter)
+        layout.addWidget(time_label)
 
         self._actions_host = QWidget(self)
         self._actions_host.setObjectName('replicaCardActions')
@@ -553,7 +574,7 @@ class _ProjectCard(QFrame):
         actions.addWidget(self.continue_button)
         self.open_button = ToolButton(FIF.DOWNLOAD, self._actions_host)
         self.open_button.setObjectName('replicaCardOpen')
-        self.open_button.setFixedSize(px(30), px(30))
+        self.open_button.setFixedSize(px(36), px(32))
         self.open_button.setToolTip(tr('下载结果视频'))
         self.open_button.setEnabled(bool(
             (project.get('result_path') and Path(project['result_path']).is_file())
@@ -566,7 +587,7 @@ class _ProjectCard(QFrame):
         self.copy_button.setToolTip(tr('拷贝链接'))
         self.copy_button.setEnabled(bool(project.get('result_url') or project.get('result_path')))
         self.copy_button.clicked.connect(lambda: page.copy_project_result(project))
-        actions.addWidget(self.copy_button)
+        self.copy_button.hide()
         archive_icon = getattr(FIF, 'ARCHIVE', FIF.FOLDER)
         if project.get('archived'):
             self.archive_button = ToolButton(FIF.RETURN, self._actions_host)
@@ -578,17 +599,21 @@ class _ProjectCard(QFrame):
             self.archive_button.setObjectName('replicaCardArchive')
             self.archive_button.setToolTip(tr('归档项目'))
             self.archive_button.clicked.connect(lambda: page.archive_project(project['id']))
-        self.archive_button.setFixedSize(px(30), px(30))
+        self.archive_button.setFixedSize(px(36), px(32))
         actions.addWidget(self.archive_button)
         self.delete_button = ToolButton(FIF.DELETE, self._actions_host)
         self.delete_button.setObjectName('replicaCardDelete')
-        self.delete_button.setFixedSize(px(30), px(30))
+        self.delete_button.setFixedSize(px(36), px(32))
         self.delete_button.setToolTip(tr('删除'))
         self.delete_button.setEnabled(project['id'] not in page._workers and project.get('status') not in {'uploading', 'submitting'})
         self.delete_button.clicked.connect(lambda: page.delete_project(project['id']))
         actions.addWidget(self.delete_button)
-        footer_row.addWidget(self._actions_host, 0, Qt.AlignRight | Qt.AlignVCenter)
-        layout.addLayout(footer_row)
+        self.actions_row = QHBoxLayout()
+        self.actions_row.setContentsMargins(0, 0, 0, 0)
+        self.actions_row.setSpacing(0)
+        self.actions_row.addWidget(self._actions_host, 0, Qt.AlignLeft | Qt.AlignVCenter)
+        self.actions_row.addStretch(1)
+        layout.addLayout(self.actions_row)
 
         self._card_shadow = QGraphicsDropShadowEffect(self)
         self._card_shadow.setBlurRadius(px(14))
@@ -596,16 +621,11 @@ class _ProjectCard(QFrame):
         self._card_shadow.setColor(QColor(15, 23, 42, 14))
         self.setGraphicsEffect(self._card_shadow)
 
-        # B1：操作行任何状态下 opacity 恒 1.0，选中态不得改变按钮可见性/几何。
-        self._actions_opacity = QGraphicsOpacityEffect(self._actions_host)
-        self._actions_opacity.setOpacity(1.0)
-        self._actions_host.setGraphicsEffect(self._actions_opacity)
-
         # 已按 px() 设定尺寸，避免全局缩放再次缩放。
         self.setProperty('studioManagedScale', True)
         self.prompt_summary.setProperty('studioManagedScale', True)
-        self.setMinimumHeight(px(210))
-        self.setMaximumHeight(px(240))
+        self.setMinimumHeight(px(224))
+        self.setMaximumHeight(px(242))
         self._project_id = project['id']
         self._page = page
         self._selected = False
@@ -730,6 +750,10 @@ class ReplicaPage(QWidget):
         self.caption_label = self.page_header.caption_label
         self.replicaTitle = self.page_header.title_label
         body.addWidget(self.page_header)
+        self.new_button = PrimaryPushButton('+ ' + tr('新建复刻项目'), self.page_header)
+        self.new_button.setObjectName('replicaNewProject')
+        self.new_button.clicked.connect(self.new_project)
+        self.page_header.add_action(self.new_button)
         self.message_label = QLabel(self)
         self.message_label.setObjectName('replicaMessage')
         self.message_label.setWordWrap(True)
@@ -737,11 +761,13 @@ class ReplicaPage(QWidget):
         body.addWidget(self.message_label)
         self.stack = _PageStack(self)
         self.stack.currentChanged.connect(self.stack.updateGeometry)
+        self.stack.currentChanged.connect(self._sync_page_header)
         self.stack.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         body.addWidget(self.stack)
         self._build_list()
         self._build_editor()
         self._build_history()
+        self._sync_page_header()
         body.addStretch(1)
         # R1：卡片正文 ≤72 字符宽；_WrappedLabelFit 管理的空态文案保持原样。
         for label in (self.caption_label, self.message_label, self.empty_label,
@@ -757,39 +783,49 @@ class ReplicaPage(QWidget):
         layout = QVBoxLayout(self.history_page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(px(16))
-        layout.setAlignment(Qt.AlignTop)
-        header = WrapLayout(spacing=px(10))
-        self.history_title = QLabel(tr('复刻任务历史'), self.history_page)
+        from ..shell.page_header import PageHeader
+        self.history_header = PageHeader(
+            title=tr('复刻任务历史'),
+            caption=tr('查看所有项目的任务和生成记录，包含已归档项目。'),
+            parent=self.history_page)
+        self.history_title = self.history_header.title_label
         self.history_title.setObjectName('replicaHistoryTitle')
-        header.addWidget(self.history_title)
-        self.history_subtitle = QLabel(
-            tr('查看所有项目的任务和生成记录，包含已归档项目。'), self.history_page)
+        self.history_subtitle = self.history_header.caption_label
         self.history_subtitle.setObjectName('replicaHistorySubtitle')
-        self.history_subtitle.setWordWrap(True)
-        header.addWidget(self.history_subtitle)
+        layout.addWidget(self.history_header)
         self.history_back_button = PushButton(tr('返回项目'), self.history_page)
         self.history_back_button.clicked.connect(self.show_projects)
-        header.addWidget(self.history_back_button)
+        back_icon = getattr(FIF, 'LEFT_ARROW', None)
+        if back_icon is not None:
+            self.history_back_button.setIcon(back_icon.icon())
+        self.history_header.add_action(self.history_back_button)
         self.history_new_button = PrimaryPushButton(tr('新建复刻项目'), self.history_page)
         self.history_new_button.clicked.connect(self.new_project)
-        header.addWidget(self.history_new_button)
-        layout.addLayout(header)
-        controls = WrapLayout(spacing=px(10))
+        self.history_header.add_action(self.history_new_button)
+        self.history_tabs_panel = QFrame(self.history_page)
+        self.history_tabs_panel.setObjectName('replicaHistoryTabsPanel')
+        tabs_panel_layout = QHBoxLayout(self.history_tabs_panel)
+        tabs_panel_layout.setContentsMargins(px(8), px(8), px(8), px(8))
+        tabs_panel_layout.setSpacing(0)
         self.history_tabs = QTabBar(self.history_page)
         self.history_tabs.setObjectName('replicaHistoryTabs')
-        self.history_tabs.setExpanding(False)
+        self.history_tabs.setExpanding(True)
+        self.history_tabs.setDrawBase(False)
         for label, key in (('全部', 'all'), ('进行中', 'active'), ('已完成', 'succeeded'),
                            ('失败', 'failed'), ('已取消', 'cancelled'), ('待核对', 'uncertain')):
             index = self.history_tabs.addTab(tr(label))
             self.history_tabs.setTabData(index, key)
         self.history_tabs.currentChanged.connect(self._refresh_history_page)
-        controls.addWidget(self.history_tabs)
+        tabs_panel_layout.addWidget(self.history_tabs)
+        layout.addWidget(self.history_tabs_panel)
+        controls = QHBoxLayout()
+        controls.setSpacing(px(10))
         self.history_search = LineEdit(self.history_page)
         self.history_search.setObjectName('replicaHistorySearch')
         self.history_search.setPlaceholderText(tr('搜索项目名称或任务 ID'))
         self.history_search.setMinimumWidth(0)
         self.history_search.textChanged.connect(self._refresh_history_page)
-        controls.addWidget(self.history_search)
+        controls.addWidget(self.history_search, 1)
         self.history_refresh_button = PushButton(tr('刷新'), self.history_page)
         self.history_refresh_button.clicked.connect(self._refresh_history_page)
         controls.addWidget(self.history_refresh_button)
@@ -801,11 +837,42 @@ class ReplicaPage(QWidget):
         self.history_list = QListWidget(self.history_page)
         self.history_list.setObjectName('replicaHistoryList')
         self.history_list.setMinimumWidth(0)
-        self.history_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.history_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.history_list.setSpacing(px(10))
         self.history_list.itemClicked.connect(self._history_item_clicked)
-        layout.addWidget(self.history_list)
+        layout.addWidget(self.history_list, 1)
         self.stack.addWidget(self.history_page)
+
+    def _sync_page_header(self, *_):
+        if not hasattr(self, 'stack') or not hasattr(self, 'list_page'):
+            return
+        is_list = self.stack.currentWidget() is self.list_page
+        self.page_header.setVisible(is_list)
+        if hasattr(self, 'editor_header'):
+            self.editor_header.setVisible(self.stack.currentWidget() is self.editor_page)
+        if hasattr(self, 'history_header'):
+            self.history_header.setVisible(self.stack.currentWidget() is self.history_page)
+        self.new_button.setVisible(is_list)
+        if hasattr(self, 'history_page'):
+            self.stack._fit_height()
+
+    def _begin_title_edit(self, event):
+        if not self._can_edit_inputs():
+            return
+        self.editor_header_row.replaceWidget(self.editor_title_label, self.project_title_edit)
+        self.project_title_edit.setText(self.editor_title_label.text())
+        self.project_title_edit.show()
+        self.project_title_edit.setFocus()
+        self.project_title_edit.selectAll()
+
+    def _finish_title_edit(self):
+        if not self.project_title_edit.isVisible():
+            return
+        title = self.project_title_edit.text().strip() or tr('新建复刻项目')
+        self.editor_title_label.setText(title)
+        self.editor_header_row.replaceWidget(self.project_title_edit, self.editor_title_label)
+        self.project_title_edit.hide()
+        self.save_project()
 
     def _history_project_matches(self, project):
         search = self.history_search.text().strip().lower() if hasattr(self, 'history_search') else ''
@@ -822,47 +889,132 @@ class ReplicaPage(QWidget):
             return status == key
         return True
 
-    def _history_card_widget(self, project):
+    def _history_message(self, project):
+        value = project.get('error') or project.get('status_message') or project.get('message') or ''
+        for _ in range(3):
+            if isinstance(value, dict):
+                value = next((value.get(key) for key in
+                              ('message', 'detail', 'text', 'error', 'status_message')
+                              if value.get(key)), '')
+            elif isinstance(value, (list, tuple)):
+                value = next((part for part in value if part), '')
+            else:
+                break
+        message = str(value or '').strip()
+        if message and not any(marker in message.casefold() for marker in
+                                ('[circular]', '[object object]', 'object at 0x')):
+            return _safe_error(message)
+        status = str(project.get('status') or '')
+        if status == 'succeeded':
+            return tr('作业已完成')
+        if status == 'cancelled':
+            return tr('作业已取消')
+        if status == 'uncertain':
+            return tr('失联前的远端请求仍需核对')
+        if status in _POLL_STATES:
+            return tr('正在获取生成结果')
+        return tr('暂无运行消息')
+
+    @staticmethod
+    def _elapsed_text(project):
+        def parse(value):
+            try:
+                stamp = datetime.fromisoformat(str(value or '').replace('Z', '+00:00'))
+                return stamp if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+            except (TypeError, ValueError):
+                return None
+        created = parse(project.get('created_at'))
+        updated = parse(project.get('updated_at'))
+        if created is None:
+            return '—'
+        terminal = project.get('status') not in _POLL_STATES | {'uploading', 'submitting'}
+        end = updated if terminal and updated else datetime.now(timezone.utc)
+        seconds = max(0, int((end - created).total_seconds()))
+        if seconds >= 3600:
+            return f'{seconds // 3600}:{(seconds % 3600) // 60:02d}:{seconds % 60:02d}'
+        return f'{seconds // 60}:{seconds % 60:02d}'
+
+    def _history_card_widget(self, project, number=1):
         card = QFrame(self.history_list)
         card.setObjectName('replicaHistoryCard')
+        card.setMinimumHeight(px(124))
         row = QHBoxLayout(card)
-        row.setContentsMargins(px(14), px(10), px(14), px(10))
-        row.setSpacing(px(12))
+        row.setContentsMargins(px(12), px(8), px(12), px(8))
+        row.setSpacing(px(10))
+
+        serial = QLabel(str(number), card)
+        serial.setObjectName('replicaHistorySerial')
+        serial.setAlignment(Qt.AlignCenter)
+        serial.setFixedWidth(px(24))
+        row.addWidget(serial, 0, Qt.AlignVCenter)
+
+        icon_frame = QFrame(card)
+        icon_frame.setObjectName('replicaHistoryIconFrame')
+        icon_frame.setFixedSize(px(64), px(64))
+        icon_layout = QVBoxLayout(icon_frame)
+        icon_layout.setContentsMargins(0, 0, 0, 0)
+        icon = IconWidget(FIF.MOVIE, icon_frame)
+        icon.setObjectName('replicaHistoryMovieIcon')
+        icon.setIcon(FIF.MOVIE.icon(color=QColor(materials.palette()['accent'])))
+        icon.setFixedSize(px(28), px(28))
+        icon_layout.addWidget(icon, 0, Qt.AlignCenter)
+        row.addWidget(icon_frame, 0, Qt.AlignVCenter)
+
         body = QVBoxLayout()
         body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(px(3))
+        body.setSpacing(px(2))
+        top = QHBoxLayout()
+        top.setSpacing(px(8))
+        stamp = QLabel(_display_timestamp(project.get('created_at') or project.get('updated_at') or ''), card)
+        stamp.setObjectName('replicaHistoryTimestamp')
+        top.addWidget(stamp, 0, Qt.AlignVCenter)
+        model = QLabel(str(project.get('model') or 'default_seedance'), card)
+        model.setObjectName('replicaHistoryModel')
+        model.setToolTip(str(project.get('model') or ''))
+        top.addWidget(model, 0, Qt.AlignVCenter)
+        status = QLabel(_status_text(project.get('status')), card)
+        status.setObjectName('replicaHistoryStatus')
+        status.setProperty('statusTone', str(project.get('status') or 'uncertain'))
+        top.addWidget(status, 0, Qt.AlignVCenter)
+        top.addStretch(1)
+        body.addLayout(top)
+
         title = QLabel(project.get('title') or tr('未命名的复刻项目'), card)
         title.setObjectName('replicaHistoryProjectTitle')
-        title.setWordWrap(True)
+        title.setWordWrap(False)
         body.addWidget(title)
-        task_id = project.get('task_id') or tr('暂无任务 ID')
-        meta = QLabel(f"{tr('ID')} · {project.get('id', '')} · {task_id}", card)
+        meta = QLabel(f"{tr('ID')} · {project.get('id', '')}", card)
         meta.setObjectName('replicaHistoryTaskId')
-        meta.setWordWrap(True)
+        meta.setWordWrap(False)
         body.addWidget(meta)
-        message = project.get('error') or (
-            tr('作业已完成') if project.get('status') == 'succeeded' else
-            tr('正在获取生成结果') if project.get('status') in _POLL_STATES else
-            tr('暂无运行消息'))
-        message_label = QLabel(str(message), card)
+        message_label = QLabel(self._history_message(project), card)
         message_label.setObjectName('replicaHistoryMessage')
-        message_label.setWordWrap(True)
+        message_label.setWordWrap(False)
+        message_label.setMaximumHeight(px(18))
         body.addWidget(message_label)
-        updated = str(project.get('updated_at') or project.get('created_at') or '')[:19]
-        progress = int(float(project.get('last_progress') or 0))
-        details = QLabel(f"{_status_text(project.get('status'))} · {progress}% · {updated}", card)
+        updated_at = _display_clock(project.get('updated_at') or project.get('created_at') or '')
+        details = QLabel(
+            tr('已用时间 {elapsed}    后台更新于 {updated}').format(
+                elapsed=self._elapsed_text(project), updated=updated_at), card)
         details.setObjectName('replicaHistoryDetails')
         body.addWidget(details)
+        progress = max(0, min(100, int(float(project.get('last_progress') or 0))))
         bar = QProgressBar(card)
+        bar.setObjectName('replicaHistoryProgress')
         bar.setRange(0, 100)
         bar.setValue(progress)
         bar.setTextVisible(False)
-        bar.setMaximumHeight(px(6))
+        bar.setFixedHeight(px(6))
         body.addWidget(bar)
+        percent = QLabel(f'{progress}%', card)
+        percent.setObjectName('replicaHistoryPercent')
+        body.addWidget(percent)
         row.addLayout(body, 1)
+
         actions = QVBoxLayout()
         actions.setContentsMargins(0, 0, 0, 0)
-        open_button = PushButton(tr('打开复刻项目'), card)
+        actions.setSpacing(px(8))
+        open_button = PrimaryPushButton(tr('打开复刻项目'), card)
         open_button.setObjectName('replicaHistoryOpen')
         open_button.clicked.connect(lambda: self.open_project(project['id']))
         actions.addWidget(open_button)
@@ -881,15 +1033,15 @@ class ReplicaPage(QWidget):
     def _refresh_history_page(self, *_):
         self.history_list.clear()
         try:
-            projects = self.repository.list_projects()
+            all_projects = self.repository.list_projects(include_archived=True)
         except Exception as error:
             self._warning(_safe_error(error))
-            projects = []
-        projects = [project for project in projects if self._history_project_matches(project)]
+            all_projects = []
+        projects = [project for project in all_projects if self._history_project_matches(project)]
         projects = sorted(projects, key=lambda project: str(project.get('updated_at') or ''), reverse=True)
         counts = {'all': 0, 'active': 0, 'succeeded': 0, 'failed': 0,
                   'cancelled': 0, 'uncertain': 0}
-        for project in self.repository.list_projects():
+        for project in all_projects:
             counts['all'] += 1
             status = str(project.get('status') or '')
             if status in counts:
@@ -901,17 +1053,16 @@ class ReplicaPage(QWidget):
                   'failed': '失败', 'cancelled': '已取消', 'uncertain': '待核对'}
         for index in range(self.history_tabs.count()):
             key = self.history_tabs.tabData(index)
-            self.history_tabs.setTabText(index, tr(labels.get(key, key)) + f" ({counts.get(key, 0)})")
+            self.history_tabs.setTabText(index, tr(labels.get(key, key)) + f" {counts.get(key, 0)}")
         self.history_empty_label.setVisible(not projects)
         self.history_list.setVisible(bool(projects))
-        for project in projects:
-            title = project.get('title') or tr('未命名的复刻项目')
-            status = _status_text(project.get('status'))
-            updated = str(project.get('updated_at') or project.get('created_at') or '')[:16]
-            item = QListWidgetItem(f'{title}    {status}    {updated}')
+        for number, project in enumerate(projects, 1):
+            item = QListWidgetItem('')
             item.setData(Qt.UserRole, project.get('id'))
             self.history_list.addItem(item)
-            self.history_list.setItemWidget(item, self._history_card_widget(project))
+            card = self._history_card_widget(project, number)
+            self.history_list.setItemWidget(item, card)
+            item.setSizeHint(QSize(0, max(px(124), card.sizeHint().height())))
 
     def _history_item_clicked(self, item):
         project_id = item.data(Qt.UserRole)
@@ -937,7 +1088,7 @@ class ReplicaPage(QWidget):
         layout.setAlignment(Qt.AlignTop)
         self.list_content = QWidget(self.list_page)
         self.list_content.setMinimumWidth(0)
-        self.list_content.setMaximumWidth(px(CONTENT_MAX))
+        self.list_content.setMaximumWidth(QWIDGETSIZE_MAX)
         self.list_content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
         content_layout = QVBoxLayout(self.list_content)
         content_layout.setContentsMargins(0, 0, 0, 0)
@@ -955,6 +1106,7 @@ class ReplicaPage(QWidget):
         for key in ('draft', 'queued', 'processing', 'succeeded', 'failed', 'uncertain', 'cancelled'):
             self.status_filter.addItem(_status_text(key), userData=key)
         fit_combo_width(self.status_filter)
+        self.status_filter.setCurrentIndex(1)
         self.status_filter.currentIndexChanged.connect(self.refresh_projects)
         controls.addWidget(self.status_filter)
         self.refresh_button = PushButton(tr('刷新'), self.list_content)
@@ -962,10 +1114,7 @@ class ReplicaPage(QWidget):
         controls.addWidget(self.refresh_button)
         self.history_nav_button = PushButton(tr('历史'), self.list_content)
         self.history_nav_button.clicked.connect(self._show_history_page)
-        controls.addWidget(self.history_nav_button)
-        self.new_button = PrimaryPushButton(tr('新建复刻项目'), self.list_content)
-        self.new_button.clicked.connect(self.new_project)
-        controls.addWidget(self.new_button)
+        self.history_nav_button.hide()
         content_layout.addLayout(controls)
         self.empty_label = QLabel(tr('新建后上传原片，系统会自动拆镜并给出结构模板。'), self.list_content)
         self.empty_label.setWordWrap(True)
@@ -973,7 +1122,7 @@ class ReplicaPage(QWidget):
         content_layout.addWidget(self.empty_label)
         self.cards_host = QWidget(self.list_content)
         self.cards_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        self.cards_layout = WrapLayout(self.cards_host, spacing=px(14), card_width=300,
+        self.cards_layout = WrapLayout(self.cards_host, spacing=px(16), card_width=315,
                                        max_columns=5, stretch_cards=False)
         self._cards_height = ContentHeight(self.cards_host)
         content_layout.addWidget(self.cards_host)
@@ -1028,16 +1177,16 @@ class ReplicaPage(QWidget):
         self.reference_preview.setVisible(has_video)
         self.images_empty.setVisible(not has_images)
         self.images_host.setVisible(has_images)
-        # A1: 空态时盒子严格 200；有缩略图时按内容增高，不裁掉已添加的商品图。
+        # 空态高度贴近原版，加入缩略图后按内容增高，避免裁切商品图。
         if has_images:
-            self.images_box.setMinimumHeight(tokens.METRICS['DROPZONE_H'])
+            self.images_box.setMinimumHeight(px(tokens.METRICS['DROPZONE_H']))
             self.images_box.setMaximumHeight(QWIDGETSIZE_MAX)
         else:
-            self.images_box.setFixedHeight(tokens.METRICS['DROPZONE_H'])
+            self.images_box.setFixedHeight(px(tokens.METRICS['DROPZONE_H']))
         if hasattr(self, 'choose_video_button'):
             self.choose_video_button.setText(tr('更换') if has_video else tr('手动上传'))
 
-    def _card(self, title, section_number=None, heading_note=None):
+    def _card(self, title, section_number=None, heading_note=None, section_label=None):
         frame = GlassSurface(self.editor_page, radius=16)
         frame.setObjectName('replicaCard')
         frame.setMinimumWidth(0)
@@ -1051,21 +1200,20 @@ class ReplicaPage(QWidget):
         if section_number:
             heading = QHBoxLayout()
             heading.setSpacing(px(8))
-            number = QLabel(section_number, frame)
+            number = QLabel(
+                f"{tr(section_number)} · {tr(section_label or title)}", frame)
             number.setObjectName('replicaSectionNumber')
             heading.addWidget(number, 0, Qt.AlignVCenter)
-            heading.addWidget(label, 0, Qt.AlignLeft | Qt.AlignBaseline)
+            heading.addStretch(1)
             if heading_note is not None:
                 note = QLabel(tr(heading_note), frame)
                 note.setObjectName('replicaHeadingNote')
                 note.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
                 note.setMinimumWidth(0)
                 frame.heading_note_label = note
-                heading.addStretch(1)
                 heading.addWidget(note, 0, Qt.AlignRight | Qt.AlignBaseline)
-            else:
-                heading.addStretch(1)
             layout.addLayout(heading)
+            layout.addWidget(label)
         else:
             layout.addWidget(label)
         return frame, layout, label
@@ -1075,30 +1223,83 @@ class ReplicaPage(QWidget):
         outer = QVBoxLayout(self.editor_page)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(px(16))
-        header = WrapLayout(spacing=px(10))
-        self.back_button = PushButton(tr('返回项目'), self.editor_page)
+        self.editor_header = QWidget(self.editor_page)
+        self.editor_header.setObjectName('replicaEditorHeader')
+        editor_header_layout = QVBoxLayout(self.editor_header)
+        editor_header_layout.setContentsMargins(0, 0, 0, 0)
+        editor_header_layout.setSpacing(px(2))
+        header = QHBoxLayout()
+        self.editor_header_row = header
+        header.setContentsMargins(0, 0, 0, 0)
+        header.setSpacing(px(8))
+        self.back_button = PushButton(tr('返回项目'), self.editor_header)
         self.back_button.clicked.connect(self.show_projects)
-        header.addWidget(self.back_button)
-        self.project_title_edit = LineEdit(self.editor_page)
-        self.project_title_edit.setPlaceholderText(tr('项目标题'))
+        self.back_button.hide()
+        self.editor_title_label = QLabel(tr('新建复刻项目'), self.editor_header)
+        self.editor_title_label.setObjectName('replicaEditorVisibleTitle')
+        self.editor_title_label.setWordWrap(False)
+        self.editor_title_label.setMinimumWidth(0)
+        self.editor_title_label.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.project_title_edit = LineEdit(self.editor_header)
+        self.project_title_edit.setObjectName('replicaEditorTitle')
+        self.project_title_edit.setPlaceholderText(tr('新建复刻项目'))
         self.project_title_edit.setMaxLength(120)
         self.project_title_edit.setMinimumWidth(0)
-        self.project_title_edit.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.project_title_edit.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.project_title_edit.setFixedHeight(px(34))
         self.project_title_edit.textChanged.connect(self._schedule_save)
-        header.addWidget(self.project_title_edit)
-        self.save_button = PushButton(tr('保存项目'), self.editor_page)
+        self.project_title_edit.editingFinished.connect(self._finish_title_edit)
+        self.editor_title_label.installEventFilter(self)
+        self.project_title_edit.hide()
+        header.addWidget(self.editor_title_label, 1)
+        self.save_button = PushButton(tr('保存项目'), self.editor_header)
         self.save_button.clicked.connect(self.save_project)
-        header.addWidget(self.save_button)
-        self.history_button = PushButton(tr('历史任务'), self.editor_page)
+        self.save_button.hide()
+        self.history_button = PushButton(tr('历史任务'), self.editor_header)
         self.history_button.clicked.connect(self._open_history)
         header.addWidget(self.history_button)
-        self.active_projects_button = PushButton(tr('进行中的项目'), self.editor_page)
+        self.active_projects_button = PushButton(tr('进行中的项目'), self.editor_header)
         self.active_projects_button.clicked.connect(self._show_active_projects)
-        header.addWidget(self.active_projects_button)
-        self.version_label = QLabel(f'v{APP_VERSION}', self.editor_page)
+        header.insertWidget(1, self.active_projects_button)
+        self.version_label = QLabel(f'v{APP_VERSION}', self.editor_header)
         self.version_label.setObjectName('replicaVersionLabel')
-        header.addWidget(self.version_label)
-        outer.addLayout(header)
+        self.version_label.hide()
+        editor_header_layout.addLayout(header)
+        self.editor_caption = QLabel(
+            tr('导入参考视频与商品图片，生成复刻视频'), self.editor_header)
+        self.editor_caption.setObjectName('replicaEditorCaption')
+        editor_header_layout.addWidget(self.editor_caption)
+        outer.addWidget(self.editor_header)
+
+        self.processing_banner = QFrame(self.editor_page)
+        self.processing_banner.setObjectName('replicaProcessingBanner')
+        processing_layout = QVBoxLayout(self.processing_banner)
+        processing_layout.setContentsMargins(px(14), px(10), px(14), px(10))
+        processing_layout.setSpacing(px(8))
+        processing_header = QHBoxLayout()
+        self.processing_message_label = QLabel(self.processing_banner)
+        self.processing_message_label.setObjectName('replicaProcessingMessage')
+        self.processing_message_label.setWordWrap(True)
+        processing_header.addWidget(self.processing_message_label, 1)
+        self.check_status_button = PushButton(tr('检查运行状态'), self.processing_banner)
+        self.check_status_button.setObjectName('replicaCheckStatus')
+        self.check_status_button.clicked.connect(self.check_current_status)
+        processing_header.addWidget(self.check_status_button)
+        self.cancel_job_button = PushButton(tr('取消作业'), self.processing_banner)
+        self.cancel_job_button.setObjectName('replicaCancelJob')
+        self.cancel_job_button.clicked.connect(self.cancel_current_job)
+        processing_header.addWidget(self.cancel_job_button)
+        processing_layout.addLayout(processing_header)
+        self.progress_bar = QProgressBar(self.processing_banner)
+        self.progress_bar.setObjectName('replicaProcessingProgress')
+        self.progress_bar.setRange(0, 100)
+        processing_layout.addWidget(self.progress_bar)
+        self.processing_percent_label = QLabel('0%', self.processing_banner)
+        self.processing_percent_label.setObjectName('replicaProcessingPercent')
+        self.processing_percent_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        processing_layout.addWidget(self.processing_percent_label)
+        self.processing_banner.hide()
+        outer.addWidget(self.processing_banner)
         self.editor_banner = QFrame(self.editor_page)
         self.editor_banner.setObjectName('replicaEditorBanner')
         banner_layout = QVBoxLayout(self.editor_banner)
@@ -1132,11 +1333,11 @@ class ReplicaPage(QWidget):
         left = QVBoxLayout(self.left_column)
         left.setContentsMargins(0, 0, 0, 0)
         left.setSpacing(px(16))
-        self.materials_card, material, self.materials_title = self._card('参考素材', '01')
-        self.materials_sync_label = QLabel(tr('本地立即可用，远端自动同步'), self.materials_card)
+        self.materials_card, material, self.materials_title = self._card(
+            '参考素材', '01', heading_note='本地立即可用，远端自动同步',
+            section_label=tr('素材'))
+        self.materials_sync_label = self.materials_card.heading_note_label
         self.materials_sync_label.setObjectName('replicaMaterialsSync')
-        self.materials_sync_label.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.materials_sync_label.setMinimumWidth(0)
         self.material_columns = QBoxLayout(QBoxLayout.LeftToRight)
         self.material_columns.setSpacing(tokens.SPACE['md'])
         video_panel = QWidget(self.materials_card)
@@ -1154,11 +1355,12 @@ class ReplicaPage(QWidget):
         video_header_spacer.setFixedHeight(tokens.METRICS['DROPZONE_HEADER_H'])
         video_header.addWidget(video_header_spacer)
         video_panel_layout.addWidget(self.video_header)
+        self.video_header.hide()
         self.video_drop = _DropZone(self.materials_card)
         self.video_drop.setObjectName('replicaDropZone')
         self.video_drop.setMinimumWidth(0)
         self.video_drop.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.video_drop.setFixedHeight(tokens.METRICS['DROPZONE_H'])
+        self.video_drop.setFixedHeight(px(tokens.METRICS['DROPZONE_H']))
         video = QVBoxLayout(self.video_drop)
         video.setContentsMargins(0, 0, 0, tokens.METRICS['CONTENT_INSET'])
         video.setSpacing(tokens.SPACE['sm'])
@@ -1188,12 +1390,17 @@ class ReplicaPage(QWidget):
         self.video_url_button = PushButton(tr('导入'), self.video_url_row)
         self.video_url_button.setFixedSize(tokens.METRICS['URL_BTN_W'], tokens.METRICS['CONTROL_H'])
         self.video_url_button.clicked.connect(self._import_video_url)
+        self.video_url_row.setObjectName('replicaMaterialToolbar')
+        video.removeWidget(self.choose_video_button)
+        self.choose_video_button.setParent(self.video_url_row)
+        video_url_row.addWidget(self.choose_video_button, 0)
         video_url_row.addWidget(self.video_url_edit, 1)
         video_url_row.addWidget(self.video_url_button, 0)
         video_panel_layout.addWidget(self.video_url_row)
         self.video_hint = QLabel(tr('视频单个最多200MB，超过48MB会自动压缩后上传。'), video_panel)
         self.video_hint.setWordWrap(True)
         video_panel_layout.addWidget(self.video_hint)
+        self.video_hint.hide()
         image_panel = QWidget(self.materials_card)
         image_panel.setMinimumWidth(0)
         image_panel.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
@@ -1210,12 +1417,13 @@ class ReplicaPage(QWidget):
         self.product_label.setMinimumWidth(0)
         image_header.addWidget(self.product_label)
         image_panel_layout.addWidget(self.image_header)
+        self.image_header.hide()
         # A1: 图片侧统一盒体，空态与缩略图网格互斥，按钮固定在盒内距底 CONTENT_INSET。
         self.images_box = _DropZone(self.materials_card)
         self.images_box.setObjectName('replicaDropZone')
         self.images_box.setMinimumWidth(0)
         self.images_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
-        self.images_box.setFixedHeight(tokens.METRICS['DROPZONE_H'])
+        self.images_box.setFixedHeight(px(tokens.METRICS['DROPZONE_H']))
         images_box_layout = QVBoxLayout(self.images_box)
         images_box_layout.setContentsMargins(0, 0, 0, tokens.METRICS['CONTENT_INSET'])
         images_box_layout.setSpacing(tokens.SPACE['sm'])
@@ -1251,6 +1459,13 @@ class ReplicaPage(QWidget):
         self.images_url_button = PushButton(tr('导入'), self.image_url_row)
         self.images_url_button.setFixedSize(tokens.METRICS['URL_BTN_W'], tokens.METRICS['CONTROL_H'])
         self.images_url_button.clicked.connect(self._import_image_url)
+        self.image_url_row.setObjectName('replicaMaterialToolbar')
+        images_box_layout.removeWidget(self.add_images_button)
+        self.add_images_button.setParent(self.image_url_row)
+        self.product_label.setParent(self.image_url_row)
+        self.product_label.setFixedWidth(px(68))
+        image_url_row.addWidget(self.product_label, 0)
+        image_url_row.addWidget(self.add_images_button, 0)
         image_url_row.addWidget(self.images_url_edit, 1)
         image_url_row.addWidget(self.images_url_button, 0)
         image_panel_layout.addWidget(self.image_url_row)
@@ -1263,75 +1478,116 @@ class ReplicaPage(QWidget):
         self.material_footer_hint.setObjectName('replicaMaterialFooterHint')
         self.material_footer_hint.setWordWrap(True)
         self.material_footer_hint.setMinimumWidth(0)
-        # A1: 同步说明进 footer 右侧，右内距 CONTENT_INSET，不再覆盖卡片头部。
+        # 原版：同步说明在 01·素材 标题右上方；footer 只留提交时自动同步提示。
         materials_footer = QHBoxLayout()
         materials_footer.setContentsMargins(0, 0, 0, 0)
         materials_footer.setSpacing(tokens.METRICS['CONTENT_INSET'])
         materials_footer.addWidget(self.material_footer_hint, 1, Qt.AlignVCenter)
-        materials_footer.addWidget(self.materials_sync_label, 0, Qt.AlignRight | Qt.AlignVCenter)
         material.addLayout(materials_footer)
         left.addWidget(self.materials_card)
         self.prompt_card, prompt, self.prompt_title = self._card(
-            '复刻要求', '02', heading_note='字幕和声音可按提示词自由处理')
+            '复刻要求', '02', heading_note='字幕和声音可按提示词自由处理',
+            section_label=tr('指令'))
         self.prompt_hint_label = self.prompt_card.heading_note_label
         self.prompt_edit = QPlainTextEdit(self.prompt_card)
         self.prompt_edit.setObjectName('replicaPrompt')
         self.prompt_edit.setPlaceholderText(tr('例如：保持参考视频的动作、镜头和节奏，将原商品全部替换为参考商品；禁止原商品出现在尾帧、边缘、遮挡区域、反射和残影中。'))
-        self.prompt_edit.setFixedHeight(px(170))
+        self.prompt_edit.setFixedHeight(px(96))
         self.prompt_edit.textChanged.connect(self._prompt_changed)
         prompt.addWidget(self.prompt_edit)
         self.prompt_count_label = QLabel(self.prompt_card)
         self.prompt_count_label.setWordWrap(True)
         prompt.addWidget(self.prompt_count_label)
+        self.prompt_count_label.hide()
         self.prompt_limit_hint = QLabel(self.prompt_card)
         self.prompt_limit_hint.setWordWrap(True)
         prompt.addWidget(self.prompt_limit_hint)
+        self.prompt_limit_hint.hide()
         self.notes_edit = QPlainTextEdit(self.prompt_card)
         self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
         self.notes_edit.setFixedHeight(px(70))
         self.notes_edit.textChanged.connect(self._schedule_save)
         prompt.addWidget(self.notes_edit)
+        self.notes_edit.hide()
         self.language_combo = ComboBox(self.prompt_card)
         self.language_combo.addItem(tr('中文（简体）'), userData='zh-CN')
         self.language_combo.addItem('English', userData='en-US')
         self.language_combo.currentIndexChanged.connect(self._schedule_save)
         prompt.addWidget(self.language_combo)
+        self.language_combo.hide()
         # 参数行（模型/版本/画幅/时长/分辨率/开始生成）改为显示在指令卡内，紧跟语言选择之后；
         # 独立的 parameters_card 仍会创建并保留其控件，仅隐藏不再单独展示，避免破坏既有测试依赖。
         self.parameters_card, parameters, self.parameters_title = self._card('模型与参数')
-        self.parameter_layout = WrapLayout(spacing=px(10))
+        self.parameter_layout = WrapLayout(spacing=px(4))
         self.model_field = self._parameter_host('模型')
         self.model_combo = ModelComboBox(self.model_field)
         self.model_combo.setFixedHeight(px(33))
-        # A4: 模型/版本按 token 钉住最小宽，宽度不足由 WrapLayout 换行而不压缩。
-        self.model_combo.setMinimumWidth(tokens.METRICS['COMBO_MIN_W_MODEL'])
-        # Ignored + 显式 minimumWidth：WrapLayout 取 minimumSize 换行，不压缩也不被长文本撑宽。
-        self.model_combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.model_combo.setMinimumWidth(px(116))
+        self.model_combo.setFixedWidth(px(112))
+        self.model_combo.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        self.model_field.setFixedWidth(px(112))
         self.model_combo.currentIndexChanged.connect(self._model_changed)
         self.model_field.layout().addWidget(self.model_combo)
-        self.version_field = self._parameter_host('版本')
+        self.version_field = self._parameter_host(tr('模型版本'))
+        self.version_field.setFixedWidth(px(150))
         self.version_value = QLabel(f'v{APP_VERSION}', self.version_field)
         self.version_value.setObjectName('replicaVersionValue')
         self.version_value.setWordWrap(False)
-        self.version_value.setMinimumWidth(tokens.METRICS['COMBO_MIN_W'])
-        self.version_value.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        self.version_value.setMinimumWidth(0)
+        self.version_value.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.version_success_label = QLabel(tr('成功率 —'), self.version_field)
+        self.version_success_label.setObjectName('replicaSuccessRate')
+        version_row = QWidget(self.version_field)
+        version_row_layout = QHBoxLayout(version_row)
+        version_row_layout.setContentsMargins(0, 0, 0, 0)
+        version_row_layout.setSpacing(px(6))
+        version_row_layout.addWidget(self.version_value, 1)
+        version_row_layout.addWidget(self.version_success_label, 0)
+        self.version_success_label.setToolTip(tr('暂无本地完成记录'))
         # 规范里的 version_combo 即本页只读“版本/已选模型 id”控件；保持原功能不变。
         self.version_combo = self.version_value
-        self.version_field.layout().addWidget(self.version_value)
+        self.version_field.layout().addWidget(version_row)
         self.ratio_combo = self._parameter_combo('画幅', parameters)
         self.duration_combo = self._parameter_combo('时长', parameters)
         self.resolution_combo = self._parameter_combo('分辨率', parameters)
         self.duration_combo.currentIndexChanged.connect(self._duration_changed)
+        self.parameter_capsule = QFrame(self.prompt_card)
+        self.parameter_capsule.setObjectName('replicaParameterCapsule')
+        capsule_layout = QHBoxLayout(self.parameter_capsule)
+        capsule_layout.setContentsMargins(px(6), 0, px(6), 0)
+        capsule_layout.setSpacing(px(2))
+        for index, (host, combo, width) in enumerate((
+                (self.ratio_combo.parentWidget(), self.ratio_combo, 80),
+                (self.duration_combo.parentWidget(), self.duration_combo, 56),
+                (self.resolution_combo.parentWidget(), self.resolution_combo, 80))):
+            self.parameter_layout.removeWidget(host)
+            host.hide()
+            host.layout().removeWidget(combo)
+            combo.setParent(self.parameter_capsule)
+            combo.setMinimumWidth(px(width))
+            combo.setFixedWidth(px(width))
+            combo.setFixedHeight(px(33))
+            capsule_layout.addWidget(combo)
+            if index < 2:
+                separator = QLabel('·', self.parameter_capsule)
+                separator.setObjectName('replicaParameterSeparator')
+                capsule_layout.addWidget(separator)
+        self.parameter_layout.addWidget(self.parameter_capsule)
+
         self.generation_action = GlassActionBar(self.parameters_card)
         self.generation_action.setMinimumWidth(0)
         self.generation_action.setFixedHeight(self._parameter_host_height())
-        self.generation_action.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.generation_action.setFixedWidth(px(160))
+        self.generation_action.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
         generation_action_layout = QVBoxLayout(self.generation_action)
         generation_action_layout.setContentsMargins(px(10), px(8), px(10), px(8))
         self.parameter_layout.addWidget(self.generation_action)
-        self.generate_button = GlassPrimaryButton(tr('开始复刻'), self.generation_action)
+        generation_item = self.parameter_layout.takeAt(self.parameter_layout.count() - 1)
+        self.parameter_layout.items.insert(0, generation_item)
+        self.parameter_layout.invalidate()
+        self.generate_button = GlassPrimaryButton(tr('开始生成复刻'), self.generation_action)
         self.generate_button.setObjectName('replicaGenerateBtn')
-        self.generate_button.setMinimumHeight(px(38))
+        self.generate_button.setFixedHeight(px(34))
         self.generate_button.clicked.connect(self.submit_generation)
         generation_action_layout.addWidget(self.generate_button)
         self.model_hint = QLabel(self.prompt_card)
@@ -1354,7 +1610,8 @@ class ReplicaPage(QWidget):
         right = QVBoxLayout(self.right_column)
         right.setContentsMargins(0, 0, 0, 0)
         right.setSpacing(px(16))
-        self.result_card, result, self.result_title = self._card('生成预览', '03')
+        self.result_card, result, self.result_title = self._card(
+            '生成预览', '03', section_label=tr('结果'))
         self.result_preview = _AspectPreview(
             '生成结果会显示在这里\n提交后可在此预览视频', self.result_card)
         self.result_preview.setStyleSheet('QFrame#replicaPreview {border-style:dashed;}')
@@ -1363,6 +1620,8 @@ class ReplicaPage(QWidget):
         self.result_empty = self._empty_state(FIF.PLAY, '生成结果会显示在这里', '提交后可在此预览视频', self.result_card,
                                               action_icon=FIF.PLAY, action_slot=self.submit_generation,
                                               action_object_name='replicaResultEmptyAction')
+        # 原版结果预览占位是白底虚线框；素材拖放区才是浅灰实底。
+        self.result_empty.setProperty('resultPreviewCue', True)
         result.addWidget(self.result_empty)
         self.result_preview.hide()
         result.addWidget(self.result_preview)
@@ -1373,9 +1632,6 @@ class ReplicaPage(QWidget):
         progress_group_layout = QVBoxLayout(self.result_progress_group)
         progress_group_layout.setContentsMargins(0, 0, 0, 0)
         progress_group_layout.setSpacing(px(8))
-        self.progress_bar = QProgressBar(self.result_progress_group)
-        self.progress_bar.setRange(0, 100)
-        progress_group_layout.addWidget(self.progress_bar)
         self.error_label = QLabel(self.result_progress_group)
         self.error_label.setWordWrap(True)
         progress_group_layout.addWidget(self.error_label)
@@ -1394,14 +1650,6 @@ class ReplicaPage(QWidget):
         self.copy_link_button = PushButton(tr('复制链接'), self.result_progress_group)
         self.copy_link_button.clicked.connect(self.copy_result_link)
         result_actions.addWidget(self.copy_link_button)
-        self.check_status_button = PushButton(tr('检查运行状态'), self.result_progress_group)
-        self.check_status_button.setObjectName('replicaCheckStatus')
-        self.check_status_button.clicked.connect(self.check_current_status)
-        result_actions.addWidget(self.check_status_button)
-        self.cancel_job_button = PushButton(tr('取消作业'), self.result_progress_group)
-        self.cancel_job_button.setObjectName('replicaCancelJob')
-        self.cancel_job_button.clicked.connect(self.cancel_current_job)
-        result_actions.addWidget(self.cancel_job_button)
         progress_group_layout.addLayout(result_actions)
         result.addWidget(self.result_progress_group)
         self.result_progress_group.hide()
@@ -1410,10 +1658,12 @@ class ReplicaPage(QWidget):
         self._update_cost_label(None)
         result.addWidget(self.cost_label)
 
-        right.addWidget(self.result_card)
+        self.result_empty.setMinimumHeight(px(292))
+        self.result_empty.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.workflow_card, workflow, self.workflow_title = self._card('WORKFLOW 三步完成复刻')
         self.workflow_card.setObjectName('replicaWorkflowCard')
         self.workflow_title.setObjectName('replicaWorkflowTitle')
+        self.workflow_title.setWordWrap(False)
         workflow.removeWidget(self.workflow_title)
         workflow_heading = QHBoxLayout()
         workflow_heading.setSpacing(px(8))
@@ -1425,7 +1675,7 @@ class ReplicaPage(QWidget):
         workflow.insertLayout(0, workflow_heading)
         self._update_workflow_model_badge()
         self.workflow_steps = []
-        workflow_steps_layout = WrapLayout(spacing=px(8), card_width=112, max_columns=3)
+        workflow_steps_layout = WrapLayout(spacing=px(8), card_width=160, max_columns=3)
         for number, text, subtitle in (
             ('01', '准备素材', '参考视频 + 商品图片'),
             ('02', '描述复刻', '动作、镜头与替换要求'),
@@ -1451,10 +1701,12 @@ class ReplicaPage(QWidget):
             workflow_steps_layout.addWidget(step)
             self.workflow_steps.append(step)
         workflow.addLayout(workflow_steps_layout)
-        right.addWidget(self.workflow_card)
+        self.workflow_card.setParent(self.result_card)
+        result.addWidget(self.workflow_card)
+        right.addWidget(self.result_card)
         right.addStretch(1)
-        self.editor_columns.addWidget(self.left_column, 3)
-        self.editor_columns.addWidget(self.right_column, 2)
+        self.editor_columns.addWidget(self.left_column, 57)
+        self.editor_columns.addWidget(self.right_column, 43)
         outer.addLayout(self.editor_columns)
         outer.addWidget(self.parameters_card)
         self.stack.addWidget(self.editor_page)
@@ -1552,6 +1804,9 @@ class ReplicaPage(QWidget):
                         tokens.METRICS['COMBO_MIN_W_MODEL'])
         self.version_value.setText(QFontMetrics(self.version_value.font()).elidedText(
             version_text, Qt.ElideRight, available))
+        rate, rate_detail = self._local_success_rate(model)
+        self.version_success_label.setText(tr('成功率 {rate}').format(rate=rate))
+        self.version_success_label.setToolTip(rate_detail)
         project = self.repository.get(self.current_project_id) if self.current_project_id else None
         locked = project and (project.get('task_id') or project.get('status') not in {'draft', 'failed'})
         if model:
@@ -1568,9 +1823,17 @@ class ReplicaPage(QWidget):
             durations = (project['duration'],) if locked else ()
             default_duration = None
             resolutions = (project['resolution'],) if locked else ()
-        self._fill_combo(self.ratio_combo, ratios, '9:16')
-        self._fill_combo(self.duration_combo, durations, default_duration, suffix=tr('秒'))
-        self._fill_combo(self.resolution_combo, resolutions)
+        ratio_fallback = (project or {}).get('ratio') or '16:9'
+        duration_fallback = (project or {}).get('duration') or 5
+        resolution_fallback = str((project or {}).get('resolution') or '480p').upper()
+        self._fill_combo(self.ratio_combo, ratios, '9:16', empty_text=ratio_fallback)
+        self._fill_combo(self.duration_combo, durations, default_duration, suffix='s',
+                         empty_text=f'{duration_fallback}s')
+        self._fill_combo(self.resolution_combo, resolutions, empty_text=resolution_fallback)
+        for index in range(self.resolution_combo.count()):
+            value = self.resolution_combo.itemData(index)
+            if value is not None:
+                self.resolution_combo.setItemText(index, str(value).upper())
         if model:
             self.model_hint.setText(tr('仅显示支持视频参考的可用模型。') if replica_models(self._catalog)
                                     else tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
@@ -1582,11 +1845,31 @@ class ReplicaPage(QWidget):
             self.model_hint.setText(tr('暂无支持视频参考的可用模型，请先到设置同步模型目录。'))
         else:
             self.model_hint.setText(tr('请先选择复刻模型'))
+        self.model_hint.setVisible(self.model_hint.text().strip() != tr('请先选择复刻模型'))
         self.reference_billing_hint.setText(tr('参考视频时长按秒额外计费'))
         self.reference_billing_hint.setVisible(bool(model and caps.get('reference_sum_billing')))
         self._prompt_changed()
         self._update_editable()
         self._update_workflow_model_badge()
+
+    def _local_success_rate(self, model):
+        if not model:
+            return '—', tr('选择模型后显示本地任务成功率')
+        try:
+            projects = self.repository.list_projects(include_archived=True)
+        except Exception:
+            return '—', tr('无法读取本地任务记录')
+        matching = [project for project in projects
+                    if str(project.get('model') or '').casefold() == model.casefold()
+                    and project.get('status') in {'succeeded', 'failed'}]
+        if not matching:
+            return '—', tr('暂无本地完成记录')
+        successes = sum(project.get('status') == 'succeeded' for project in matching)
+        percentage = successes * 100.0 / len(matching)
+        rate = f'{percentage:.1f}%'
+        detail = tr('基于本地 {total} 个已完成任务，其中成功 {successes} 个').format(
+            total=len(matching), successes=successes)
+        return rate, detail
 
     def _update_workflow_model_badge(self):
         text = self.model_combo.currentText().strip() or tr('尚未选择模型')
@@ -1631,12 +1914,13 @@ class ReplicaPage(QWidget):
             step.style().polish(step)
 
     @staticmethod
-    def _fill_combo(combo, values, preferred=None, suffix=''):
+    def _fill_combo(combo, values, preferred=None, suffix='', empty_text=''):
         previous = combo.currentData()
         blocker = QSignalBlocker(combo)
         combo.clear()
         for value in values:
-            combo.addItem(str(value) + (f' {suffix}' if suffix else ''), userData=value)
+            suffix_text = (suffix if suffix == 's' else f' {suffix}') if suffix else ''
+            combo.addItem(str(value) + suffix_text, userData=value)
         index = combo.findData(previous)
         if index < 0:
             index = combo.findData(preferred)
@@ -1651,12 +1935,12 @@ class ReplicaPage(QWidget):
             else:
                 combo.setPlaceholderText('')
         else:
-            combo.setPlaceholderText(tr('选择模型后可选'))
+            combo.setPlaceholderText(empty_text or tr('选择模型后可选'))
         del blocker
 
     def new_project(self):
         self.save_project()
-        project = self.repository.create(title=tr('未命名复刻项目'), language='zh-CN')
+        project = self.repository.create(title=tr('新建复刻项目'), language='zh-CN')
         self.history_changed.emit()
         self.open_project(project['id'])
 
@@ -1670,6 +1954,7 @@ class ReplicaPage(QWidget):
         self._loading = True
         self.message_label.hide()
         self.project_title_edit.setText(project.get('title') or '')
+        self.editor_title_label.setText(project.get('title') or tr('新建复刻项目'))
         self.product_images = list(project.get('product_images') or [])
         self.reference_video_path = str(project.get('reference_video_path') or '')
         self.reference_preview.set_path(self.reference_video_path)
@@ -1685,6 +1970,7 @@ class ReplicaPage(QWidget):
             index = combo.findData(project.get(key))
             if index >= 0:
                 combo.setCurrentIndex(index)
+        self._model_changed()
         self._rebuild_images()
         self._render_result(project)
         self._loading = False
@@ -1710,10 +1996,9 @@ class ReplicaPage(QWidget):
             self._save_timer.start()
 
     def _open_history(self):
-        # 先保存当前项目，再进入内部任务历史页并同时通知全局导航信号。
+        # 先保存当前项目，再进入此页内的复刻任务历史视图。
         self.save_project()
         self._show_history_page()
-        self.navigate_history.emit()
 
     def save_project(self):
         self._save_timer.stop()
@@ -2065,7 +2350,7 @@ class ReplicaPage(QWidget):
             column.addLayout(actions)
             self.images_layout.addWidget(frame)
             self._image_widgets.append(frame)
-        self.product_label.setText(tr('商品图（{count}/6），按顺序引用为 @图片N').format(count=len(self.product_images)))
+        self.product_label.setText(tr('图片 {count}/6').format(count=len(self.product_images)))
         self.add_images_button.setEnabled(self._can_edit_inputs() and len(self.product_images) < 6)
         self._update_material_empty_states()
         self._update_editable()
@@ -2250,14 +2535,31 @@ class ReplicaPage(QWidget):
 
     def _render_result(self, project):
         self.status_label.setText(_status_text(project.get('status')))
-        progress = int(project.get('last_progress') or 0)
-        if project.get('status') == 'processing' and progress == 0:
-            self.progress_bar.setRange(0, 0)
+        progress = max(0, min(100, int(float(project.get('last_progress') or 0))))
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(progress)
+        self.processing_percent_label.setText(f'{progress}%')
+        status = str(project.get('status') or '')
+        processing = status in _POLL_STATES or status in {'uploading', 'submitting'}
+        model = str(project.get('model') or '').strip()
+        if status in _POLL_STATES:
+            message = tr('处理中 · 正在获取 {model} 生成结果').format(
+                model=model or tr('生成任务'))
+        elif status == 'uploading':
+            message = tr('正在上传复刻素材')
+        elif status == 'submitting':
+            message = tr('正在提交复刻任务')
         else:
-            self.progress_bar.setRange(0, 100)
-            self.progress_bar.setValue(progress)
+            message = ''
+        self.processing_message_label.setText(message)
+        self.processing_banner.setVisible(processing)
+        self.generate_button.setText(tr('生成中…') if processing else tr('开始生成复刻'))
+        if status in {'succeeded', 'failed'} and model:
+            rate, detail = self._local_success_rate(model)
+            self.version_success_label.setText(tr('成功率 {rate}').format(rate=rate))
+            self.version_success_label.setToolTip(detail)
         self._update_cost_label(project)
-        has_result = bool(project.get('result_path'))
+        has_result = bool(project.get('result_path') and Path(project['result_path']).is_file())
         self.result_empty.setVisible(not has_result)
         self.result_preview.setVisible(has_result)
         self.error_label.setText(_safe_error(project['error']) if project.get('error') else '')
@@ -2324,6 +2626,10 @@ class ReplicaPage(QWidget):
         self.message_label.show()
 
     def eventFilter(self, watched, event):
+        if (watched is getattr(self, 'editor_title_label', None)
+                and event.type() == QEvent.MouseButtonDblClick):
+            self._begin_title_edit(event)
+            return True
         if watched is self.body_scroll.viewport() and event.type() == QEvent.Resize:
             self._layout_call.schedule()
         return super().eventFilter(watched, event)
@@ -2337,25 +2643,31 @@ class ReplicaPage(QWidget):
             return
         if QApplication.instance().property('interactiveWindowResize'):
             return
-        width = self.body_scroll.viewport().width()
+        width = max(1, self.width())
         layout_width = logical_width(width)
         apply_content_grid(self.body_scroll, self.body_content, layout_width)
-        if self.list_content.maximumWidth() != px(CONTENT_MAX):
-            self.list_content.setMaximumWidth(px(CONTENT_MAX))
+        # 此页采用原版宽屏工作区；仅覆盖本页壳宽，保持其他创作页 CONTENT_MAX 不变。
+        self.body_content.setMaximumWidth(max(1, width))
+        self.list_content.setMaximumWidth(max(1, width))
         stacked = layout_width < 1280
         compact = layout_width < 900
-        if layout_width >= 1800:
+        if layout_width >= 1600:
             columns = 5
-        elif layout_width >= 1500:
+        elif layout_width >= 1280:
             columns = 4
-        elif layout_width >= 1200:
+        elif layout_width >= 960:
             columns = 3
-        elif layout_width >= 900:
+        elif layout_width >= 640:
             columns = 2
         else:
             columns = 1
+        self.cards_layout.max_columns = columns
+        self.cards_layout.invalidate()
+        if hasattr(self, 'history_page') and self.stack.currentWidget() is self.history_page:
+            self.stack._fit_height()
         mode = ('compact' if compact else 'stacked' if stacked else 'wide', columns)
         if self._layout_mode == mode:
+            self._cards_height.update.schedule()
             return
         self._layout_mode = mode
         # Apply one geometry pass without letting each intermediate layout
@@ -2378,7 +2690,6 @@ class ReplicaPage(QWidget):
                 if columns_layout.direction() != direction:
                     columns_layout.setDirection(direction)
             self.editor_page.setProperty('replicaStacked', stacked)
-            self.cards_layout.max_columns = columns
             self.cards_layout.invalidate()
             self._cards_height.update.schedule()
             self._images_height.update.schedule()
@@ -2399,25 +2710,13 @@ class ReplicaPage(QWidget):
         text1 = materials.text_color(1)
         text2 = materials.text_color(2)
         text3 = materials.text_color(3)
-        banner_bg = (
-            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30,41,59,0.92), stop:1 rgba(37,99,235,0.22))'
-            if dark else
-            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgb(239,246,255), stop:0.55 rgb(245,243,255), stop:1 rgb(248,250,252))'
-        )
-        icon_bg = (
-            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(59,130,246,0.24), stop:1 rgba(139,92,246,0.22))'
-            if dark else
-            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgb(239,246,255), stop:1 rgb(238,242,255))'
-        )
-        drop_bg = 'rgba(255,255,255,0.03)' if dark else 'rgb(248,250,252)'
-        drop_border = 'rgba(148,163,184,0.34)' if dark else 'rgb(203,213,225)'
-        workflow_bg = (
-            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgba(30,41,59,0.94), stop:1 rgba(15,23,42,0.96))'
-            if dark else
-            'qlineargradient(x1:0,y1:0,x2:1,y2:1, stop:0 rgb(244,248,255), stop:1 rgb(248,250,252))'
-        )
+        banner_bg = surface
+        drop_border = border
+        workflow_bg = surface
         step_active_bg = 'rgba(37,99,235,0.18)' if dark else 'rgb(239,246,255)'
         pill_bg = 'rgba(59,130,246,0.16)' if dark else 'rgb(239,246,255)'
+        icon_bg = pill_bg
+        drop_bg = surface_alt if dark else '#E9EAEC'
         thumb_bg = 'rgba(15,23,42,0.55)' if dark else 'rgb(248,250,252)'
         synced_bg = 'rgba(16,185,129,0.18)' if dark else 'rgb(236,253,245)'
         synced_fg = 'rgb(52,211,153)' if dark else 'rgb(5,150,105)'
@@ -2505,6 +2804,62 @@ class ReplicaPage(QWidget):
                accent,
                accent, accent2, colors.get('on_accent', '#FFFFFF'), px(10), px(8), px(18),
                surface_alt, text3))
+        self.body_content.setStyleSheet(self.body_content.styleSheet() + (
+            f'QLineEdit#replicaEditorTitle{{background:transparent;border:0;color:{text1};'
+            f'font-size:{px(20)}px;font-weight:700;padding:0;}}'
+            f'QLabel#replicaEditorCaption{{color:{text2};font-size:{px(12)}px;}}'
+            f'QLabel#replicaEditorVisibleTitle{{color:{text1};font-size:{px(24)}px;font-weight:700;}}'
+            f'QLabel#replicaSectionNumber{{background:transparent;color:{accent};border:0;'
+            f'padding:0;font-size:{px(12)}px;font-weight:700;}}'
+            f'QLabel#replicaSectionTitle{{font-size:{px(17)}px;font-weight:700;color:{text1};}}'
+            f'QFrame#replicaDropZone{{background:{drop_bg};border:0;border-radius:{px(10)}px;}}'
+            f'QFrame#replicaDropZone QFrame#replicaEmptyState{{background:transparent;border:0;}}'
+            f'QFrame#replicaEmptyState[resultPreviewCue="true"]{{background:{surface};'
+            f'border:1.5px dashed {border};border-radius:{px(14)}px;}}'
+            f'QWidget#replicaMaterialToolbar{{background:{surface};border:1px solid {border};'
+            f'border-radius:{px(8)}px;}}'
+            f'QFrame#replicaParameterCapsule{{background:{surface_alt};border:1px solid {border};'
+            f'border-radius:{px(16)}px;}}'
+            f'QFrame#replicaProcessingBanner{{background:{surface};border:1px solid {accent};'
+            f'border-radius:{px(10)}px;}}'
+            f'QLabel#replicaProcessingMessage{{color:{accent};font-weight:600;}}'
+            f'QLabel#replicaProcessingPercent{{color:{text2};font-size:{px(11)}px;}}'
+            f'QFrame#replicaHistoryTabsPanel{{background:{surface};border:1px solid {border};'
+            f'border-radius:{px(12)}px;}}'
+            f'QTabBar#replicaHistoryTabs{{background:transparent;border:0;}}'
+            f'QTabBar#replicaHistoryTabs::tab{{background:transparent;border:0;border-bottom:0;color:{text2};'
+            f'padding:{px(11)}px {px(14)}px;}}'
+            f'QTabBar#replicaHistoryTabs::tab:selected{{background:{surface_alt};color:{accent};'
+            f'border:0;border-bottom:0;border-radius:{px(8)}px;font-weight:600;}}'
+            f'IconWidget#replicaCardMovieIcon, IconWidget#replicaHistoryMovieIcon{{color:{accent};}}'
+            'QListWidget#replicaHistoryList{background:transparent;border:0;}'
+            f'QFrame#replicaHistoryCard{{background:{surface};border:1px solid {border};'
+            f'border-radius:{px(14)}px;}}'
+            f'QFrame#replicaHistoryIconFrame{{background:{icon_bg};border:0;'
+            f'border-radius:{px(10)}px;}}'
+            f'QLabel#replicaHistorySerial{{color:{accent};font-size:{px(14)}px;font-weight:700;}}'
+            f'QLabel#replicaHistoryTimestamp{{color:{text2};font-size:{px(12)}px;}}'
+            f'QLabel#replicaHistoryModel{{background:{surface_alt};color:{text2};'
+            f'border-radius:{px(7)}px;padding:{px(2)}px {px(8)}px;font-size:{px(11)}px;}}'
+            f'QLabel#replicaHistoryStatus{{background:{pill_bg};color:{accent};'
+            f'border-radius:{px(7)}px;padding:{px(2)}px {px(8)}px;font-size:{px(11)}px;}}'
+            f'QLabel#replicaHistoryStatus[statusTone="succeeded"]{{background:{synced_bg};color:{synced_fg};}}'
+            f'QLabel#replicaHistoryStatus[statusTone="failed"]{{background:{danger_bg};color:{danger_fg};}}'
+            f'QLabel#replicaHistoryProjectTitle{{color:{text1};font-size:{px(15)}px;font-weight:700;}}'
+            f'QLabel#replicaHistoryTaskId,QLabel#replicaHistoryDetails{{color:{text2};'
+            f'font-size:{px(11)}px;}}'
+            f'QLabel#replicaHistoryMessage{{color:{text1};font-size:{px(12)}px;}}'
+            f'QLabel#replicaHistoryPercent{{color:{text3};font-size:{px(11)}px;}}'
+            f'QProgressBar#replicaHistoryProgress,QProgressBar#replicaProcessingProgress{{'
+            f'border:0;background:{surface_alt};border-radius:{px(3)}px;}}'
+            f'QProgressBar#replicaHistoryProgress::chunk,QProgressBar#replicaProcessingProgress::chunk{{'
+            f'background:{accent};border-radius:{px(3)}px;}}'
+            f'QLabel#replicaSuccessRate{{color:{synced_fg};font-size:{px(11)}px;}}'
+        ))
+        for icon in self.findChildren(IconWidget, 'replicaCardMovieIcon'):
+            icon.setIcon(FIF.MOVIE.icon(color=QColor(accent)))
+        for icon in self.findChildren(IconWidget, 'replicaHistoryMovieIcon'):
+            icon.setIcon(FIF.MOVIE.icon(color=QColor(accent)))
         # A5: 字号不同（subtitle 15 / caption 12）时，把说明行盒钉到标题行盒高，
         # 保证 AlignBaseline 下两文字底边差 ≤BASELINE_TOL，而不是靠目测。
         note = getattr(self, 'prompt_hint_label', None)
@@ -2520,18 +2875,23 @@ class ReplicaPage(QWidget):
     def retranslate_ui(self):
         self.title_label.setText(tr('爆款复刻'))
         self.page_header.set_caption(tr('导入参考视频和商品图片，选择模型生成复刻视频'))
-        self.search_edit.setPlaceholderText(tr('搜索项目'))
+        self.search_edit.setPlaceholderText(tr('搜索项目名称与创作要求'))
         self.refresh_button.setText(tr('刷新'))
-        self.new_button.setText(tr('新建复刻项目'))
+        self.new_button.setText('+ ' + tr('新建复刻项目'))
         self.history_title.setText(tr('复刻任务历史'))
         self.history_subtitle.setText(tr('查看所有项目的任务和生成记录，包含已归档项目。'))
         self.history_back_button.setText(tr('返回项目'))
-        self.history_new_button.setText(tr('新建复刻项目'))
+        self.history_new_button.setText('+ ' + tr('新建复刻项目'))
         self.history_search.setPlaceholderText(tr('搜索项目名称或任务 ID'))
         self.history_refresh_button.setText(tr('刷新'))
         self._refresh_history_page()
         self.back_button.setText(tr('返回项目'))
         self.save_button.setText(tr('保存项目'))
+        self.editor_caption.setText(tr('导入参考视频与商品图片，生成复刻视频'))
+        current_project = (self.repository.get(self.current_project_id)
+                           if self.current_project_id else None)
+        self.editor_title_label.setText(
+            (current_project or {}).get('title') or tr('新建复刻项目'))
         self.editor_banner_title.setText(tr('输入参考素材，快速复刻成片'))
         self.editor_banner_subtitle.setText(
             tr('使用参考视频的动作和镜头节奏，将原商品替换为你的商品图片。'))
@@ -2551,7 +2911,8 @@ class ReplicaPage(QWidget):
         self.images_url_edit.setPlaceholderText(tr('粘贴图片 URL'))
         self.video_url_button.setText(tr('导入'))
         self.images_url_button.setText(tr('导入'))
-        self.generate_button.setText(tr('开始复刻'))
+        self.generate_button.setText(
+            tr('生成中…') if self.processing_banner.isVisible() else tr('开始生成复刻'))
         for empty, action_text in (
             (self.video_empty, '选择本地视频'),
             (self.images_empty, '选择本地图片'),
@@ -2562,13 +2923,13 @@ class ReplicaPage(QWidget):
                 empty.action_button.setToolTip(tr(action_text))
         self.materials_sync_label.setText(tr('本地立即可用，远端自动同步'))
         self.prompt_hint_label.setText(tr('字幕和声音可按提示词自由处理'))
-        self.product_label.setText(tr('商品图（{count}/6），按顺序引用为 @图片N').format(
+        self.product_label.setText(tr('图片 {count}/6').format(
             count=len(self.product_images)))
         self.materials_title.setText(tr('参考素材'))
         self.prompt_title.setText(tr('复刻要求'))
         self.result_title.setText(tr('生成预览'))
         self.parameters_title.setText(tr('模型与参数'))
-        self.project_title_edit.setPlaceholderText(tr('项目标题'))
+        self.project_title_edit.setPlaceholderText(tr('新建复刻项目'))
         self.prompt_edit.setPlaceholderText(
             tr('例如：保持参考视频的动作、镜头和节奏，将原商品全部替换为参考商品；禁止原商品出现在尾帧、边缘、遮挡区域、反射和残影中。'))
         self.notes_edit.setPlaceholderText(tr('项目备注（可选）'))
@@ -2579,6 +2940,8 @@ class ReplicaPage(QWidget):
         self.copy_link_button.setText(tr('复制链接'))
         self.check_status_button.setText(tr('检查运行状态'))
         self.cancel_job_button.setText(tr('取消作业'))
+        self.processing_percent_label.setText(
+            f"{int(float((self.repository.get(self.current_project_id) or {}).get('last_progress') or 0))}%")
         self.language_combo.setItemText(0, tr('中文（简体）'))
         self.status_filter.setItemText(0, tr('全部状态'))
         for index in range(1, self.status_filter.count()):

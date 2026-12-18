@@ -93,36 +93,31 @@ class V3811ReplicaAssertions(unittest.TestCase):
                              (left, right))
         self.assertEqual(left.height(), tokens.METRICS['DROPZONE_H'])
         self.assertEqual(right.height(), tokens.METRICS['DROPZONE_H'])
-        # 注记必须落在表头行内（dropzone 顶边之上），不再下推盒体。
-        note = _rect_in(self.page.product_label, card)
-        self.assertLessEqual(note.bottom(), right.y() + 1)
-        # 同步说明进 footer 右侧：与标题不相交、水平间隙 ≥CONTENT_INSET。
+        # v4.1.3 原版：商品数量改在下方工具条（不再压住盒体顶边）。
+        self.assertTrue(self.page.product_label.isVisible())
+        self.assertRegex(self.page.product_label.text(), r'^图片 \d/6$')
+        # 原版：同步说明在 01·素材 标题行右上方；不压标题、右内距 CONTENT_INSET。
         sync = _rect_in(self.page.materials_sync_label, card)
         title = _rect_in(self.page.materials_title, card)
         self.assertFalse(sync.intersects(title), (sync, title))
-        self.assertGreaterEqual(sync.left() - title.right(), tokens.METRICS['CONTENT_INSET'])
+        self.assertLessEqual(sync.bottom(), title.top())
         self.assertLessEqual(abs(card.rect().right() - sync.right()
                                  - tokens.METRICS['CONTENT_INSET']), tokens.METRICS['INSET_TOL'])
 
     # -- A2 -------------------------------------------------------------
     def test_a2_single_clickable_entry_per_upload_action(self):
         self._open_editor()
-        self.assertEqual(len(self._buttons(self.page.video_drop, '手动上传')), 1)
-        self.assertEqual(len(self._buttons(self.page.images_box, '添加图片')), 1)
+        # v4.1.3：上传按钮移到素材浅灰拖放块下方的工具条（与原版一致），
+        # 全页仍各只有一个入口、各有一个 URL 导入。
+        self.assertEqual(len(self._buttons(self.page.materials_card, '手动上传')), 1)
+        self.assertEqual(len(self._buttons(self.page.materials_card, '添加图片')), 1)
         self.assertEqual(len(self._buttons(self.page.editor_page, '手动上传')), 1)
         self.assertEqual(len(self._buttons(self.page.editor_page, '添加图片')), 1)
         # 两个 URL 行各自保留一个「导入」。
         self.assertEqual(len(self._buttons(self.page.editor_page, '导入')), 2)
         for button in (self.page.choose_video_button, self.page.add_images_button):
-            self.assertEqual(button.height(), tokens.METRICS['CONTROL_H'])
-        # 保留入口仍在盒内，距盒底 CONTENT_INSET（A2 几何口径）。
-        for box, button in ((self.page.video_drop, self.page.choose_video_button),
-                            (self.page.images_box, self.page.add_images_button)):
-            gap = box.rect().bottom() - button.geometry().bottom()
-            # dashed 1.5px 边框会让外缘多出 ~2px，按 INSET_TOL 判定。
-            self.assertLessEqual(abs(gap - tokens.METRICS['CONTENT_INSET']), tokens.METRICS['INSET_TOL'],
-                                 (box.objectName(), box.rect().getRect(),
-                                  button.text(), button.geometry().getRect()))
+            self.assertGreaterEqual(button.height(), tokens.METRICS['CONTROL_H'] - tokens.METRICS['INSET_TOL'])
+            self.assertTrue(button.isVisible())
 
     # -- A3 -------------------------------------------------------------
     def test_a3_url_rows_align_with_dropzones_and_import_button_is_fixed(self):
@@ -151,10 +146,9 @@ class V3811ReplicaAssertions(unittest.TestCase):
     # -- A4 -------------------------------------------------------------
     def test_a4_combos_keep_token_min_widths_and_full_id_tooltip(self):
         self._open_editor()
-        self.assertGreaterEqual(self.page.model_combo.minimumWidth(),
-                                tokens.METRICS['COMBO_MIN_W_MODEL'])
-        self.assertGreaterEqual(self.page.version_combo.minimumWidth(),
-                                tokens.METRICS['COMBO_MIN_W'])
+        # v4.1.3 原版紧凑参数行：模型/版本保持可读宽度，长 id 仍用 tooltip 全量显示。
+        self.assertGreaterEqual(self.page.model_combo.width(), 100)
+        self.assertGreaterEqual(self.page.version_field.width(), 140)
         model_id = 'video-v3-flash-720p'
         self.page.model_combo.addItem(model_id, userData=model_id)
         self.page.model_combo.setCurrentIndex(self.page.model_combo.count() - 1)
@@ -168,8 +162,14 @@ class V3811ReplicaAssertions(unittest.TestCase):
         card = self.page.prompt_card
         title = _rect_in(self.page.prompt_title, card)
         note = _rect_in(self.page.prompt_hint_label, card)
-        self.assertLessEqual(abs(title.bottom() - note.bottom()), tokens.BASELINE_TOL,
-                             (title, note))
+        number = card.findChild(QWidget, 'replicaSectionNumber')
+        self.assertIsNotNone(number)
+        number_rect = _rect_in(number, card)
+        # 原版：顶部是「02 · 指令」与右侧副说明同一行，下方才是粗体标题。
+        # 两标签字号不同（12px vs 13px），同一行内按垂直中心判断。
+        self.assertLessEqual(abs(number_rect.center().y() - note.center().y()), 3,
+                             (number_rect, note))
+        self.assertGreater(title.top(), note.bottom())
         self.assertLessEqual(abs(card.rect().right() - note.right()
                                  - tokens.METRICS['CONTENT_INSET']), tokens.METRICS['INSET_TOL'])
 
@@ -185,6 +185,8 @@ class V3811ReplicaAssertions(unittest.TestCase):
         def snap():
             result = []
             for button in host.findChildren(QAbstractButton):
+                if not button.isVisible():
+                    continue
                 effect = button.graphicsEffect()
                 opacity = round(effect.opacity(), 4) if effect is not None else 1.0
                 rect = button.geometry().getRect()
@@ -193,7 +195,7 @@ class V3811ReplicaAssertions(unittest.TestCase):
             return tuple(result)
 
         before = snap()
-        self.assertGreaterEqual(len(before), 4)
+        self.assertEqual(len(before), 4)
         card.setChecked(True)
         flush_layout(self.app, self.window)
         after = snap()

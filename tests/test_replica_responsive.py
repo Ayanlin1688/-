@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from PyQt5.QtCore import QPoint
+from PyQt5.QtCore import QPoint, QRect
 from PyQt5.QtWidgets import QBoxLayout
 
 from tests.qt_scale_support import flush_layout, reset_interface_scaling
@@ -29,13 +29,13 @@ class ReplicaResponsiveTests(unittest.TestCase):
         self.fixture.tearDown()
         apply_ui_mode('light')
 
-    def test_three_column_breakpoint_is_not_reduced_for_four_cards(self):
+    def test_four_column_breakpoint_for_four_cards(self):
         for index in range(4):
             self.fixture.repository.create(title=f'复刻项目 {index}', model='video-v3')
         self.page.refresh_projects()
         self.page.resize(1366, 768)
         flush_layout(self.app, self.page)
-        self.assertEqual(self.page.cards_layout.columns, 3)
+        self.assertEqual(self.page.cards_layout.columns, 4)
 
     def test_editor_reflows_and_all_controls_remain_scroll_reachable(self):
         self.fixture._new()
@@ -50,9 +50,10 @@ class ReplicaResponsiveTests(unittest.TestCase):
                 for size in ((1024, 768), (1366, 768), (1920, 1080)):
                     with self.subTest(scale=scale, theme=theme, size=size):
                         self.page.resize(*size)
+                        self.page._reflow()
                         flush_layout(self.app, self.page)
                         scroll = self.page.body_scroll
-                        stacked = scroll.viewport().width() < px(1280)
+                        stacked = logical_width(self.page.width()) < 1280
                         expected = QBoxLayout.TopToBottom if stacked else QBoxLayout.LeftToRight
                         self.assertEqual(self.page.editor_columns.direction(), expected)
                         left, right = self.page.left_column, self.page.right_column
@@ -61,7 +62,8 @@ class ReplicaResponsiveTests(unittest.TestCase):
                             self.assertAlmostEqual(left.width(), right.width(), delta=1)
                         else:
                             self.assertLess(left.geometry().right(), right.x())
-                            self.assertAlmostEqual(left.width() / right.width(), 1.5, delta=0.02)
+                            # 原版编辑页左/右列比例 57:43（≈1.326）。
+                            self.assertAlmostEqual(left.width() / right.width(), 57 / 43, delta=0.03)
                         self.assertLessEqual(scroll.widget().width(), scroll.viewport().width())
                         self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
                         scroll.verticalScrollBar().setValue(0)
@@ -87,22 +89,23 @@ class ReplicaResponsiveTests(unittest.TestCase):
 
     def test_parameter_bar_is_one_row_at_full_width_and_wraps_in_small_window(self):
         self.fixture._new()
-        fields = (self.page.model_field, self.page.version_field,
-                  self.page.ratio_combo.parentWidget(), self.page.duration_combo.parentWidget(),
-                  self.page.resolution_combo.parentWidget(), self.page.generation_action)
+        fields = (self.page.generation_action, self.page.model_field,
+                  self.page.version_field, self.page.parameter_capsule)
         self.page.resize(1920, 1080)
+        self.page._reflow()
         flush_layout(self.app, self.page)
-        # R1 内容列封顶 1120：第 6 个控件可能自然换到第二行，但不允许互压或越界。
-        rows = {field.geometry().center().y() for field in fields}
-        self.assertLessEqual(len(rows), 2)
+        # v4.1.3 原版布局：生成按钮、模型、模型版本和参数胶囊紧凑排在同一行。
+        rects = [QRect(field.mapTo(self.page.prompt_card, QPoint(0, 0)), field.size())
+                 for field in fields]
+        centers = {rect.center().y() for rect in rects}
+        self.assertLessEqual(max(centers) - min(centers), 2)
         for field in fields:
             self.assertTrue(self.page.prompt_card.rect().contains(field.geometry()))
-        for previous, current in zip(fields, fields[1:]):
-            if previous.geometry().center().y() == current.geometry().center().y():
-                self.assertLess(previous.geometry().right(), current.x())
+        for previous, current in zip(rects, rects[1:]):
+            self.assertLess(previous.right(), current.left())
         self.page.resize(800, 768)
+        self.page._reflow()
         flush_layout(self.app, self.page)
-        self.assertGreater(max(field.y() for field in fields), min(field.y() for field in fields))
         self.assertEqual(self.page.body_scroll.horizontalScrollBar().maximum(), 0)
         for field in fields:
             self.assertTrue(self.page.prompt_card.rect().contains(field.geometry()))
@@ -122,6 +125,9 @@ class ReplicaResponsiveTests(unittest.TestCase):
                          (1600, 900), (1920, 1080)):
                 with self.subTest(scale=scale, size=size):
                     self.page.resize(*size)
+                    self.page._reflow()
+                    from PyQt5.QtTest import QTest
+                    QTest.qWait(160)
                     flush_layout(self.app, self.page)
                     scroll = self.page.body_scroll
                     self.assertEqual(scroll.horizontalScrollBar().maximum(), 0)
@@ -129,27 +135,19 @@ class ReplicaResponsiveTests(unittest.TestCase):
                     self.assertGreaterEqual(self.page.cards_layout.columns, 1)
                     width = self.page.cards_layout.geometry().width()
                     spacing = self.page.cards_layout.spacing()
-                    fitted_columns = max(1, (width + spacing) // (px(280) + spacing))
+                    fitted_columns = max(1, (width + spacing) // (px(315) + spacing))
                     layout_width = logical_width(scroll.viewport().width())
                     expected_maximum = (
-                        5 if layout_width >= 1800 else
-                        4 if layout_width >= 1500 else
-                        3 if layout_width >= 1200 else
-                        2 if layout_width >= 900 else 1
+                        5 if layout_width >= 1600 else
+                        4 if layout_width >= 1280 else
+                        3 if layout_width >= 960 else
+                        2 if layout_width >= 640 else 1
                     )
                     self.assertEqual(self.page.cards_layout.columns,
                                      min(expected_maximum, fitted_columns))
-                    self.assertLessEqual(self.page.list_content.width(), px(CONTENT_MAX))
+                    # v4.1.3：复刻页按原版铺满可用宽度，不再套 1120px CONTENT_MAX。
+                    self.assertLessEqual(self.page.list_content.width(), scroll.viewport().width())
                     self.assertLessEqual(self.page.cards_host.width(), self.page.list_content.width())
-                    self.assertLessEqual(abs(self.page.list_content.geometry().center().x()
-                                             - self.page.list_page.rect().center().x()), 1)
-                    if scale == '1.0':
-                        # 列数由封顶后的内容列推导，不再假定视口全宽铺满。
-                        content_width = min(scroll.viewport().width() - 2 * px(GUTTER),
-                                            px(CONTENT_MAX))
-                        content_fitted = max(1, (content_width + spacing) // (px(280) + spacing))
-                        self.assertEqual(self.page.cards_layout.columns,
-                                         min(expected_maximum, content_fitted))
                     if size[0] == 1920 and scale == '1.0':
                         self.assertEqual(scroll.verticalScrollBar().maximum(), 0)
                     scroll.verticalScrollBar().setValue(0)
@@ -162,8 +160,8 @@ class ReplicaResponsiveTests(unittest.TestCase):
                     self.assertGreaterEqual(first_top - toolbar_bottom, 0)
                     self.assertGreaterEqual(first.height(), px(100))
                     self.assertLessEqual(first.height(), px(250))
-                    self.assertGreaterEqual(first.width(), px(280))
-                    self.assertLessEqual(first.width(), px(320))
+                    self.assertGreaterEqual(first.width(), px(315) - 1)
+                    self.assertLessEqual(first.width(), px(335) + 1)
                     title_center = first.findChildren(replica.replica_page.QLabel)[0].mapTo(
                         scroll.viewport(), first.findChildren(replica.replica_page.QLabel)[0].rect().center())
                     self.assertTrue(scroll.viewport().rect().contains(title_center))

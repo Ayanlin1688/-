@@ -13,7 +13,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PyQt5.QtCore import QCoreApplication, QEvent, QSize
 from PyQt5.QtGui import QImage
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QAbstractButton, QLineEdit, QMessageBox
+from PyQt5.QtWidgets import QApplication, QAbstractButton, QLabel, QLineEdit, QMessageBox
 
 from core.config_manager import ConfigManager
 from core.i18n import set_language
@@ -132,7 +132,8 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertFalse(any(card._project_id == identity for card in self.page._card_widgets))
         self.page._show_history_page()
         self.assertEqual(self.page.history_list.count(), 1)
-        self.assertIn('可归档水杯', self.page.history_list.item(0).text())
+        history_card = self.page.history_list.itemWidget(self.page.history_list.item(0))
+        self.assertIn('可归档水杯', history_card.findChild(QLabel, 'replicaHistoryProjectTitle').text())
         self.page.restore_project(identity)
         self.assertEqual(self.repository.get(identity).get('archived'), 0)
         self.page.show_projects()
@@ -145,7 +146,8 @@ class ReplicaPageTests(unittest.TestCase):
         self.repository.update(identity, _internal=True, status='succeeded', last_progress=100)
         self.page._show_history_page()
         self.assertTrue(hasattr(self.page, 'history_tabs'))
-        self.assertIn('(1)', self.page.history_tabs.tabText(2))
+        # v4.1.3 原版分段条标签：「已完成 1」（无括号）。
+        self.assertEqual(self.page.history_tabs.tabText(2), '已完成 1')
         self.page.history_search.setText('不存在')
         self.assertEqual(self.page.history_list.count(), 0)
         self.page.history_search.setText(identity[:8])
@@ -251,10 +253,10 @@ class ReplicaPageTests(unittest.TestCase):
     def test_history_entry_saves_current_project_before_navigation(self):
         identity = self._new()
         self.page.prompt_edit.setPlainText('从编辑器进入统一任务历史')
-        navigated = Mock()
-        self.page.navigate_history.connect(navigated)
         self.page.history_button.click()
-        navigated.assert_called_once_with()
+        # v4.1.3：历史任务在复刻页内部打开独立「复刻任务历史」视图，不再跳全局历史。
+        self.assertIs(self.page.stack.currentWidget(), self.page.history_page)
+        self.assertTrue(self.page.history_title.isVisible())
         self.assertEqual(self.repository.get(identity)['prompt'], '从编辑器进入统一任务历史')
         self.assertEqual(self.page.current_project_id, identity)
 
@@ -422,8 +424,8 @@ class ReplicaPageTests(unittest.TestCase):
                 self.page.show_projects()
                 flush_layout(self.app, self.page)
                 card = self.page._card_widgets[0]
-                self.assertEqual(card.minimumHeight(), px(210))
-                self.assertEqual(card.maximumHeight(), px(240))
+                self.assertEqual(card.minimumHeight(), px(224))
+                self.assertEqual(card.maximumHeight(), px(242))
                 self.assertEqual(card.prompt_summary.maximumHeight(), px(42))
                 self.assertFalse(self.page.empty_label.isVisible())
         self.assertEqual(self.repository.get(identity)['product_images'],
@@ -766,13 +768,18 @@ class ReplicaPageTests(unittest.TestCase):
         for combo in combos:
             self.assertEqual(combo.count(), 0)
             self.assertIsNone(combo.currentData())
-            self.assertEqual(placeholder(combo), '选择模型后可选')
-            self.assertEqual(combo.text(), '选择模型后可选')
+            # v4.1.3：未选模型时显示原版回退值（16:9 / 5s / 720P），不再显示提示句。
+            ph = placeholder(combo)
+            self.assertTrue(ph)
+            self.assertNotEqual(ph, '选择模型后可选')
+            self.assertEqual(combo.text(), ph)
         set_language('en-US')
         self.page.retranslate_ui()
         for combo in combos:
             self.assertEqual(combo.count(), 0)
-            self.assertEqual(placeholder(combo), 'Select a model first')
+            ph = placeholder(combo)
+            self.assertTrue(ph)
+            self.assertNotEqual(ph, 'Select a model first')
         self.page.model_combo.setCurrentText('video-v3')
         flush_layout(self.app, self.page)
         for combo in combos:
