@@ -20,14 +20,14 @@
 
 ## 二、产物与校验
 
-> v4.1.2 尚未打包；以下数值由主控在打包步骤完成后回填。
+> 以下为 4.1.2 最终打包产物的实测值（主控在打包后逐项复算）。
 
 | 文件 | 字节数 | SHA256 |
 |---|---:|---|
-| `YanlinMatrix-Setup-4.1.2.exe` | TBD | `TBD` |
-| `YanlinMatrix-v4.1.2-win64-portable.zip` | TBD | `TBD` |
-| `YanlinMatrix-Setup-4.1.2-iexpress.exe` | TBD | `TBD` |
-| `update-manifest.json` | TBD | `TBD` |
+| `YanlinMatrix-Setup-4.1.2.exe` | 75,102,779 | `1efc90192c55fe7e27d26c9c03a86b803cba78c5d33de83157edfdfdeea6b71c` |
+| `YanlinMatrix-v4.1.2-win64-portable.zip` | 104,081,961 | `6532ea770117db0077f1ce7cd24dacf46b1c01ab58f5e4187357ad3c46a77de4` |
+| `YanlinMatrix-Setup-4.1.2-iexpress.exe` | 103,675,392 | `11a4adb9dc9d67c61756bce014aa089d69b3c5ff6a9272cc1ff16e196ee3f148` |
+| `update-manifest.json` | 461 | `af8d870a0175ba05cb54e655ca2081c674e02aa009ff0147d6b34f6ab1a8d802` |
 
 ## 三、系统要求与已知限制
 
