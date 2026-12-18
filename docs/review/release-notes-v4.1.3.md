@@ -21,10 +21,10 @@
 
 | 文件 | 字节数 | SHA256 |
 |---|---:|---|
-| `YanlinMatrix-Setup-4.1.3.exe` | TBD | `TBD` |
-| `YanlinMatrix-v4.1.3-win64-portable.zip` | TBD | `TBD` |
-| `YanlinMatrix-Setup-4.1.3-iexpress.exe` | TBD | `TBD` |
-| `update-manifest.json` | TBD | `TBD` |
+| `YanlinMatrix-Setup-4.1.3.exe` | 75,122,182 | `da31b76620d006b2cb0bc39fdf751ce07c3d090b34d0e29f5d004c1ffee79ead` |
+| `YanlinMatrix-v4.1.3-win64-portable.zip` | 104,094,566 | `096d07ea99874b7e129ec65ad842c69fc923c4032442b18b2228f97a504af7e7` |
+| `YanlinMatrix-Setup-4.1.3-iexpress.exe` | 103,687,680 | `d16f759d198e499f28d99f228fe77cf61634aeedbf55be5f932d934526cc3f1f` |
+| `update-manifest.json` | 461 | `dad20c567d0f9e471f00c4b8c5dd78a4421c497ecaae8b439cba3c018b1d05f3` |
 
 ## 三、系统要求与已知限制
 
@@ -36,6 +36,6 @@
 
 ## 四、验收摘要
 
-- 打包后回填四个产物的实测字节数与 SHA256。
+- 四个产物字节数与 SHA256 为 4.1.3 最终打包实测值（主控打包后逐项复算），manifest 的 `download_url` 指向 `v4.1.3` 便携包。
 - 复刻/历史/归档/提交/协议相关测试 246 passed、254 subtests；UI/导航/i18n/启动性能/发布/电商组 121 passed、209 subtests；v3811 设置断言 10 passed、23 subtests；`ui_probe_gate --scales 1 --pages all` 双主题总判定 PASS。
 - 测试机三次中位：主窗口构造 741.4 ms；首次构建 replica 974.9 ms、history 1858.6 ms、settings 953.3 ms、ecommerce 537.0 ms（保留原有懒构建，新增复刻 UI 后仍 <1 s）。
