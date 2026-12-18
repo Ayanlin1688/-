@@ -1,7 +1,7 @@
 """Fluent setting cards backed by the application's JSON config."""
 
 from PyQt5.QtCore import Qt, QPoint, QSize, QEvent, pyqtSignal, QTime, QSignalBlocker, QTimer, QObject
-from PyQt5.QtWidgets import QFileDialog, QFrame, QGridLayout, QHBoxLayout, QBoxLayout, QLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget, QPushButton, QSizePolicy, QStackedWidget
+from PyQt5.QtWidgets import QApplication, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QBoxLayout, QLayout, QLabel, QProgressBar, QScrollArea, QVBoxLayout, QWidget, QPushButton, QSizePolicy, QStackedWidget
 from .. import tokens
 from ..responsive import CoalescedCall, ContentHeight, WrapLayout
 from ..tokens import logical_width, px
@@ -616,10 +616,12 @@ class SettingsPage(QWidget):
         self._concurrency_timer.timeout.connect(self._apply_max_concurrency)
         self._pending_concurrency = None
         self.model_rows = []
-        self.pool_rows = {'video': self.model_rows, 'chat': [], 'image': []}
         self.groups = []
         self._pages = {}
         self._page_order = []
+        self._lazy_page_builders = {}
+        self._lazy_page_layouts = {}
+        self._built_page_keys = set()
         self._rail_buttons = {}
         self._page_buttons = {}
         self._station_nav_buttons = {}
@@ -629,27 +631,20 @@ class SettingsPage(QWidget):
         self.root = self._make_page('api')
         self._page_title(self.root, '当前线路', '地址已内置，无需填写')
         self._build_api(); self.root.addStretch(1)
-        self.root = self._make_page('pool')
-        self._page_title(self.root, '模型池', '多模型调度、故障转移与健康状态')
-        self._build_pool(); self.root.addStretch(1)
-        self.root = self._make_page('task')
-        self._page_title(self.root, '任务策略', '重试、并发、未匹配策略与命名规则')
-        self._build_task(); self.root.addStretch(1)
-        self.root = self._make_page('defaults')
-        self._page_title(self.root, '默认参数', '新任务的默认模型与生成参数')
-        self._build_defaults(); self.root.addStretch(1)
-        self.root = self._make_page('schedule')
-        self._page_title(self.root, '定时执行', '按时间自动开始任务队列')
-        self._build_schedule(); self.root.addStretch(1)
-        self.root = self._make_page('appearance')
-        self._page_title(self.root, '外观与语言', '主题、玻璃质感、背景与界面语言')
-        self._build_appearance(); self.root.addStretch(1)
+        self._built_page_keys.add('api')
+        self._defer_page('pool', '模型池', '多模型调度、故障转移与健康状态', self._build_pool)
+        self._defer_page('task', '任务策略', '重试、并发、未匹配策略与命名规则', self._build_task)
+        self._defer_page('defaults', '默认参数', '新任务的默认模型与生成参数', self._build_defaults)
+        self._defer_page('schedule', '定时执行', '按时间自动开始任务队列', self._build_schedule)
+        self._defer_page('appearance', '外观与语言', '主题、玻璃质感、背景与界面语言', self._build_appearance)
         self.root = self._make_page('license')
         self._page_title(self.root, '账号与许可', '激活状态、许可管理与版本信息')
         self._build_license_section(); self.root.addStretch(1)
+        self._built_page_keys.add('license')
         self.root = self._make_page('sync')
         self._page_title(self.root, 'GitHub 同步', '把代码改动同步到你的私人仓库')
         self._build_sync(); self.root.addStretch(1)
+        self._built_page_keys.add('sync')
         # 高保真「设置中心」总览页：主题磁贴 / 强调色 / 任务偏好。
         self.root = self._make_page('overview')
         self._page_order.remove('overview')
@@ -658,6 +653,7 @@ class SettingsPage(QWidget):
         self.page_stack.removeWidget(overview_area)
         self.page_stack.insertWidget(0, overview_area)
         self._build_overview(self.root)
+        self._built_page_keys.add('overview')
         self.root.setContentsMargins(_token('CONTENT_INSET', 16), _token('CONTENT_INSET', 16),
                                      _token('CONTENT_INSET', 16), px(32))
         self.root.addStretch(1)
@@ -690,10 +686,84 @@ class SettingsPage(QWidget):
         self.pool_timer = QTimer(self)
         self.pool_timer.setInterval(1000)
         self.pool_timer.timeout.connect(self.refresh_pool_state)
-        self.pool_timer.start()
-        self.refresh_pool_state()
         # 构造时按当前窗口判档一次；宽/窄档的 rail 尺寸与布局方向立即生效。
         self._apply_settings_responsive()
+
+    def _defer_page(self, key, title, subtitle, builder):
+        layout = self._make_page(key)
+        self._page_title(layout, title, subtitle)
+        self._lazy_page_layouts[key] = layout
+        self._lazy_page_builders[key] = builder
+
+    def _ensure_settings_page(self, key):
+        builder = self._lazy_page_builders.pop(key, None)
+        if builder is None:
+            return key in self._built_page_keys
+        layout = self._lazy_page_layouts[key]
+        previous_root = self.root
+        self.root = layout
+        try:
+            builder()
+            layout.addStretch(1)
+            self._built_page_keys.add(key)
+            layout.activate()
+            area, content = self._pages.get(key, (None, None))
+            # Lazy panes are often inspected before they become the visible
+            # stack page (legacy tests and callers access their public
+            # controls directly). Give the hidden content the same width as
+            # the settings shell so row cards can resolve their geometry.
+            if area is not None and content is not None:
+                previous_index = self.page_stack.currentIndex()
+                if previous_index != self._page_order.index(key):
+                    self.page_stack.setCurrentWidget(area)
+                    QApplication.processEvents()
+                width = max(1, area.viewport().width(), self.page_stack.width() - px(24))
+                if content.width() != width:
+                    content.resize(width, max(content.height(), content.sizeHint().height()))
+                content.layout().activate()
+                for card in content.findChildren(ResponsiveSettingCard):
+                    card.refresh_interface_scale()
+                if previous_index != self._page_order.index(key):
+                    self.page_stack.setCurrentIndex(previous_index)
+            QApplication.processEvents()
+        finally:
+            self.root = previous_root
+        if key == 'pool' and not self.pool_timer.isActive():
+            self.pool_timer.start()
+            self.refresh_pool_state()
+        return True
+
+    def __getattr__(self, name):
+        # 兼容旧调用方直接访问设置控件：访问延迟窗格控件时才构造该窗格。
+        builders = self.__dict__.get('_lazy_page_builders', {})
+        if name and not name.startswith('_') and builders:
+            key = None
+            if (name.startswith('pool_') or name in {'pool_enabled', 'strategy', 'failover',
+                                                     'cooldown', 'models_card', 'model_layout',
+                                                     'add_model'}):
+                key = 'pool'
+            elif (name.startswith('task_') or name in {'auto_detect', 'fallback_model',
+                                                       'prevent_duplicates', 'auto_convert_prompt',
+                                                       'preserve_original_prompt', 'prefer_same_format',
+                                                       'max_concurrency', 'auto_retry', 'max_retry',
+                                                       'retry_interval', 'fail_threshold', 'watch_interval',
+                                                       'disk_cleanup_days', 'disk_min_free_gb', 'unmatched',
+                                                       'naming', 'open_folder'}):
+                key = 'task'
+            elif name.startswith('default_') or name == 'defaults_group':
+                key = 'defaults'
+            elif name.startswith('schedule_') or name == 'current_time':
+                key = 'schedule'
+            elif name.startswith('ui_scale') or name in {'appearance_group', 'theme', 'blur',
+                                                         'language', 'reduce_motion'}:
+                key = 'appearance'
+            if key is not None and key in builders:
+                self._ensure_settings_page(key)
+                try:
+                    return object.__getattribute__(self, name)
+                except AttributeError:
+                    pass
+        raise AttributeError(name)
 
     # ------------------------------------------------------------------
     # 响应式：窄档上下堆叠（分类栏折到内容上方）
@@ -790,9 +860,11 @@ class SettingsPage(QWidget):
             return self._page_order[index]
         return 'api'
 
-    def _switch_page(self, key, highlight=True, persist=True):
+    def _switch_page(self, key, highlight=True, persist=True, ensure=True):
         if key not in self._page_order:
             return
+        if ensure:
+            self._ensure_settings_page(key)
         self.page_stack.setCurrentIndex(self._page_order.index(key))
         if highlight:
             self._highlight_rail(key)
@@ -808,7 +880,10 @@ class SettingsPage(QWidget):
         key = self.config_manager.config.get('appearance', {}).get('settings_pane', 'api')
         if key not in self._page_order:
             key = 'api'
-        self._switch_page(key, highlight=True, persist=False)
+        self._switch_page(key, highlight=True, persist=False, ensure=False)
+        if key in self._lazy_page_builders:
+            # 恢复上次窗格不阻塞设置页首帧；用户继续操作或切页时仍会同步确保构造。
+            QTimer.singleShot(25, lambda key=key: self._ensure_settings_page(key))
         return key
 
     def show_center(self):
@@ -2671,6 +2746,8 @@ class SettingsPage(QWidget):
         self.schedule_changed.emit()
 
     def update_schedule_state(self, now, clock_status):
+        if 'schedule' not in self._built_page_keys:
+            return
         self.current_time.setText(now.strftime('%Y-%m-%d %H:%M:%S') + '\n' + translate_text(str(clock_status or '')))
         enabled = bool(self.config_manager.config['schedule']['enabled'])
         if self.schedule_enabled.isChecked() != enabled:
@@ -2938,6 +3015,8 @@ class SettingsPage(QWidget):
         self._cleanup_model_sync_infobar()
 
     def refresh_pool_state(self):
+        if 'pool' not in self._built_page_keys:
+            return
         now = time.time()
         models = copy.deepcopy(self._value(('model_pool', 'models')))
         changed = False
@@ -3015,6 +3094,8 @@ class SettingsPage(QWidget):
         check.setEnabled(enabled)
 
     def refresh_catalog(self, *_):
+        if 'defaults' not in self._built_page_keys or 'task' not in self._built_page_keys:
+            return
         catalog = catalog_snapshot(self.config_manager)
         self.default_model.set_models(catalog, self._value(('defaults', 'model')))
         if self.default_model.currentText():
@@ -3172,6 +3253,8 @@ class SettingsPage(QWidget):
         apply_switch_texts(self)
 
     def refresh_task_settings(self, *_):
+        if 'task' not in self._built_page_keys:
+            return
         for widget, key in ((self.max_retry, 'max_retries'), (self.fail_threshold, 'failure_skip_threshold')):
             blocker = QSignalBlocker(widget)
             widget.setValue(self._value(('task_strategy', key)))

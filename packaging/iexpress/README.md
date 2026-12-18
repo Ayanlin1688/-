@@ -41,10 +41,10 @@ py -3.12 -X utf8 packaging/iexpress/build_iexpress.py
 脚本打印的关键行：
 
 ```
-[build] 版本源：core/version.py -> APP_VERSION=4.1.1
+[build] 版本源：core/version.py -> APP_VERSION=4.1.2
 [build] 洁净门禁通过：payload 源文件 379 个
 [build] payload SHA256：...
-[build] 产物：D:\bendihua\packaging\dist\YanlinMatrix-Setup-4.1.1-iexpress.exe
+[build] 产物：D:\bendihua\packaging\dist\YanlinMatrix-Setup-4.1.2-iexpress.exe
 [build] 体积：... 字节
 [build] 产物 SHA256：...
 ```
@@ -108,7 +108,7 @@ py -3.12 -X utf8 packaging/iexpress/build_iexpress.py
 ## 7. 验证
 
 ```bat
-certutil -hashfile packaging\dist\YanlinMatrix-Setup-4.1.1-iexpress.exe SHA256
+certutil -hashfile packaging\dist\YanlinMatrix-Setup-4.1.2-iexpress.exe SHA256
 git status --short
 ```
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import tempfile
 import threading
 import urllib.parse
@@ -17,6 +18,7 @@ from PyQt5.QtWidgets import (
     QApplication, QBoxLayout, QFrame, QGraphicsDropShadowEffect, QGraphicsOpacityEffect,
     QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMessageBox, QWIDGETSIZE_MAX,
     QPlainTextEdit, QProgressBar, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget, QFileDialog,
+    QTabBar,
 )
 from qfluentwidgets import ComboBox, FluentIcon as FIF, IconWidget, InfoBar, LineEdit, PrimaryPushButton, PushButton, ToolButton
 
@@ -79,7 +81,7 @@ def _safe_error(error):
     if re.search(r'https?://|sk-[A-Za-z0-9]|Bearer\s', message, re.I):
         return tr('操作失败，请检查素材与连接后重试')
     if re.search(r'[\u4e00-\u9fff]', message):
-        return translate_text(message[:240])
+        return translate_text(message)[:240]
     if is_known_message(message):
         return translate_text(message)[:240]
     return tr('操作失败，请检查素材与连接后重试')
@@ -552,9 +554,11 @@ class _ProjectCard(QFrame):
         self.open_button = ToolButton(FIF.DOWNLOAD, self._actions_host)
         self.open_button.setObjectName('replicaCardOpen')
         self.open_button.setFixedSize(px(30), px(30))
-        self.open_button.setToolTip(tr('打开文件'))
-        self.open_button.setEnabled(bool(project.get('result_path') and Path(project['result_path']).is_file()))
-        self.open_button.clicked.connect(lambda: page.open_result(project))
+        self.open_button.setToolTip(tr('下载结果视频'))
+        self.open_button.setEnabled(bool(
+            (project.get('result_path') and Path(project['result_path']).is_file())
+            or project.get('result_url')))
+        self.open_button.clicked.connect(lambda: page.download_project_result(project))
         actions.addWidget(self.open_button)
         self.copy_button = ToolButton(FIF.COPY, self._actions_host)
         self.copy_button.setObjectName('replicaCardCopy')
@@ -563,6 +567,19 @@ class _ProjectCard(QFrame):
         self.copy_button.setEnabled(bool(project.get('result_url') or project.get('result_path')))
         self.copy_button.clicked.connect(lambda: page.copy_project_result(project))
         actions.addWidget(self.copy_button)
+        archive_icon = getattr(FIF, 'ARCHIVE', FIF.FOLDER)
+        if project.get('archived'):
+            self.archive_button = ToolButton(FIF.RETURN, self._actions_host)
+            self.archive_button.setObjectName('replicaCardRestore')
+            self.archive_button.setToolTip(tr('恢复项目'))
+            self.archive_button.clicked.connect(lambda: page.restore_project(project['id']))
+        else:
+            self.archive_button = ToolButton(archive_icon, self._actions_host)
+            self.archive_button.setObjectName('replicaCardArchive')
+            self.archive_button.setToolTip(tr('归档项目'))
+            self.archive_button.clicked.connect(lambda: page.archive_project(project['id']))
+        self.archive_button.setFixedSize(px(30), px(30))
+        actions.addWidget(self.archive_button)
         self.delete_button = ToolButton(FIF.DELETE, self._actions_host)
         self.delete_button.setObjectName('replicaCardDelete')
         self.delete_button.setFixedSize(px(30), px(30))
@@ -742,32 +759,149 @@ class ReplicaPage(QWidget):
         layout.setSpacing(px(16))
         layout.setAlignment(Qt.AlignTop)
         header = WrapLayout(spacing=px(10))
-        self.history_title = QLabel(tr('复刻历史'), self.history_page)
+        self.history_title = QLabel(tr('复刻任务历史'), self.history_page)
         self.history_title.setObjectName('replicaHistoryTitle')
         header.addWidget(self.history_title)
+        self.history_subtitle = QLabel(
+            tr('查看所有项目的任务和生成记录，包含已归档项目。'), self.history_page)
+        self.history_subtitle.setObjectName('replicaHistorySubtitle')
+        self.history_subtitle.setWordWrap(True)
+        header.addWidget(self.history_subtitle)
         self.history_back_button = PushButton(tr('返回项目'), self.history_page)
         self.history_back_button.clicked.connect(self.show_projects)
         header.addWidget(self.history_back_button)
+        self.history_new_button = PrimaryPushButton(tr('新建复刻项目'), self.history_page)
+        self.history_new_button.clicked.connect(self.new_project)
+        header.addWidget(self.history_new_button)
         layout.addLayout(header)
+        controls = WrapLayout(spacing=px(10))
+        self.history_tabs = QTabBar(self.history_page)
+        self.history_tabs.setObjectName('replicaHistoryTabs')
+        self.history_tabs.setExpanding(False)
+        for label, key in (('全部', 'all'), ('进行中', 'active'), ('已完成', 'succeeded'),
+                           ('失败', 'failed'), ('已取消', 'cancelled'), ('待核对', 'uncertain')):
+            index = self.history_tabs.addTab(tr(label))
+            self.history_tabs.setTabData(index, key)
+        self.history_tabs.currentChanged.connect(self._refresh_history_page)
+        controls.addWidget(self.history_tabs)
+        self.history_search = LineEdit(self.history_page)
+        self.history_search.setObjectName('replicaHistorySearch')
+        self.history_search.setPlaceholderText(tr('搜索项目名称或任务 ID'))
+        self.history_search.setMinimumWidth(0)
+        self.history_search.textChanged.connect(self._refresh_history_page)
+        controls.addWidget(self.history_search)
+        self.history_refresh_button = PushButton(tr('刷新'), self.history_page)
+        self.history_refresh_button.clicked.connect(self._refresh_history_page)
+        controls.addWidget(self.history_refresh_button)
+        layout.addLayout(controls)
         self.history_empty_label = QLabel(tr('还没有复刻历史'), self.history_page)
         self.history_empty_label.setWordWrap(True)
         self.history_empty_label.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.history_empty_label)
         self.history_list = QListWidget(self.history_page)
+        self.history_list.setObjectName('replicaHistoryList')
         self.history_list.setMinimumWidth(0)
         self.history_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.history_list.setSpacing(px(10))
         self.history_list.itemClicked.connect(self._history_item_clicked)
         layout.addWidget(self.history_list)
         self.stack.addWidget(self.history_page)
 
-    def _refresh_history_page(self):
+    def _history_project_matches(self, project):
+        search = self.history_search.text().strip().lower() if hasattr(self, 'history_search') else ''
+        if search:
+            haystack = ' '.join(str(project.get(key) or '') for key in
+                                ('title', 'prompt', 'id', 'task_id', 'error')).lower()
+            if search not in haystack:
+                return False
+        key = self.history_tabs.tabData(self.history_tabs.currentIndex()) if hasattr(self, 'history_tabs') else 'all'
+        status = str(project.get('status') or '')
+        if key == 'active':
+            return status in {'draft', 'uploading', 'submitting', 'queued', 'processing', 'saving'}
+        if key in {'succeeded', 'failed', 'cancelled', 'uncertain'}:
+            return status == key
+        return True
+
+    def _history_card_widget(self, project):
+        card = QFrame(self.history_list)
+        card.setObjectName('replicaHistoryCard')
+        row = QHBoxLayout(card)
+        row.setContentsMargins(px(14), px(10), px(14), px(10))
+        row.setSpacing(px(12))
+        body = QVBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(px(3))
+        title = QLabel(project.get('title') or tr('未命名的复刻项目'), card)
+        title.setObjectName('replicaHistoryProjectTitle')
+        title.setWordWrap(True)
+        body.addWidget(title)
+        task_id = project.get('task_id') or tr('暂无任务 ID')
+        meta = QLabel(f"{tr('ID')} · {project.get('id', '')} · {task_id}", card)
+        meta.setObjectName('replicaHistoryTaskId')
+        meta.setWordWrap(True)
+        body.addWidget(meta)
+        message = project.get('error') or (
+            tr('作业已完成') if project.get('status') == 'succeeded' else
+            tr('正在获取生成结果') if project.get('status') in _POLL_STATES else
+            tr('暂无运行消息'))
+        message_label = QLabel(str(message), card)
+        message_label.setObjectName('replicaHistoryMessage')
+        message_label.setWordWrap(True)
+        body.addWidget(message_label)
+        updated = str(project.get('updated_at') or project.get('created_at') or '')[:19]
+        progress = int(float(project.get('last_progress') or 0))
+        details = QLabel(f"{_status_text(project.get('status'))} · {progress}% · {updated}", card)
+        details.setObjectName('replicaHistoryDetails')
+        body.addWidget(details)
+        bar = QProgressBar(card)
+        bar.setRange(0, 100)
+        bar.setValue(progress)
+        bar.setTextVisible(False)
+        bar.setMaximumHeight(px(6))
+        body.addWidget(bar)
+        row.addLayout(body, 1)
+        actions = QVBoxLayout()
+        actions.setContentsMargins(0, 0, 0, 0)
+        open_button = PushButton(tr('打开复刻项目'), card)
+        open_button.setObjectName('replicaHistoryOpen')
+        open_button.clicked.connect(lambda: self.open_project(project['id']))
+        actions.addWidget(open_button)
+        log_button = PushButton(tr('运行日志'), card)
+        log_button.setObjectName('replicaHistoryLog')
+        log_button.clicked.connect(lambda: self.show_project_log(project))
+        actions.addWidget(log_button)
+        if project.get('archived'):
+            restore = PushButton(tr('恢复项目'), card)
+            restore.setObjectName('replicaHistoryRestore')
+            restore.clicked.connect(lambda: self.restore_project(project['id']))
+            actions.addWidget(restore)
+        row.addLayout(actions, 0)
+        return card
+
+    def _refresh_history_page(self, *_):
         self.history_list.clear()
         try:
             projects = self.repository.list_projects()
         except Exception as error:
             self._warning(_safe_error(error))
             projects = []
+        projects = [project for project in projects if self._history_project_matches(project)]
         projects = sorted(projects, key=lambda project: str(project.get('updated_at') or ''), reverse=True)
+        counts = {'all': 0, 'active': 0, 'succeeded': 0, 'failed': 0,
+                  'cancelled': 0, 'uncertain': 0}
+        for project in self.repository.list_projects():
+            counts['all'] += 1
+            status = str(project.get('status') or '')
+            if status in counts:
+                counts[status] += 1
+            if status in {'draft', 'uploading', 'submitting', 'queued', 'processing', 'saving'}:
+                counts['active'] += 1
+        self.history_counts = counts
+        labels = {'all': '全部', 'active': '进行中', 'succeeded': '已完成',
+                  'failed': '失败', 'cancelled': '已取消', 'uncertain': '待核对'}
+        for index in range(self.history_tabs.count()):
+            key = self.history_tabs.tabData(index)
+            self.history_tabs.setTabText(index, tr(labels.get(key, key)) + f" ({counts.get(key, 0)})")
         self.history_empty_label.setVisible(not projects)
         self.history_list.setVisible(bool(projects))
         for project in projects:
@@ -777,6 +911,7 @@ class ReplicaPage(QWidget):
             item = QListWidgetItem(f'{title}    {status}    {updated}')
             item.setData(Qt.UserRole, project.get('id'))
             self.history_list.addItem(item)
+            self.history_list.setItemWidget(item, self._history_card_widget(project))
 
     def _history_item_clicked(self, item):
         project_id = item.data(Qt.UserRole)
@@ -1259,6 +1394,14 @@ class ReplicaPage(QWidget):
         self.copy_link_button = PushButton(tr('复制链接'), self.result_progress_group)
         self.copy_link_button.clicked.connect(self.copy_result_link)
         result_actions.addWidget(self.copy_link_button)
+        self.check_status_button = PushButton(tr('检查运行状态'), self.result_progress_group)
+        self.check_status_button.setObjectName('replicaCheckStatus')
+        self.check_status_button.clicked.connect(self.check_current_status)
+        result_actions.addWidget(self.check_status_button)
+        self.cancel_job_button = PushButton(tr('取消作业'), self.result_progress_group)
+        self.cancel_job_button.setObjectName('replicaCancelJob')
+        self.cancel_job_button.clicked.connect(self.cancel_current_job)
+        result_actions.addWidget(self.cancel_job_button)
         progress_group_layout.addLayout(result_actions)
         result.addWidget(self.result_progress_group)
         self.result_progress_group.hide()
@@ -1613,9 +1756,12 @@ class ReplicaPage(QWidget):
         self._card_widgets = []
         try:
             selected_status = self.status_filter.currentData() or None
-            projects = self.repository.list_projects(
-                search=self.search_edit.text().strip(),
-                status=None if selected_status == 'active' else selected_status)
+            query = dict(search=self.search_edit.text().strip(),
+                         status=None if selected_status == 'active' else selected_status)
+            try:
+                projects = self.repository.list_projects(include_archived=False, **query)
+            except TypeError:
+                projects = self.repository.list_projects(**query)
             if selected_status == 'active':
                 projects = [project for project in projects
                             if project.get('status') not in {'succeeded', 'failed', 'cancelled'}]
@@ -1629,6 +1775,99 @@ class ReplicaPage(QWidget):
         self.empty_label.setVisible(not projects)
         self._cards_height.update.schedule()
         self._layout_call.schedule()
+
+    def archive_project(self, project_id):
+        if project_id in self._workers:
+            self._warning(tr('项目正在处理中，请稍后再归档'))
+            return
+        answer = QMessageBox.question(
+            self, tr('归档项目'), tr('归档后项目会从当前列表隐藏，但仍可在复刻任务历史中恢复。'),
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        if answer != QMessageBox.Yes:
+            return
+        try:
+            if hasattr(self.repository, 'archive'):
+                self.repository.archive(project_id)
+            else:
+                self.repository.update(project_id, _internal=True, archived=1)
+            self.history_changed.emit()
+            self.refresh_projects()
+        except Exception as error:
+            self._warning(_safe_error(error))
+
+    def restore_project(self, project_id):
+        try:
+            if hasattr(self.repository, 'restore'):
+                self.repository.restore(project_id)
+            else:
+                self.repository.update(project_id, _internal=True, archived=0)
+            self.history_changed.emit()
+            self.refresh_projects()
+            if self.stack.currentWidget() is self.history_page:
+                self._refresh_history_page()
+        except Exception as error:
+            self._warning(_safe_error(error))
+
+    def download_project_result(self, project=None):
+        project = project or (self.repository.get(self.current_project_id) if self.current_project_id else {})
+        path = str(project.get('result_path') or '')
+        if path and Path(path).is_file():
+            target, _ = QFileDialog.getSaveFileName(
+                self, tr('下载结果视频'), Path(path).name, 'Video (*.mp4 *.webm *.mov)')
+            if not target:
+                return
+            try:
+                shutil.copy2(path, target)
+                InfoBar.success(tr('下载完成'), tr('结果视频已保存'), parent=self, duration=2500)
+            except Exception as error:
+                self._warning(_safe_error(error))
+            return
+        url = str(project.get('result_url') or '')
+        if url:
+            if not QDesktopServices.openUrl(QUrl(url)):
+                self._warning(tr('结果下载地址暂不可用'))
+            return
+        self._warning(tr('结果文件尚未保存完成'))
+
+    def check_current_status(self):
+        project_id = self.current_project_id
+        if not project_id or project_id in self._workers:
+            return
+        project = self.repository.get(project_id) or {}
+        if not project.get('task_id') and not self.repository.list_shots(project_id):
+            self._warning(tr('当前项目还没有可检查的作业'))
+            return
+        action = 'refresh_shot_progress' if isinstance(self.service, ReplicaService) else 'poll'
+        self._start_worker(project_id, action)
+
+    def cancel_current_job(self):
+        project_id = self.current_project_id
+        if not project_id:
+            return
+        worker = self._workers.get(project_id)
+        if worker is not None:
+            worker.cancel_event.set()
+            return
+        project = self.repository.get(project_id) or {}
+        if project.get('status') not in _POLL_STATES:
+            return
+        try:
+            self.repository.update(project_id, _internal=True, status='cancelled', error=tr('本地作业已取消'))
+            self._project_progress(self.repository.get(project_id) or {})
+        except Exception as error:
+            self._warning(_safe_error(error))
+
+    def show_project_log(self, project):
+        history = project.get('task_history') or []
+        lines = []
+        for entry in history:
+            if isinstance(entry, dict):
+                lines.append(f"{entry.get('created_at', '')} · {entry.get('task_id', '')}")
+        if project.get('error'):
+            lines.append(str(project['error']))
+        if not lines:
+            lines.append(tr('暂无运行日志，任务状态会在后台继续刷新。'))
+        QMessageBox.information(self, tr('运行日志'), '\n'.join(lines))
 
     def delete_project(self, project_id):
         if project_id in self._workers:
@@ -2280,10 +2519,17 @@ class ReplicaPage(QWidget):
 
     def retranslate_ui(self):
         self.title_label.setText(tr('爆款复刻'))
-        self.page_header.set_caption(tr('上传参考视频与商品图，用你的要求制作复刻视频。'))
+        self.page_header.set_caption(tr('导入参考视频和商品图片，选择模型生成复刻视频'))
         self.search_edit.setPlaceholderText(tr('搜索项目'))
         self.refresh_button.setText(tr('刷新'))
         self.new_button.setText(tr('新建复刻项目'))
+        self.history_title.setText(tr('复刻任务历史'))
+        self.history_subtitle.setText(tr('查看所有项目的任务和生成记录，包含已归档项目。'))
+        self.history_back_button.setText(tr('返回项目'))
+        self.history_new_button.setText(tr('新建复刻项目'))
+        self.history_search.setPlaceholderText(tr('搜索项目名称或任务 ID'))
+        self.history_refresh_button.setText(tr('刷新'))
+        self._refresh_history_page()
         self.back_button.setText(tr('返回项目'))
         self.save_button.setText(tr('保存项目'))
         self.editor_banner_title.setText(tr('输入参考素材，快速复刻成片'))
@@ -2331,6 +2577,8 @@ class ReplicaPage(QWidget):
         self.result_hint.setText(tr('结果会自动保存到项目目录，可打开文件或复制结果链接。'))
         self.open_file_button.setText(tr('打开文件'))
         self.copy_link_button.setText(tr('复制链接'))
+        self.check_status_button.setText(tr('检查运行状态'))
+        self.cancel_job_button.setText(tr('取消作业'))
         self.language_combo.setItemText(0, tr('中文（简体）'))
         self.status_filter.setItemText(0, tr('全部状态'))
         for index in range(1, self.status_filter.count()):

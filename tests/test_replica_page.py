@@ -121,6 +121,54 @@ class ReplicaPageTests(unittest.TestCase):
         self.assertEqual(self.page.notes_edit.toPlainText(), '商品颜色与原图一致')
         self.assertEqual(self.repository.get(identity)['language'], 'zh-CN')
 
+    def test_archive_filters_project_list_and_history_can_restore(self):
+        identity = self._new()
+        self.page.project_title_edit.setText('可归档水杯')
+        self.page.save_project()
+        with patch('ui.pages.replica_page.QMessageBox.question', return_value=QMessageBox.Yes):
+            self.page.archive_project(identity)
+        self.assertEqual(self.repository.get(identity).get('archived'), 1)
+        self.page.show_projects()
+        self.assertFalse(any(card._project_id == identity for card in self.page._card_widgets))
+        self.page._show_history_page()
+        self.assertEqual(self.page.history_list.count(), 1)
+        self.assertIn('可归档水杯', self.page.history_list.item(0).text())
+        self.page.restore_project(identity)
+        self.assertEqual(self.repository.get(identity).get('archived'), 0)
+        self.page.show_projects()
+        self.assertTrue(any(card._project_id == identity for card in self.page._card_widgets))
+
+    def test_history_search_tabs_and_download_action(self):
+        identity = self._new()
+        self.page.project_title_edit.setText('历史水杯')
+        self.page.save_project()
+        self.repository.update(identity, _internal=True, status='succeeded', last_progress=100)
+        self.page._show_history_page()
+        self.assertTrue(hasattr(self.page, 'history_tabs'))
+        self.assertIn('(1)', self.page.history_tabs.tabText(2))
+        self.page.history_search.setText('不存在')
+        self.assertEqual(self.page.history_list.count(), 0)
+        self.page.history_search.setText(identity[:8])
+        self.assertEqual(self.page.history_list.count(), 1)
+        output = self.root / 'result.mp4'
+        output.write_bytes(b'fixture')
+        self.repository.update(identity, _internal=True, result_path=str(output))
+        target = self.root / 'downloaded.mp4'
+        with patch('ui.pages.replica_page.QFileDialog.getSaveFileName', return_value=(str(target), '')):
+            self.page.download_project_result(self.repository.get(identity))
+        self.assertEqual(target.read_bytes(), b'fixture')
+
+    def test_processing_status_and_cancel_actions_are_available(self):
+        identity = self._new()
+        self.repository.update(identity, _internal=True, status='processing', task_id='task-fixture')
+        self.page.open_project(identity)
+        self.assertTrue(self.page.check_status_button.isVisible() or self.page.result_progress_group.isVisible())
+        with patch.object(self.page, '_start_worker') as start:
+            self.page.check_current_status()
+        start.assert_called_once_with(identity, 'poll')
+        self.page.cancel_current_job()
+        self.assertEqual(self.repository.get(identity)['status'], 'cancelled')
+
     def test_model_filter_and_dynamic_parameter_choices(self):
         self._new()
         models = {self.page.model_combo.itemData(i) for i in range(self.page.model_combo.count())}
@@ -883,6 +931,19 @@ class ReplicaPageTests(unittest.TestCase):
             self.assertEqual(
                 _safe_error('Total reference video duration must not exceed 30s (currently 45s).'),
                 '参考视频合计时长不能超过 30 秒（当前 45 秒）')
+        finally:
+            set_language('zh-CN')
+
+    def test_long_chinese_duration_template_is_translated_before_truncation(self):
+        from core.i18n import set_language
+        from ui.pages.replica_page import _safe_error
+        source = '参考视频合计时长不能超过 30 秒（当前 ' + ('9' * 320) + ' 秒）'
+        try:
+            set_language('en-US')
+            displayed = _safe_error(source)
+            self.assertLessEqual(len(displayed), 240)
+            self.assertNotIn('参考视频合计时长', displayed)
+            self.assertTrue(displayed.startswith('Total reference video duration must not exceed'))
         finally:
             set_language('zh-CN')
 

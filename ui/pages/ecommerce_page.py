@@ -407,21 +407,16 @@ class EcommercePage(QWidget):
         self.stack.addWidget(self.single_view)
         root, result_root = self._setup_single_columns()
 
-        # 视图 2：批量制作（共享默认 + 30 行表格 + 草稿持久化）
-        self.batch_page = EcommerceBatchPage(self.config_manager, self)
-        self.batch_page.submit_requested.connect(self._start_batch)
-        self.batch_page.history_requested.connect(self.show_task_list)
-        self.batch_page.single_requested.connect(self.show_single_creation)
-        self.batch_page.preview_group_requested.connect(self._show_platform_preview)
-        self.batch_page.detail_group_requested.connect(self._open_batch_detail)
-        self.batch_page.regenerate_group_requested.connect(self._regenerate_batch_group)
-        self.batch_page.stop_requested.connect(self.cancel_generation)
+        # 视图 2：批量制作（共享默认 + 30 行表格 + 草稿持久化）。
+        # 批量页包含草稿恢复和大量图片/表格控件，首次进入电商页时不需要
+        # 立即构造；保留稳定的 stack/view 容器，首次访问 batch_page 时再实例化。
+        self._batch_page = None
         self.batch_view = QWidget()
         self.batch_view.setObjectName('ecommerceBatchView')
         batch_layout = QVBoxLayout(self.batch_view)
         batch_layout.setContentsMargins(0, 0, 0, 0)
         batch_layout.setSpacing(0)
-        batch_layout.addWidget(self.batch_page)
+        self._batch_layout = batch_layout
         self.stack.addWidget(self.batch_view)
         self.stack.setCurrentIndex(0)
         for view in (self.task_view, self.single_view, self.batch_view):
@@ -658,6 +653,20 @@ class EcommercePage(QWidget):
     # —— 视图切换（QStackedWidget：任务列表 / 单个制作 / 批量制作） ——
     TASK_VIEW, SINGLE_VIEW, BATCH_VIEW = 0, 1, 2
 
+    @property
+    def batch_page(self):
+        if self._batch_page is None:
+            self._batch_page = EcommerceBatchPage(self.config_manager, self)
+            self._batch_page.submit_requested.connect(self._start_batch)
+            self._batch_page.history_requested.connect(self.show_task_list)
+            self._batch_page.single_requested.connect(self.show_single_creation)
+            self._batch_page.preview_group_requested.connect(self._show_platform_preview)
+            self._batch_page.detail_group_requested.connect(self._open_batch_detail)
+            self._batch_page.regenerate_group_requested.connect(self._regenerate_batch_group)
+            self._batch_page.stop_requested.connect(self.cancel_generation)
+            self._batch_layout.addWidget(self._batch_page)
+        return self._batch_page
+
     def current_view_index(self):
         return self.stack.currentIndex()
 
@@ -674,6 +683,7 @@ class EcommercePage(QWidget):
         QTimer.singleShot(0, self._fit_model_columns)
 
     def _show_batch_view(self):
+        self.batch_page
         self.stack.setCurrentIndex(self.BATCH_VIEW)
 
     # —— 批量制作（顺序队列：每行独立 group_id） ——

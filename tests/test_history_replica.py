@@ -78,6 +78,14 @@ class ReplicaHistoryPageTests(unittest.TestCase):
         self.assertIn('时长：15秒', self.page._cell_tooltip(record, 5))
         self.assertIn('分辨率：720p', self.page._cell_tooltip(record, 5))
 
+    def test_empty_prompt_falls_back_to_project_title_for_task_name(self):
+        project = self.repository.create(title='未命名复刻项目', prompt='')
+        self.page.refresh_records()
+
+        record = next(item for item in self._replica_records()
+                      if item['project_id'] == project['id'])
+        self.assertEqual(record['prompt_name'], '未命名复刻项目')
+
     def test_refresh_is_idempotent_for_a_replica_project(self):
         self._create_project()
         self.page.refresh_records()

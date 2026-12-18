@@ -41,7 +41,8 @@ CREATE TABLE IF NOT EXISTS replica_projects (
     notes TEXT NOT NULL DEFAULT '',
     result_url TEXT NOT NULL DEFAULT '',
     task_history_json TEXT NOT NULL DEFAULT '[]',
-    claim_token TEXT NOT NULL DEFAULT ''
+    claim_token TEXT NOT NULL DEFAULT '',
+    archived INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_replica_updated ON replica_projects(updated_at DESC);
 CREATE TABLE IF NOT EXISTS replica_shots (
@@ -63,7 +64,7 @@ _EDITABLE = {
     'title', 'reference_video_path', 'product_images', 'prompt', 'model', 'ratio',
     'duration', 'resolution', 'language', 'notes',
 }
-_INTERNAL = {'status', 'task_id', 'result_path', 'result_url', 'error', 'last_progress'}
+_INTERNAL = {'status', 'task_id', 'result_path', 'result_url', 'error', 'last_progress', 'archived'}
 
 
 def _now():
@@ -85,6 +86,10 @@ class ReplicaRepository:
         self.projects_root.mkdir(parents=True, exist_ok=True)
         with self._connection() as connection:
             connection.executescript(_SCHEMA)
+            columns = {row['name'] for row in connection.execute('PRAGMA table_info(replica_projects)')}
+            if 'archived' not in columns:
+                connection.execute(
+                    'ALTER TABLE replica_projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0')
             connection.commit()
 
     @contextmanager
@@ -122,8 +127,12 @@ class ReplicaRepository:
                 raise ValueError('商品图必须为 1–6 张图片')
             values['product_images_json'] = json.dumps([str(item) for item in images], ensure_ascii=False)
         for key in values:
-            if key not in {'duration', 'last_progress'}:
+            if key not in {'duration', 'last_progress', 'archived'}:
                 values[key] = str(values[key] or '')
+        if 'archived' in values:
+            if values['archived'] not in (0, 1, False, True, '0', '1'):
+                raise ValueError('复刻项目归档状态无效')
+            values['archived'] = int(values['archived'])
         if 'duration' in values and (type(values['duration']) is not int or values['duration'] < 1):
             raise ValueError('复刻时长必须是正整数')
         if 'last_progress' in values:
@@ -147,21 +156,26 @@ class ReplicaRepository:
         with self.lock, self._connection() as connection:
             return self._record(connection.execute('SELECT * FROM replica_projects WHERE id=?', (str(project_id),)).fetchone())
 
-    def list_projects(self, search='', status=None):
+    def list_projects(self, search='', status=None, include_archived=True):
         predicates, parameters = [], []
         if search:
             predicates.append('(instr(lower(title), lower(?)) > 0 OR instr(lower(prompt), lower(?)) > 0)')
             parameters.extend((str(search), str(search)))
         if status:
-            predicates.append('status=?')
-            parameters.append(str(status))
+            if str(status) == 'archived':
+                predicates.append('archived=1')
+            else:
+                predicates.append('status=?')
+                parameters.append(str(status))
+        elif not include_archived:
+            predicates.append('archived=0')
         where = ' WHERE ' + ' AND '.join(predicates) if predicates else ''
         with self.lock, self._connection() as connection:
             return [self._record(row) for row in connection.execute(
                 'SELECT * FROM replica_projects' + where + ' ORDER BY updated_at DESC, id DESC', parameters)]
 
-    def list(self, search='', status=None):
-        return self.list_projects(search, status)
+    def list(self, search='', status=None, include_archived=True):
+        return self.list_projects(search, status, include_archived)
 
     def update(self, project_id, *, _internal=False, _claim_token=None, **fields):
         values = self._fields(fields)
@@ -277,6 +291,28 @@ class ReplicaRepository:
             connection.execute('DELETE FROM replica_projects WHERE id=?', (str(project_id),))
             connection.commit()
         return True
+
+    def archive(self, project_id):
+        """Hide a project from the active list while preserving all task history."""
+        with self.lock, self._connection() as connection:
+            with connection:
+                changed = connection.execute(
+                    'UPDATE replica_projects SET archived=1,updated_at=? WHERE id=?',
+                    (_now(), str(project_id))).rowcount
+        if not changed:
+            raise ValueError('复刻项目不存在，请刷新列表')
+        return self.get(project_id)
+
+    def restore(self, project_id):
+        """Restore an archived project to the normal project list."""
+        with self.lock, self._connection() as connection:
+            with connection:
+                changed = connection.execute(
+                    'UPDATE replica_projects SET archived=0,updated_at=? WHERE id=?',
+                    (_now(), str(project_id))).rowcount
+        if not changed:
+            raise ValueError('复刻项目不存在，请刷新列表')
+        return self.get(project_id)
 
     def replace_shots(self, project_id, shots):
         # shots: iterable of dict(index=int, start=float, duration=float); replaces all rows for the project.

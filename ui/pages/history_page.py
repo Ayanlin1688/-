@@ -1008,7 +1008,8 @@ class HistoryPage(QWidget):
                 project_id=project_id,
                 job_id=str(latest_job.get('job_id') or task_id), task_id=task_id,
                 product=str(project.get('title') or ''),
-                prompt_name=prompt, model=str(project.get('model') or ''),
+                prompt_name=prompt or project.get('title') or '—',
+                model=str(project.get('model') or ''),
                 status=status_map.get(raw_status, raw_status), replica_status=raw_status,
                 created_at=self._iso_timestamp(
                     latest_job.get('created_at') or project.get('created_at')),
