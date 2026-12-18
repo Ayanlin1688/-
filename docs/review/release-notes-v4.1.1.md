@@ -9,6 +9,7 @@
 
 - 历史页不再在启动期预建，改为首次进入时构建；主窗口构造从 3570.8 ms 降至 687.6 ms（-80.7%，测试机 offscreen 三次中位数），启动后事件循环超过 50 ms 的停顿从 11 次 / 14 s 降至 0 次。
 - 历史页操作列改为轻量宿主按需实例化操作按钮，首次打开历史页从 2756 ms 降至 1498–1664 ms（不同批次约 1.5–1.7 s），保留原操作、按钮 objectName、提示、筛选、删除、复刻和待确认入口。
+- 修复历史页「产品」列叠字/重影与完成时间列重复绘制：覆写 `HistoryItemDelegate.initStyleOption`，列 3/8 不再绘制原生文本、列 4 预先省略；产品正文改用 13px 普通单元格字体，不再叠加 micro 粗体文本。任务名过长时正常显示省略号。
 
 ### 沿用 v4.1.0
 
@@ -20,10 +21,10 @@
 
 | 文件 | 字节数 | SHA256 |
 |---|---|---|
-| `YanlinMatrix-Setup-4.1.1.exe` | 75665112 | `e515b1a086d69e0cc723461ccaac33b024749888601ca0da06b1cc128811433f` |
-| `YanlinMatrix-v4.1.1-win64-portable.zip` | 105135189 | `3c8ae614bef5270f7c29332218faee63a608158ae02be72558ffb3d638885bd5` |
-| `YanlinMatrix-Setup-4.1.1-iexpress.exe` | 104717312 | `e590556d903c1b8befbb93f69b4f8d6631c7de845e7fcc348c93b43f90d3c06b` |
-| `update-manifest.json` | 463 | `2c190b16f7e6419a172cb664273ea046c17fab96aa6903e8c6de2f57bbaf48e4` |
+| `YanlinMatrix-Setup-4.1.1.exe` | 75665995 | `f968b7656126ecca54a9ab6cf0a8a7324066847477dbc152061fc18450d90e43` |
+| `YanlinMatrix-v4.1.1-win64-portable.zip` | 105136219 | `d926c7603f99190b75a98355af1d2dbe943423d79298ffeacdc8bbac8293e6d1` |
+| `YanlinMatrix-Setup-4.1.1-iexpress.exe` | 104717824 | `ed94565a9cd292eba78a597717277142856f7e1731c66a29d25c610255756dfc` |
+| `update-manifest.json` | 448 | `fabdfab5f27425c8aa83c76a4b9ddf7a8a6542007330b5e5a5d2320d928b859e` |
 
 校验命令：
 
