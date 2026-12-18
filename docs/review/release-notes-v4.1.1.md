@@ -16,14 +16,14 @@
 
 ## 二、产物与校验
 
-> 第 2 步打包完成后回填字节数与 SHA256；当前不预填产物数据。
+> 以下为 2026-12-18 构建产物的实测字节数与 SHA256；manifest 的下载地址已指向 v4.1.1 Release 资源。
 
 | 文件 | 字节数 | SHA256 |
 |---|---|---|
-| `YanlinMatrix-Setup-4.1.1.exe` | TBD | `TBD` |
-| `YanlinMatrix-v4.1.1-win64-portable.zip` | TBD | `TBD` |
-| `YanlinMatrix-Setup-4.1.1-iexpress.exe` | TBD | `TBD` |
-| `update-manifest.json` | TBD | `TBD` |
+| `YanlinMatrix-Setup-4.1.1.exe` | 75665112 | `e515b1a086d69e0cc723461ccaac33b024749888601ca0da06b1cc128811433f` |
+| `YanlinMatrix-v4.1.1-win64-portable.zip` | 105135189 | `3c8ae614bef5270f7c29332218faee63a608158ae02be72558ffb3d638885bd5` |
+| `YanlinMatrix-Setup-4.1.1-iexpress.exe` | 104717312 | `e590556d903c1b8befbb93f69b4f8d6631c7de845e7fcc348c93b43f90d3c06b` |
+| `update-manifest.json` | 463 | `2c190b16f7e6419a172cb664273ea046c17fab96aa6903e8c6de2f57bbaf48e4` |
 
 校验命令：
 
