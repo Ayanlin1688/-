@@ -270,6 +270,150 @@ class SelectionHeader(QHeaderView):
         self._position()
 
 
+class _HistoryActionHost(QWidget):
+    """绘制历史操作列，并在访问按钮或需要交互时再创建真实按钮。"""
+
+    def __init__(self, page, task, parent=None):
+        super().__init__(parent)
+        self._page = page
+        self._task = dict(task)
+        self._materialized_action = None
+        self._hover_index = -1
+        self.setObjectName('historyActionHost')
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setMouseTracking(True)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(4, 2, 4, 2)
+        _, spacing = self._page._action_specs(self._task)
+        if spacing is not None:
+            layout.setSpacing(spacing)
+        self._refresh_accessibility()
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        hint.setHeight(max(hint.height(), px(HISTORY_ROW_HEIGHT)))
+        return hint
+
+    def _refresh_accessibility(self):
+        specs, _ = self._page._action_specs(self._task)
+        self.setAccessibleName('；'.join(spec[2] for spec in specs))
+        self.setToolTip('；'.join(spec[2] for spec in specs))
+
+    def _button_rects(self):
+        specs, _spacing = self._page._action_specs(self._task)
+        if not specs:
+            return []
+        spacing = max(0, self.layout().spacing())
+        margins = self.layout().contentsMargins()
+        icon_size = min(px(32), max(1, self.height() - margins.top() - margins.bottom()))
+        total = len(specs) * icon_size + max(0, len(specs) - 1) * spacing
+        x = max(margins.left(), (self.width() - total) // 2)
+        y = max(margins.top(), (self.height() - icon_size) // 2)
+        return [QRect(x + index * (icon_size + spacing), y, icon_size, icon_size)
+                for index in range(len(specs))]
+
+    def _materialize(self):
+        if self._materialized_action is not None:
+            return self._materialized_action
+        action = self._page._build_actions(self._task)
+        self._materialized_action = action
+        self.layout().addWidget(action)
+        action.show()
+        self.update()
+        return action
+
+    def _drop_materialized(self):
+        action = self._materialized_action
+        if action is None:
+            return
+        self.layout().removeWidget(action)
+        action.setParent(None)
+        action.deleteLater()
+        self._materialized_action = None
+
+    def set_task(self, task):
+        self._task = dict(task)
+        if self._materialized_action is not None:
+            self._drop_materialized()
+            self._materialize()
+        else:
+            _, spacing = self._page._action_specs(self._task)
+            if spacing is not None:
+                self.layout().setSpacing(spacing)
+            self._refresh_accessibility()
+            self.update()
+
+    def set_recovery_busy(self, busy):
+        if self._materialized_action is None:
+            self._refresh_accessibility()
+            self.update()
+            return
+        for button in self._materialized_action.findChildren(TransparentToolButton):
+            if button.toolTip() in {tr('处理待确认提交'),
+                                    tr('待确认弹窗打开中，请先完成或关闭当前核对')}:
+                button.setEnabled(not busy)
+                button.setToolTip(
+                    tr('待确认弹窗打开中，请先完成或关闭当前核对') if busy else
+                    tr('处理待确认提交'))
+
+    def findChild(self, cls, name='', options=Qt.FindChildrenRecursively):
+        self._materialize()
+        return super().findChild(cls, name, options)
+
+    def findChildren(self, cls, name='', options=Qt.FindChildrenRecursively):
+        self._materialize()
+        return super().findChildren(cls, name, options)
+
+    def mouseMoveEvent(self, event):
+        if self._materialized_action is not None:
+            super().mouseMoveEvent(event)
+            return
+        index = next((i for i, rect in enumerate(self._button_rects())
+                      if rect.contains(event.pos())), -1)
+        self._hover_index = index
+        specs, _ = self._page._action_specs(self._task)
+        self.setToolTip(specs[index][2] if 0 <= index < len(specs) else '')
+        self.setCursor(Qt.PointingHandCursor if index >= 0 else Qt.ArrowCursor)
+        self.update()
+
+    def leaveEvent(self, event):
+        self._hover_index = -1
+        self._refresh_accessibility()
+        self.unsetCursor()
+        self.update()
+        super().leaveEvent(event)
+
+    def mousePressEvent(self, event):
+        if self._materialized_action is not None:
+            super().mousePressEvent(event)
+            return
+        if event.button() == Qt.LeftButton:
+            specs, _ = self._page._action_specs(self._task)
+            for index, rect in enumerate(self._button_rects()):
+                if rect.contains(event.pos()):
+                    _icon, _name, _tooltip, enabled, callback = specs[index]
+                    if enabled:
+                        callback()
+                    event.accept()
+                    return
+        super().mousePressEvent(event)
+
+    def paintEvent(self, event):
+        if self._materialized_action is not None:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        specs, _ = self._page._action_specs(self._task)
+        for index, rect in enumerate(self._button_rects()):
+            if index == self._hover_index:
+                painter.fillRect(rect.adjusted(1, 1, -1, -1),
+                                 QColor(128, 128, 128, 28))
+            icon, _name, _tooltip, enabled, _callback = specs[index]
+            icon.icon().paint(painter, rect, Qt.AlignCenter,
+                              QIcon.Normal if enabled else QIcon.Disabled)
+        painter.end()
+
+
 class HistoryPage(QWidget):
     redownload_requested = pyqtSignal(object)
     resolve_requested = pyqtSignal(object)
@@ -1014,7 +1158,7 @@ class HistoryPage(QWidget):
                 item.setTextAlignment(alignment | Qt.AlignVCenter)
                 item.setToolTip(self._cell_tooltip(task, column))
                 self.table.setItem(row, column, item)
-            self.table.setCellWidget(row, len(values) + 1, self._build_actions(task))
+            self.table.setCellWidget(row, len(values) + 1, _HistoryActionHost(self, task))
         self._filter(self.filter_box.currentText())
 
     @staticmethod
@@ -1144,112 +1288,93 @@ class HistoryPage(QWidget):
             return full or (task.get('error', '') or task.get('task_id', ''))
         return task.get('error', '') or task.get('task_id', '')
 
+    def _action_specs(self, task):
+        specs = []
+
+        def add(icon, object_name, tooltip, enabled, callback):
+            specs.append((icon, object_name, tooltip, bool(enabled), callback))
+
+        if self._is_replica(task):
+            add(FIF.VIDEO, 'replicaOpenFile',
+                tr('打开文件') if task.get('result_path') else tr('暂无生成结果'),
+                bool(task.get('result_path')),
+                lambda t=task: open_local(t.get('result_path'), self.log_callback))
+            add(FIF.FOLDER, 'replicaOpenFolder', tr('打开文件夹'),
+                bool(task.get('output_dir')),
+                lambda t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
+            add(FIF.VIEW, 'replicaViewProject', tr('查看复刻项目'), True,
+                lambda project_id=task.get('project_id', ''):
+                self.view_replica_project.emit(project_id))
+            add(FIF.DELETE, 'replicaHistoryDelete', tr('从历史中删除'),
+                self._is_deletable(task),
+                lambda t=task: self._request_replica_history_delete(t))
+            return specs, 4
+        if self._is_ecommerce(task):
+            add(FIF.FOLDER, 'ecommerceOpenFolder', tr('打开文件夹'),
+                bool(task.get('output_dir')),
+                lambda t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
+            add(FIF.PHOTO, 'ecommerceViewResult', tr('查看电商图结果'), True,
+                lambda group_id=task.get('group_id', ''):
+                self.view_ecommerce_group.emit(group_id))
+            return specs, None
+        if self._is_manual_image(task):
+            add(FIF.FOLDER, 'manualImageOpenFile', tr('打开文件'),
+                bool(task.get('result_path')),
+                lambda t=task: open_local(t.get('result_path'), self.log_callback))
+            add(FIF.FOLDER, 'manualImageOpenFolder', tr('打开文件夹'),
+                bool(task.get('output_dir')),
+                lambda t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
+            add(FIF.DELETE, 'manualImageDelete', tr('删除记录'),
+                self._is_deletable(task),
+                lambda t=task: self._request_manual_delete(t))
+            return specs, 4
+        if self._is_manual_video(task):
+            add(FIF.VIDEO, 'manualVideoOpenFile', tr('打开文件'),
+                bool(task.get('result_path')),
+                lambda t=task: open_local(t.get('result_path'), self.log_callback))
+            add(FIF.FOLDER, 'manualVideoOpenFolder', tr('打开文件夹'),
+                bool(task.get('output_dir')),
+                lambda t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
+            add(FIF.LINK, 'manualVideoCopyLink', tr('复制链接'),
+                bool(task.get('video_url')),
+                lambda t=task: self._copy_video_link(t))
+            add(FIF.DELETE, 'manualVideoDelete', tr('删除记录'),
+                self._is_deletable(task),
+                lambda t=task: self._request_manual_delete(t))
+            return specs, 4
+        add(FIF.FOLDER, '',
+            tr('打开文件') if task.get('result_path') else
+            tr('打开文件（暂无本地文件，任务完成下载后可打开）'),
+            bool(task.get('result_path')),
+            lambda t=task: open_local(t.get('result_path'), self.log_callback))
+        add(FIF.SYNC, '',
+            tr('重新查询并下载（不创建新任务）') if task.get('task_id') else
+            tr('当前没有可查询的远端 task_id'),
+            bool(task.get('task_id')),
+            lambda t=task: self.redownload_requested.emit(t))
+        if task.get('status') == 'submission_unknown':
+            add(FIF.INFO, '',
+                tr('待确认弹窗打开中，请先完成或关闭当前核对') if self._recovery_busy else
+                tr('处理待确认提交'), not self._recovery_busy,
+                lambda t=task: self.resolve_requested.emit(t))
+        elif task.get('status') in {'completed', 'duplicate'}:
+            add(FIF.PLAY, '', tr('重新生成（需确认，会创建新任务）'), True,
+                lambda t=task: self.regenerate_requested.emit(t))
+        return specs, None
+
     def _build_actions(self, task):
         action = QWidget(); layout = QHBoxLayout(action); layout.setContentsMargins(4, 2, 4, 2)
-        if self._is_replica(task):
-            open_file = TransparentToolButton(FIF.VIDEO)
-            open_file.setObjectName('replicaOpenFile')
-            open_file.setToolTip(tr('打开文件') if task.get('result_path') else tr('暂无生成结果'))
-            open_file.setEnabled(bool(task.get('result_path')))
-            open_file.clicked.connect(lambda _, t=task: open_local(t.get('result_path'), self.log_callback))
-            open_folder = TransparentToolButton(FIF.FOLDER)
-            open_folder.setObjectName('replicaOpenFolder')
-            open_folder.setToolTip(tr('打开文件夹'))
-            open_folder.setEnabled(bool(task.get('output_dir')))
-            open_folder.clicked.connect(lambda _, t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
-            view = TransparentToolButton(FIF.VIEW)
-            view.setObjectName('replicaViewProject')
-            view.setToolTip(tr('查看复刻项目'))
-            view.clicked.connect(lambda _, project_id=task.get('project_id', ''):
-                                  self.view_replica_project.emit(project_id))
-            delete = TransparentToolButton(FIF.DELETE)
-            delete.setObjectName('replicaHistoryDelete')
-            delete.setToolTip(tr('从历史中删除'))
-            delete.setEnabled(self._is_deletable(task))
-            delete.clicked.connect(lambda _, t=task: self._request_replica_history_delete(t))
-            layout.setSpacing(4)
-            layout.addWidget(open_file); layout.addWidget(open_folder)
-            layout.addWidget(view); layout.addWidget(delete)
-            return action
-        if self._is_ecommerce(task):
-            open_folder = TransparentToolButton(FIF.FOLDER)
-            open_folder.setObjectName('ecommerceOpenFolder')
-            open_folder.setToolTip(tr('打开文件夹'))
-            open_folder.setEnabled(bool(task.get('output_dir')))
-            open_folder.clicked.connect(lambda _, t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
-            view = TransparentToolButton(FIF.PHOTO)
-            view.setObjectName('ecommerceViewResult')
-            view.setToolTip(tr('查看电商图结果'))
-            view.clicked.connect(lambda _, group_id=task.get('group_id', ''): self.view_ecommerce_group.emit(group_id))
-            layout.addWidget(open_folder); layout.addWidget(view)
-            return action
-        if self._is_manual_image(task):
-            open_file = TransparentToolButton(FIF.FOLDER)
-            open_file.setObjectName('manualImageOpenFile')
-            open_file.setToolTip(tr('打开文件'))
-            open_file.setEnabled(bool(task.get('result_path')))
-            open_file.clicked.connect(lambda _, t=task: open_local(t.get('result_path'), self.log_callback))
-            open_folder = TransparentToolButton(FIF.FOLDER)
-            open_folder.setObjectName('manualImageOpenFolder')
-            open_folder.setToolTip(tr('打开文件夹'))
-            open_folder.setEnabled(bool(task.get('output_dir')))
-            open_folder.clicked.connect(lambda _, t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
-            delete = TransparentToolButton(FIF.DELETE)
-            delete.setObjectName('manualImageDelete')
-            delete.setToolTip(tr('删除记录'))
-            delete.setEnabled(self._is_deletable(task))
-            delete.clicked.connect(lambda _, t=task: self._request_manual_delete(t))
-            layout.setSpacing(4)
-            layout.addWidget(open_file); layout.addWidget(open_folder); layout.addWidget(delete)
-            return action
-        if self._is_manual_video(task):
-            open_file = TransparentToolButton(FIF.VIDEO)
-            open_file.setObjectName('manualVideoOpenFile')
-            open_file.setToolTip(tr('打开文件'))
-            open_file.setEnabled(bool(task.get('result_path')))
-            open_file.clicked.connect(lambda _, t=task: open_local(t.get('result_path'), self.log_callback))
-            open_folder = TransparentToolButton(FIF.FOLDER)
-            open_folder.setObjectName('manualVideoOpenFolder')
-            open_folder.setToolTip(tr('打开文件夹'))
-            open_folder.setEnabled(bool(task.get('output_dir')))
-            open_folder.clicked.connect(lambda _, t=task: open_local(t.get('output_dir'), self.log_callback, folder=True))
-            copy_link = TransparentToolButton(FIF.LINK)
-            copy_link.setObjectName('manualVideoCopyLink')
-            copy_link.setToolTip(tr('复制链接'))
-            copy_link.setEnabled(bool(task.get('video_url')))
-            copy_link.clicked.connect(lambda _, t=task: self._copy_video_link(t))
-            delete = TransparentToolButton(FIF.DELETE)
-            delete.setObjectName('manualVideoDelete')
-            delete.setToolTip(tr('删除记录'))
-            delete.setEnabled(self._is_deletable(task))
-            delete.clicked.connect(lambda _, t=task: self._request_manual_delete(t))
-            layout.setSpacing(4)
-            layout.addWidget(open_file); layout.addWidget(open_folder)
-            layout.addWidget(copy_link); layout.addWidget(delete)
-            return action
-        open_file = TransparentToolButton(FIF.FOLDER)
-        open_file.setToolTip(tr('打开文件') if task.get('result_path') else tr('打开文件（暂无本地文件，任务完成下载后可打开）'))
-        open_file.setEnabled(bool(task.get('result_path')))
-        open_file.clicked.connect(lambda _, t=task: open_local(t.get('result_path'), self.log_callback))
-        retry = TransparentToolButton(FIF.SYNC)
-        retry.setToolTip(tr('重新查询并下载（不创建新任务）') if task.get('task_id') else
-                         tr('当前没有可查询的远端 task_id'))
-        retry.setEnabled(bool(task.get('task_id')))
-        retry.clicked.connect(lambda _, t=task: self.redownload_requested.emit(t))
-        layout.addWidget(open_file); layout.addWidget(retry)
-        if task.get('status') == 'submission_unknown':
-            resolve = TransparentToolButton(FIF.INFO)
-            resolve.setEnabled(not self._recovery_busy)
-            resolve.setToolTip(
-                tr('待确认弹窗打开中，请先完成或关闭当前核对') if self._recovery_busy else
-                tr('处理待确认提交'))
-            resolve.clicked.connect(lambda _, t=task: self.resolve_requested.emit(t))
-            layout.addWidget(resolve)
-        elif task.get('status') in {'completed', 'duplicate'}:
-            regenerate = TransparentToolButton(FIF.PLAY)
-            regenerate.setToolTip(tr('重新生成（需确认，会创建新任务）'))
-            regenerate.clicked.connect(lambda _, t=task: self.regenerate_requested.emit(t))
-            layout.addWidget(regenerate)
+        specs, spacing = self._action_specs(task)
+        if spacing is not None:
+            layout.setSpacing(spacing)
+        for icon, object_name, tooltip, enabled, callback in specs:
+            button = TransparentToolButton(icon)
+            if object_name:
+                button.setObjectName(object_name)
+            button.setToolTip(tooltip)
+            button.setEnabled(enabled)
+            button.clicked.connect(lambda _checked=False, cb=callback: cb())
+            layout.addWidget(button)
         return action
 
     def _try_update_existing_rows(self, records):
@@ -1293,6 +1418,9 @@ class HistoryPage(QWidget):
                         item.setData(HistoryItemDelegate.BADGE_COLOR_ROLE, badge_color)
                     item.setToolTip(self._cell_tooltip(task, column))
             action = self.table.cellWidget(row, len(values) + 1)
+            if isinstance(action, _HistoryActionHost):
+                action.set_task(task)
+                continue
             if action is not None:
                 if self._is_ecommerce(task):
                     open_folder = action.findChild(TransparentToolButton, 'ecommerceOpenFolder')
@@ -1376,6 +1504,9 @@ class HistoryPage(QWidget):
         for row in range(self.table.rowCount()):
             action = self.table.cellWidget(row, self.table.columnCount() - 1)
             if action is None:
+                continue
+            if isinstance(action, _HistoryActionHost):
+                action.set_recovery_busy(self._recovery_busy)
                 continue
             for button in action.findChildren(TransparentToolButton):
                 if button.toolTip() in {tr('处理待确认提交'),

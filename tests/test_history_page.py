@@ -274,6 +274,27 @@ class HistoryPageManualImageTests(unittest.TestCase):
                                  [row_index])
         set_language('zh-CN')
 
+    def test_initial_render_defers_action_button_creation_for_display_limit(self):
+        records = [dict(
+            local_id=f'history-{index}',
+            prompt_name=f'任务 {index}',
+            product=f'产品 {index}',
+            model='MiniMax-H3',
+            status='completed',
+            task_id=f'remote-{index}',
+            created_at=float(index),
+        ) for index in range(100)]
+        self.page._ecommerce_records = lambda: []
+        self.page._manual_records = lambda: []
+        self.page._manual_video_records = lambda: []
+        self.page._replica_records = lambda: []
+
+        with patch.object(self.page, '_build_actions', wraps=self.page._build_actions) as build_actions:
+            self.page.update_history(records)
+
+        self.assertEqual(self.page.table.rowCount(), 100)
+        self.assertEqual(build_actions.call_count, 0)
+
 
 
 if __name__ == '__main__':
