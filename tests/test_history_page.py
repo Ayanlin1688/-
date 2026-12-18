@@ -8,14 +8,38 @@ from unittest.mock import Mock, patch
 
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
-from PyQt5.QtCore import QObject, pyqtSignal
+from PyQt5.QtCore import QObject, pyqtSignal, QRect
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QLabel
+from PyQt5.QtWidgets import QApplication, QLabel, QStyleOptionViewItem, QTableWidget, QTableWidgetItem
 from qfluentwidgets import TransparentToolButton
 
 from core.config_manager import ConfigManager
 from core.i18n import set_language, tr
-from ui.pages.history_page import HistoryPage
+from ui.pages.history_page import HistoryPage, HistoryItemDelegate
+
+
+class HistoryDelegateRenderingTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_delegate_suppresses_native_text_for_custom_columns(self):
+        table = QTableWidget(1, 9)
+        delegate = HistoryItemDelegate(table)
+        table.setItem(0, 3, QTableWidgetItem('未命名复刻项目'))
+        table.setItem(0, 4, QTableWidgetItem('这是一个非常长的任务名称用于验证省略号'))
+        table.setItem(0, 8, QTableWidgetItem('12-17 15:39'))
+
+        for column in (3, 8):
+            option = QStyleOptionViewItem()
+            option.rect = QRect(0, 0, 160, 40)
+            delegate.initStyleOption(option, table.model().index(0, column))
+            self.assertEqual(option.text, '')
+
+        option = QStyleOptionViewItem()
+        option.rect = QRect(0, 0, 120, 40)
+        delegate.initStyleOption(option, table.model().index(0, 4))
+        self.assertTrue(option.text.endswith('…'))
 
 
 class _ManualStore:

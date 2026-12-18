@@ -100,6 +100,21 @@ class HistoryItemDelegate(TableItemDelegate):
     # 与 refresh_colors() 的 QTableView::item padding 同源。
     CELL_PAD_X = px(6)
 
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        column = index.column()
+        if column in (3, 8):
+            # These columns draw their content after the base delegate.  Clear
+            # the native text here because QStyledItemDelegate.paint() calls
+            # initStyleOption() again and would otherwise restore DisplayRole.
+            option.text = ''
+            option.icon = QIcon()
+        elif column == 4:
+            option.textElideMode = Qt.ElideRight
+            width = max(1, option.rect.width() - 2 * self.CELL_PAD_X)
+            option.text = QFontMetrics(option.font).elidedText(
+                str(index.data() or ''), Qt.ElideRight, width)
+
     def updateEditorGeometry(self, editor, option, index):
         if index.column() == 0:
             editor.setGeometry(option.rect)
@@ -165,7 +180,9 @@ class HistoryItemDelegate(TableItemDelegate):
             # 徽章 ↔ 文字 ≥BADGE_GAP(8)；item 保留全名，仅绘制时 elide。
             text_x = badge.right() + _metric('BADGE_GAP', 8)
             text_w = max(1, opt.rect.right() - text_x - self.CELL_PAD_X)
-            elided = QFontMetrics(badge_font).elidedText(full_text, Qt.ElideRight, text_w)
+            text_font = QFont(opt.font)
+            elided = QFontMetrics(text_font).elidedText(full_text, Qt.ElideRight, text_w)
+            painter.setFont(text_font)
             painter.setPen(QColor(materials.palette()['text1']))
             painter.drawText(QRect(text_x, opt.rect.top(), text_w, opt.rect.height()),
                              Qt.AlignLeft | Qt.AlignVCenter, elided)
@@ -185,6 +202,7 @@ class HistoryItemDelegate(TableItemDelegate):
             opt = QStyleOptionViewItem(option)
             full_text = str(index.data() or '')
             opt.text = ''
+            opt.icon = QIcon()
             super().paint(painter, opt, index)
             painter.save()
             painter.setFont(opt.font)
