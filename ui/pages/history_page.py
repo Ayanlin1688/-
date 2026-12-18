@@ -10,7 +10,7 @@ from PyQt5.QtWidgets import QApplication, QAbstractItemView, QHBoxLayout, QVBoxL
 from ..responsive import CoalescedCall, WrapLayout, fit_combo_width, scrollable_body
 from ..tokens import px
 from ui import tokens as _tokens
-from qfluentwidgets import CheckBox, ComboBox, InfoBar, LineEdit, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF
+from qfluentwidgets import CheckBox, ComboBox, InfoBar, LineEdit, PushButton, TableWidget, TableItemDelegate, TitleLabel, CaptionLabel, TransparentToolButton, IconWidget, StrongBodyLabel, setCustomStyleSheet, FluentIcon as FIF, getFont
 from core.background import BackgroundJobs
 from core.task_manager import STATUS_TEXT
 from core.i18n import tr
@@ -180,7 +180,7 @@ class HistoryItemDelegate(TableItemDelegate):
             # 徽章 ↔ 文字 ≥BADGE_GAP(8)；item 保留全名，仅绘制时 elide。
             text_x = badge.right() + _metric('BADGE_GAP', 8)
             text_w = max(1, opt.rect.right() - text_x - self.CELL_PAD_X)
-            text_font = QFont(opt.font)
+            text_font = QFont(index.data(Qt.FontRole) or getFont(13))
             elided = QFontMetrics(text_font).elidedText(full_text, Qt.ElideRight, text_w)
             painter.setFont(text_font)
             painter.setPen(QColor(materials.palette()['text1']))

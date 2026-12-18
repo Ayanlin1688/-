@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 from PyQt5.QtCore import QObject, pyqtSignal, QRect
+from PyQt5.QtGui import QFont
 from PyQt5.QtTest import QTest
 from PyQt5.QtWidgets import QApplication, QLabel, QStyleOptionViewItem, QTableWidget, QTableWidgetItem
 from qfluentwidgets import TransparentToolButton
@@ -40,6 +41,51 @@ class HistoryDelegateRenderingTests(unittest.TestCase):
         option.rect = QRect(0, 0, 120, 40)
         delegate.initStyleOption(option, table.model().index(0, 4))
         self.assertTrue(option.text.endswith('…'))
+
+    def test_product_text_uses_base_13px_font(self):
+        table = QTableWidget(1, 9)
+        delegate = HistoryItemDelegate(table)
+        item = QTableWidgetItem('未命名复刻项目')
+        item.setData(HistoryItemDelegate.BADGE_GLYPH_ROLE, '复')
+        item.setData(HistoryItemDelegate.BADGE_COLOR_ROLE, '#8B5CF6')
+        table.setItem(0, 3, item)
+
+        class _Painter:
+            def __init__(self):
+                self.fonts = []
+
+            def save(self):
+                pass
+
+            def restore(self):
+                pass
+
+            def setRenderHint(self, *args):
+                pass
+
+            def setPen(self, *args):
+                pass
+
+            def setBrush(self, *args):
+                pass
+
+            def drawRoundedRect(self, *args):
+                pass
+
+            def setFont(self, font):
+                self.fonts.append(QFont(font))
+
+            def drawText(self, *args):
+                pass
+
+        option = QStyleOptionViewItem()
+        option.rect = QRect(0, 0, 200, 40)
+        option.font = QFont()
+        option.font.setPointSize(12)
+        painter = _Painter()
+        with patch('ui.pages.history_page.TableItemDelegate.paint'):
+            delegate.paint(painter, option, table.model().index(0, 3))
+        self.assertEqual(painter.fonts[-1].pixelSize(), 13)
 
 
 class _ManualStore:
