@@ -600,13 +600,12 @@ class HistoryPage(QWidget):
             if self.table.isColumnHidden(index) != hidden:
                 self.table.setColumnHidden(index, hidden)
 
-        # F6：强制表格横向撑满内容区（此前 sizeHint 把 table 钉在 640，列宽反馈卡死）。
-        margins = self.layout().contentsMargins()
-        page_avail = max(320, self.width() - margins.left() - margins.right())
-        if self.table.minimumWidth() != page_avail:
-            self.table.setMinimumWidth(page_avail)
-        # viewport().width() 是列宽反馈值（设列宽会反向改变它），不能作分配基准；
-        # 用稳定的页面可用宽减去垂直滚动条预留（px(16)），保证列宽总和 < 可视宽、横滚为 0。
+        # F6：表格按内容 viewport 分配列宽；保持 minimumWidth=0 才能随窄窗收缩。
+        margins = self.body_content.layout().contentsMargins()
+        viewport_width = self.body_scroll.viewport().width() or self.width()
+        page_avail = max(320, viewport_width - margins.left() - margins.right())
+        # 预留表格自身垂直滚动条空间。动态设置 table.minimumWidth 会把 body_content
+        # 撑到 viewport 加布局边距，形成宽度反馈并产生横向溢出。
         avail = max(320, page_avail - px(16))
 
         base = [px(value) for value in (92, 72, 76, 120, 180, 120, 110, 166, 166, 100, 160)]

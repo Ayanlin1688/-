@@ -100,6 +100,8 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
         for widget in widgets:
             if not widget.isVisible():
                 continue
+            self.assertTrue(parent is widget or parent.isAncestorOf(widget),
+                            (parent.objectName(), widget.objectName()))
             rect = QRect(widget.mapTo(parent, QPoint()), widget.size())
             self.assertFalse(rect.isEmpty(), widget.objectName())
             for other in rectangles:
@@ -172,7 +174,13 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
                 row = next(index for index, record in enumerate(page.records)
                            if record.get('project_id') == project['id'])
                 actions = page.table.cellWidget(row, page.table.columnCount() - 1)
-                buttons = actions.findChildren(QAbstractButton)
+                # Action buttons are intentionally materialized only when
+                # accessed; exercise that path before checking their bounds.
+                if hasattr(actions, '_materialize'):
+                    actions._materialize()
+                action_layout = actions._materialized_action.layout()
+                buttons = [action_layout.itemAt(index).widget()
+                           for index in range(action_layout.count())]
                 self.assertTrue(buttons)
                 viewport = page.table.viewport()
                 for button in buttons:
@@ -211,7 +219,11 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
             for widget in (page.search_edit, page.status_filter, page.new_button,
                            page.refresh_button):
                 self.assert_reachable(page.body_scroll, widget)
-            self.assert_widgets_do_not_overlap(page.list_page, (
+            # ``new_button`` belongs to the shared page header, not to
+            # ``list_page``. Map all four controls to their common ancestor so
+            # Qt never receives a non-ancestor coordinate target (which can
+            # crash on Windows), while keeping the overlap assertion intact.
+            self.assert_widgets_do_not_overlap(page.body_content, (
                 page.search_edit, page.status_filter, page.new_button, page.refresh_button))
             page.open_project(project_id)
             flush_layout(self.app, self.window)
@@ -296,6 +308,41 @@ class GlobalResponsiveLayoutTests(unittest.TestCase):
                 page.batch_resolve_button, page.delete_button, page.clean_cache_button))
 
         self.matrix(page, check)
+
+    def test_history_header_and_footer_fit_with_records_at_common_widths(self):
+        page = self.window.history_page
+        for index in range(5):
+            self.window.replica_page.repository.create(
+                title=f'响应式历史样例 {index + 1}', prompt='检查任务历史页工具条和页脚',
+                model='video-v3', status='failed', error='离线布局样例')
+        page.refresh_records()
+        self.assertGreaterEqual(len(page.records), 5)
+        self.window.switchTo(page)
+
+        controls = (page.search_edit, page.filter_box, page.type_filter_box,
+                    page.batch_resolve_button, page.open_button, page.delete_button,
+                    page.clean_cache_button)
+        for width in (1366, 1449, 1600, 1720):
+            with self.subTest(width=width):
+                self.window.resize(width, 900)
+                flush_layout(self.app, self.window)
+                area = page.body_scroll
+                viewport = area.viewport().rect().adjusted(-1, -1, 1, 1)
+                self.assert_no_horizontal_scroll(area)
+                self.assertEqual(page.table.horizontalScrollBar().maximum(), 0,
+                                 (page.table.width(), page.table.viewport().width(),
+                                  sum(page.table.columnWidth(i) for i in range(page.table.columnCount())
+                                      if not page.table.isColumnHidden(i)),
+                                  [page.table.columnWidth(i) for i in range(page.table.columnCount())],
+                                  page.table.horizontalHeader().minimumSectionSize()))
+                for widget in (*controls, page.footer_left, page.footer_right):
+                    self.assertTrue(widget.isVisible(), widget.objectName())
+                    bounds = QRect(widget.mapTo(area.viewport(), QPoint()), widget.size())
+                    self.assertTrue(viewport.contains(bounds),
+                                    (widget.objectName(), bounds.getRect(), viewport.getRect()))
+                self.assert_widgets_do_not_overlap(page.body_content, controls)
+                self.assert_widgets_do_not_overlap(page.footer,
+                                                   (page.footer_left, page.footer_right))
 
     def test_settings_matrix(self):
         page = self.window.settings_page

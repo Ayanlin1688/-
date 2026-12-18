@@ -141,9 +141,13 @@ class _SettingsFocusSourceFilter(QObject):
             pass
 
     def _bind_popup(self, combo):
+        # This filter also receives events from the page and popup menu, neither
+        # of which is a ComboBox. Only registered controls own a dropMenu.
+        if combo not in self._registered:
+            return
         try:
             menu = combo.dropMenu
-        except RuntimeError:
+        except (AttributeError, RuntimeError):
             return
         if menu is None or menu in self._bound_popups:
             return
@@ -175,11 +179,12 @@ class _SettingsFocusSourceFilter(QObject):
                 self._mouse_sessions.add(watched)
                 self._mark(watched, 'mouse')
                 QTimer.singleShot(self._MOUSE_SESSION_MS, lambda w=watched: self._expire_mouse(w))
-            self._mouse_press_active = True
-            QTimer.singleShot(0, self._clear_mouse)
-            QTimer.singleShot(0, lambda w=watched: self._bind_popup(w))
+                self._mouse_press_active = True
+                QTimer.singleShot(0, self._clear_mouse)
+                QTimer.singleShot(0, lambda w=watched: self._bind_popup(w))
         elif event_type == QEvent.MouseButtonRelease:
-            QTimer.singleShot(0, lambda w=watched: self._bind_popup(w))
+            if watched in self._registered:
+                QTimer.singleShot(0, lambda w=watched: self._bind_popup(w))
         elif event_type in (QEvent.FocusIn, getattr(QEvent, 'FocusAboutToChange', QEvent.FocusIn)):
             if watched in self._open_sources and getattr(watched, 'dropMenu', None) is not None:
                 # popup 展开期间焦点来回切换，一律继承打开前来源。
