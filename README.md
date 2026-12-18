@@ -7,7 +7,7 @@ Windows 桌面端 AIGC 批量创作工具：用一套提示词与素材，批量
 - **稳定可控**：防重复提交（提示词内容 + 有序图片 + 参数 + 模型指纹）、失败自动重试、断点续跑
 - **本地优先**：配置与历史存于 `%APPDATA%\Yanlin`，不上传任何非必要数据；卸载不删用户数据
 
-当前版本：**4.1.0**（版本号唯一来源为 `core/version.py` 的 `APP_VERSION`）
+当前版本：**4.1.1**（版本号唯一来源为 `core/version.py` 的 `APP_VERSION`）
 
 ## 下载与校验
 
@@ -15,15 +15,15 @@ Windows 桌面端 AIGC 批量创作工具：用一套提示词与素材，批量
 
 | 文件 | 用途 |
 |---|---|
-| `YanlinMatrix-Setup-4.1.0.exe` | 安装版（启动选安装模式 → 许可协议 → 目标路径 → 附加任务 → 完成） |
-| `YanlinMatrix-v4.1.0-win64-portable.zip` | 便携版，解压即用，不写注册表 |
-| `YanlinMatrix-Setup-4.1.0-iexpress.exe` | 备用安装器（IExpress 自解压，无向导页；Inno 安装器被安全软件拦截或无法运行时使用，安装到 `%LOCALAPPDATA%\Programs\YanlinMatrix`，免管理员权限） |
+| `YanlinMatrix-Setup-4.1.1.exe` | 安装版（启动选安装模式 → 许可协议 → 目标路径 → 附加任务 → 完成） |
+| `YanlinMatrix-v4.1.1-win64-portable.zip` | 便携版，解压即用，不写注册表 |
+| `YanlinMatrix-Setup-4.1.1-iexpress.exe` | 备用安装器（IExpress 自解压，无向导页；Inno 安装器被安全软件拦截或无法运行时使用，安装到 `%LOCALAPPDATA%\Programs\YanlinMatrix`，免管理员权限） |
 | `update-manifest.json` | 自动更新清单（客户端更新检查用，一般无需手动下载） |
 
 校验（务必对照 Release 页面公布的 SHA256）：
 
 ```powershell
-certutil -hashfile .\YanlinMatrix-Setup-4.1.0.exe SHA256
+certutil -hashfile .\YanlinMatrix-Setup-4.1.1.exe SHA256
 ```
 
 > **未签名说明**：本版本未做代码签名，Windows SmartScreen 会提示「未知发布者」，属正常现象。
